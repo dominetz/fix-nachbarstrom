@@ -1,9 +1,9 @@
 {% extends "basis.html" %}
 {% block inhalt %}
 <h1>{% if rolle.value == "erzeuger" %}Als Erzeuger anmelden{% else %}Als Abnehmer anmelden{% endif %}</h1>
-{% if erzeuger %}<div class="hinweis">Sie wurden von {{ erzeuger.vorname }} eingeladen. Nach der Anmeldung prüfen wir, ob Sie Strom teilen können.</div>{% endif %}
+{% if erzeuger %}<div class="hinweis">Sie wurden von {{ erzeuger.vorname }} eingeladen. Nach der Anmeldung prüfen wir, ob Sie gemeinsam Strom teilen können.</div>{% endif %}
 {% if fehler %}<div class="fehler">{% for f in fehler %}<div>{{ f }}</div>{% endfor %}</div>{% endif %}
-<form method="post" action="/anmelden">
+<div class="karte formular"><form method="post" action="/anmelden">
 <input type="hidden" name="rolle" value="{{ rolle.value }}"><input type="hidden" name="einladung" value="{{ einladung or '' }}">
 <div class="raster">
 <div><label>Vorname</label><input name="vorname" required value="{{ werte.vorname }}"></div>
@@ -19,14 +19,28 @@
 <div><label>E-Mail</label><input type="email" name="email" required value="{{ werte.email }}"></div>
 <div><label>Telefon (für Erinnerungen per SMS)</label><input name="telefon" value="{{ werte.telefon }}"></div>
 </div>
-<label>Zählpunktnummer {% if rolle.value == "erzeuger" %}der Einspeisung{% endif %}</label>
-<input name="zaehlpunkt" required placeholder="AT00…" value="{{ werte.zaehlpunkt }}">
-<p class="klein">33 Stellen, beginnt mit AT. Steht auf Ihrer Netzrechnung oder im Kundenportal des Netzbetreibers.</p>
+{% if rolle.value == "erzeuger" %}
 <div class="raster">
+<div><label>Zählpunktnummer Einspeisung</label><input name="zaehlpunkt" required placeholder="AT00…" value="{{ werte.zaehlpunkt }}">
+<p class="klein">Über diesen Zählpunkt speist Ihre PV-Anlage ins Netz ein. Er wird geteilt.</p></div>
+<div><label>Zählpunktnummer Bezug</label><input name="zaehlpunkt_bezug" placeholder="AT00…" value="{{ werte.zaehlpunkt_bezug or '' }}">
+<p class="klein">Ihr Zählpunkt für den Strombezug im Haushalt oder Betrieb.</p></div>
+</div>
+{% else %}
+<div class="raster">
+<div><label>Zählpunktnummer Bezug</label><input name="zaehlpunkt" required placeholder="AT00…" value="{{ werte.zaehlpunkt }}">
+<p class="klein">Ihr Zählpunkt für den Strombezug. Auf ihn wird der Sonnenstrom vom Nachbarn angerechnet.</p></div>
+<div><label>Zählpunktnummer Einspeisung (nur mit eigener PV-Anlage)</label><input name="zaehlpunkt_einspeisung" placeholder="AT00…" value="{{ werte.zaehlpunkt_einspeisung or '' }}">
+<p class="klein">Leer lassen, wenn Sie keine PV-Anlage haben.</p></div>
+</div>
+{% endif %}
+<p class="klein">Zählpunktnummern haben 33 Stellen und beginnen mit AT. Sie stehen auf Ihrer Netzrechnung oder im Kundenportal des Netzbetreibers. Bezug und Einspeisung haben getrennte Nummern.</p>
+<div class="raster">
+<div><label>Nahebereichs-ID Hauptleitung (optional)</label><input name="anschluss_id" value="{{ werte.anschluss_id or '' }}"></div>
 <div><label>Nahebereichs-ID Trafostation (optional)</label><input name="trafo_id" value="{{ werte.trafo_id }}"></div>
 <div><label>Nahebereichs-ID Umspannwerk (optional)</label><input name="umspannwerk_id" value="{{ werte.umspannwerk_id }}"></div>
 </div>
-<p class="klein">Finden Sie im Kundenportal des Netzbetreibers. Wenn Sie sie nicht haben, fragen wir für Sie nach.</p>
+<p class="klein">Finden Sie im Kundenportal des Netzbetreibers. Die Hauptleitung zählt nur, wenn Sie mit dem Partner im selben Gebäude am selben Anschluss hängen. Wenn Sie die Nummern nicht haben, fragen wir für Sie nach.</p>
 {% if rolle.value == "erzeuger" %}
 <div class="raster">
 <div><label>Größe der PV-Anlage (kWp)</label><input type="number" step="0.1" name="anlage_kwp" required value="{{ werte.anlage_kwp }}"></div>
@@ -38,13 +52,16 @@
 {% endif %}
 <label>Wie wird bei Ihnen meistens Strom verbraucht?</label>
 <select name="profiltyp">
-<option value="haushalt">Haushalt, tagsüber meist niemand zu Hause</option>
-<option value="haushalt_tagsueber">Haushalt, tagsüber jemand zu Hause</option>
-<option value="waermepumpe">Haushalt mit Wärmepumpe</option>
-<option value="eauto">Haushalt mit E-Auto, lädt tagsüber zu Hause</option>
-<option value="gewerbe">Betrieb, Büro oder Praxis (Mo–Fr)</option>
+<option value="haushalt" {{ "selected" if werte.profiltyp == "haushalt" }}>Haushalt, tagsüber meist niemand zu Hause</option>
+<option value="haushalt_tagsueber" {{ "selected" if werte.profiltyp == "haushalt_tagsueber" }}>Haushalt, tagsüber jemand zu Hause</option>
+<option value="waermepumpe" {{ "selected" if werte.profiltyp == "waermepumpe" }}>Haushalt mit Wärmepumpe</option>
+<option value="eauto" {{ "selected" if werte.profiltyp == "eauto" }}>Haushalt mit E-Auto, lädt tagsüber zu Hause</option>
+<option value="gewerbe" {{ "selected" if werte.profiltyp == "gewerbe" }}>Betrieb, Büro oder Praxis (Mo–Fr)</option>
 </select>
-<label><input type="checkbox" name="einwilligung" value="true"> Ich willige ein, dass {{ dienstleister.firma }} meine Angaben und Viertelstundenwerte nutzt, um passende Partner zu finden. Partner sehen vor Vertragsabschluss nur Ortsteil und erwartete Menge, nicht meinen Namen. Ich kann die Einwilligung jederzeit widerrufen.</label>
+{% if not erzeuger %}<label>Haben Sie schon einen Wunschpartner? (optional)</label>
+<input name="wunschpartner" placeholder="z. B. Name und Adresse Ihres Nachbarn" value="{{ werte.wunschpartner or '' }}">
+<p class="klein">Dann versuchen wir zuerst, Sie beide zusammenzubringen. Nach der Anmeldung bekommen Sie außerdem einen Einladungslink, den Sie weitergeben können. Ohne Wunschpartner suchen wir passende Partner in Ihrer Nähe, deren Erzeugung und Verbrauch zusammenpassen.</p>{% endif %}
+<label><input type="checkbox" name="einwilligung" value="true" {{ "checked" if werte.einwilligung }}> Ich willige ein, dass {{ dienstleister.firma }} meine Angaben und Viertelstundenwerte nutzt, um passende Partner zu finden. Partner sehen vor Vertragsabschluss nur Ortsteil und erwartete Menge, nicht meinen Namen. Ich kann die Einwilligung jederzeit widerrufen.</label>
 <p><button>Anmelden</button></p>
-</form>
+</form></div>
 {% endblock %}
