@@ -36,10 +36,11 @@
 {% endif %}
 <p class="klein">Zählpunktnummern haben 33 Stellen und beginnen mit AT. Sie stehen auf Ihrer Netzrechnung oder im Kundenportal des Netzbetreibers. Bezug und Einspeisung haben getrennte Nummern.</p>
 <div class="raster">
+<div><label>Nahebereichs-ID Hauptleitung (optional)</label><input name="anschluss_id" value="{{ werte.anschluss_id or '' }}"></div>
 <div><label>Nahebereichs-ID Trafostation (optional)</label><input name="trafo_id" value="{{ werte.trafo_id }}"></div>
 <div><label>Nahebereichs-ID Umspannwerk (optional)</label><input name="umspannwerk_id" value="{{ werte.umspannwerk_id }}"></div>
 </div>
-<p class="klein">Finden Sie im Kundenportal des Netzbetreibers. Wenn Sie sie nicht haben, fragen wir für Sie nach.</p>
+<p class="klein">Finden Sie im Kundenportal des Netzbetreibers. Die Hauptleitung zählt nur, wenn Sie mit dem Partner im selben Gebäude am selben Anschluss hängen. Wenn Sie die Nummern nicht haben, fragen wir für Sie nach.</p>
 {% if rolle.value == "erzeuger" %}
 <div class="raster">
 <div><label>Größe der PV-Anlage (kWp)</label><input type="number" step="0.1" name="anlage_kwp" required value="{{ werte.anlage_kwp }}"></div>

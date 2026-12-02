@@ -83,6 +83,7 @@ class Teilnehmer(SQLModel, table=True):
     zaehlpunkt_bezug: Optional[str] = None  # Erzeuger: Zählpunkt für den eigenen Strombezug
     zaehlpunkt_einspeisung: Optional[str] = None  # Abnehmer mit eigener PV-Anlage
     netzbetreiber: str  # 6-stellige Kennung aus dem Zählpunkt
+    anschluss_id: Optional[str] = None  # Nahebereichs-ID Anschlussobjekt (Zone 1, gleiche Hauptleitung)
     trafo_id: Optional[str] = None  # Nahebereichs-ID Trafostation
     umspannwerk_id: Optional[str] = None  # Nahebereichs-ID Umspannwerk
     profiltyp: Profiltyp = Profiltyp.HAUSHALT
@@ -130,7 +131,7 @@ class Gruppe(SQLModel, table=True):
     name: Optional[str] = None  # GEA: z. B. „Wohnanlage Beispielgasse 5“
     erzeuger_id: int = Field(foreign_key="teilnehmer.id")
     status: GruppenStatus = GruppenStatus.VORSCHLAG
-    zonelevel: int = 6  # 3 lokal (Trafo), 4 regional (Umspannwerk), 6 ohne Rabatt
+    zonelevel: int = 6  # 1 Hauptleitung (Gebäude), 3 lokal (Trafo), 4 regional (Umspannwerk), 6 ohne Rabatt
     preis_ct_kwh: float = 0.0  # netto; 0 = Schenkung
     preis_neu_ct_kwh: Optional[float] = None  # angekündigte Preisänderung
     preis_neu_ab: Optional[date] = None  # frühestens ein Monat nach Ankündigung (§ 69 ElWG)

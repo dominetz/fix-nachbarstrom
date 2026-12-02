@@ -102,11 +102,15 @@ def geteilte_menge(erzeuger: Teilnehmer, abnehmer: list[Teilnehmer]) -> dict[int
 
 
 def zonelevel(a: Teilnehmer, b: Teilnehmer) -> int | None:
-    """3 = gleiche Trafostation, 4 = gleiches Umspannwerk, 6 = nur gleicher
+    """1 = gleiches Anschlussobjekt (Hauptleitung, z. B. selbes Gebäude),
+    3 = gleiche Trafostation, 4 = gleiches Umspannwerk, 6 = nur gleicher
     Netzbetreiber, None = nicht möglich (verschiedene Netzbetreiber, bis
-    voraussichtlich April 2027)."""
+    voraussichtlich April 2027). Bei P2P sind seit 05.10.2026 die Zonen
+    1, 3, 4 und 6 möglich (ebUtilities, Umsetzung Bürgerenergiemodelle)."""
     if a.netzbetreiber != b.netzbetreiber:
         return None
+    if a.anschluss_id and a.anschluss_id == b.anschluss_id:
+        return 1
     if a.trafo_id and a.trafo_id == b.trafo_id:
         return 3
     if a.umspannwerk_id and a.umspannwerk_id == b.umspannwerk_id:
@@ -138,20 +142,21 @@ class Vorschlag:
 
 def gruppe_vorschlagen(erzeuger: Teilnehmer, kandidaten: list[Teilnehmer],
                        max_abnehmer: int = MAX_ABNEHMER) -> Vorschlag | None:
-    """Gierig: nimmt nacheinander den Abnehmer mit dem größten Zusatznutzen,
-    nur innerhalb der besten gemeinsamen Zone."""
-    nach_zone: dict[int, list[Teilnehmer]] = {}
+    """Gierig: nimmt nacheinander den Abnehmer mit dem größten Zusatznutzen.
+    Probiert jede Zone; in einer Zone zählen auch alle näheren Abnehmer
+    (wer an derselben Hauptleitung hängt, hängt auch am selben Trafo)."""
+    zonen: dict[int, int] = {}
     for k in kandidaten:
         z = zonelevel(erzeuger, k)
         if z is not None and k.einwilligung_daten:
-            nach_zone.setdefault(z, []).append(k)
-    if not nach_zone:
+            zonen[k.id] = z
+    if not zonen:
         return None
 
     bester: Vorschlag | None = None
-    for zone in sorted(nach_zone):
+    for zone in sorted(set(zonen.values())):
         gewaehlt: list[Teilnehmer] = []
-        rest = list(nach_zone[zone])
+        rest = [k for k in kandidaten if k.id in zonen and zonen[k.id] <= zone]
         aktuell = 0.0
         while rest and len(gewaehlt) < max_abnehmer:
             def zuwachs(k):

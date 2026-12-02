@@ -10,7 +10,7 @@ Dienstleister (bevollmächtigt durch die Parteien): {{ dienstleister.firma }}, {
 <p><b>§ 3 Zählpunkte und Nahebereich</b><br>
 Erzeuger (Einspeisung): <code>{{ erzeuger.zaehlpunkt }}</code><br>
 {% for m, a in abnehmer %}Abnehmer {{ loop.index }}: <code>{{ a.zaehlpunkt }}</code><br>{% endfor %}
-Zonelevel: {{ {3: "3 (Lokalbereich, gleiche Trafostation)", 4: "4 (Regionalbereich, gleiches Umspannwerk)", 6: "6 (ohne Netzrabatt)"}[g.zonelevel] }}</p>
+Zonelevel: {{ {1: "1 (Hauptleitung, gleiches Anschlussobjekt)", 3: "3 (Lokalbereich, gleiche Trafostation)", 4: "4 (Regionalbereich, gleiches Umspannwerk)", 6: "6 (ohne Netzrabatt)"}.get(g.zonelevel, g.zonelevel) }}</p>
 <p><b>§ 4 Aufteilung</b><br>Dynamisch je Viertelstunde nach dem tatsächlichen Verbrauch der Abnehmer. Teilnahmefaktor des Erzeugers: 100 %. Es gibt keine Mindestliefer- und keine Mindestabnahmemenge.</p>
 <p><b>§ 5 Preis</b><br>{% if g.preis_ct_kwh > 0 %}{{ g.preis_ct_kwh|zahl(2) }} ct/kWh netto{% if g.ust_satz %} zuzüglich {{ (g.ust_satz*100)|zahl }} % USt{% endif %}.{% else %}Unentgeltlich (Schenkung).{% endif %} Preisänderungen werden mindestens einen Monat vorher schriftlich mit Begründung und Hinweis auf das Widerspruchsrecht mitgeteilt.</p>
 {% if g.preis_ct_kwh <= 0 %}<p><b>§ 6 Abrechnung</b><br>Der Strom ist unentgeltlich. Der Abnehmer bekommt keine Rechnung.</p>

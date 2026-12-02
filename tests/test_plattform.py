@@ -29,9 +29,10 @@ def test_zaehlpunkt():
     assert netzbetreiber_code(zp(1)) == NB
 
 
-def _t(id, rolle, profil=Profiltyp.HAUSHALT, kwh=3500, kwp=0, trafo="T1", nb=NB):
+def _t(id, rolle, profil=Profiltyp.HAUSHALT, kwh=3500, kwp=0, trafo="T1", nb=NB, anschluss=None):
     return Teilnehmer(id=id, rolle=rolle, vorname="A", nachname=str(id), strasse="x", plz="6800", ort="Feldkirch",
                       email=f"{id}@example.com", zaehlpunkt=zp(id, nb), netzbetreiber=nb, trafo_id=trafo,
+                      anschluss_id=anschluss,
                       umspannwerk_id="U1", profiltyp=profil, jahresverbrauch_kwh=kwh, anlage_kwp=kwp,
                       einwilligung_daten=True)
 
@@ -69,6 +70,28 @@ def test_zonen_und_netzbetreiber():
     assert matching.zonelevel(e, _t(2, Rolle.ABNEHMER)) == 3
     assert matching.zonelevel(e, _t(3, Rolle.ABNEHMER, trafo="T9")) == 4
     assert matching.zonelevel(e, _t(4, Rolle.ABNEHMER, nb="009999")) is None
+
+
+def test_zone_1_gleiche_hauptleitung():
+    e = _t(1, Rolle.ERZEUGER, kwp=10, anschluss="H1")
+    assert matching.zonelevel(e, _t(2, Rolle.ABNEHMER, anschluss="H1")) == 1
+    assert matching.zonelevel(e, _t(3, Rolle.ABNEHMER, anschluss="H2")) == 3  # anderes Haus, gleicher Trafo
+    assert matching.zonelevel(e, _t(4, Rolle.ABNEHMER)) == 3  # ohne Angabe wie bisher
+    assert matching.zonelevel(e, _t(5, Rolle.ABNEHMER, anschluss="H1", nb="009999")) is None
+
+
+def test_vorschlag_zone_1_und_naehere_abnehmer_auch_in_fernerer_zone():
+    e = _t(1, Rolle.ERZEUGER, kwh=2000, kwp=10, anschluss="H1")
+    # Betrieb im selben Gebäude nimmt fast den ganzen Überschuss: Zone 1 reicht
+    haus = _t(2, Rolle.ABNEHMER, Profiltyp.GEWERBE, 60000, anschluss="H1")
+    trafo = [_t(i, Rolle.ABNEHMER, Profiltyp.HAUSHALT, 3000) for i in range(3, 5)]
+    v = matching.gruppe_vorschlagen(e, [haus] + trafo)
+    assert v.zonelevel == 1 and [a.id for a in v.abnehmer] == [2]
+    # Kleiner Abnehmer im Haus, große am Trafo: Zone 3, der Hausnachbar darf mit
+    klein = _t(2, Rolle.ABNEHMER, Profiltyp.HAUSHALT, 1500, anschluss="H1")
+    gross = [_t(i, Rolle.ABNEHMER, Profiltyp.GEWERBE, 20000) for i in range(3, 5)]
+    v = matching.gruppe_vorschlagen(e, [klein] + gross)
+    assert v.zonelevel == 3 and {3, 4} <= {a.id for a in v.abnehmer}
 
 
 def test_vorschlag_bevorzugt_gleichen_trafo_und_max_fuenf():
@@ -135,6 +158,19 @@ def _anmelden(c, rolle, n, **extra):
                  profiltyp="gewerbe", jahresverbrauch_kwh=6000, anlage_kwp=0, einwilligung="true")
     daten.update(extra)
     return c.post("/anmelden", data=daten, follow_redirects=False)
+
+
+def test_zone_1_von_anmeldung_bis_vertrag(client, laufend):
+    c, _ = client
+    auth = ("admin", "test")
+    assert 'name="anschluss_id"' in c.get("/anmelden?rolle=erzeuger").text
+    assert _anmelden(c, "erzeuger", 1, anlage_kwp=12, jahresverbrauch_kwh=3000, profiltyp="haushalt",
+                     anschluss_id=" H1 ").status_code == 303
+    assert _anmelden(c, "abnehmer", 2, anschluss_id="H1").status_code == 303
+    r = c.post("/verwaltung/gruppe", data={"erzeuger_id": 1, "abnehmer_ids": "2"}, auth=auth, follow_redirects=False)
+    gid = int(r.headers["location"].rsplit("/", 1)[1])
+    assert "Zone 1" in c.get(f"/verwaltung/gruppe/{gid}", auth=auth).text
+    assert "1 (Hauptleitung, gleiches Anschlussobjekt)" in c.get(f"/verwaltung/gruppe/{gid}/vertrag", auth=auth).text
 
 
 def test_ablauf_von_anmeldung_bis_rechnung(client, laufend):
