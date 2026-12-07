@@ -31,6 +31,12 @@ if (-not (Test-Path "nachbarstrom.db")) {
     }
 }
 
+# Nur Testbetrieb (Port 8000): ohne Firmendaten erstellt die Plattform keine Rechnungen und Vertraege.
+# Deshalb hier klar erkennbare Testangaben, der Echtbetrieb nimmt die Werte aus betrieb\nachbarstrom.env.
+if (-not $env:NACHBARSTROM_FIRMA_ADRESSE) { $env:NACHBARSTROM_FIRMA_ADRESSE = "Testbetrieb, keine echte Adresse" }
+if (-not $env:NACHBARSTROM_FIRMA_FN) { $env:NACHBARSTROM_FIRMA_FN = "FN Testbetrieb" }
+if (-not $env:NACHBARSTROM_FIRMA_UID) { $env:NACHBARSTROM_FIRMA_UID = "UID Testbetrieb" }
+
 $sicher = Read-Host "Passwort fuer die Verwaltung festlegen (Benutzer: admin)" -AsSecureString
 $env:NACHBARSTROM_ADMIN_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
     [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sicher))

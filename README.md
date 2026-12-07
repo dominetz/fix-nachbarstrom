@@ -55,6 +55,10 @@ FIX PV handelt als bevollmächtigter Dienstleister, nicht als Organisator.
 | Servicegebühr ct/kWh je Gruppe/GEA, eigene Rechnungsnummer FIX-…, Zahlungsstatus | fertig (Stufe 3), USt-Satz prüfen |
 | P2P Einrichtungsgebühr je Vertrag (Rechnung FIX-…-E an den Erzeuger), je Gruppe mit oder ohne Abrechnung über FIX (dann plus Servicegebühr je kWh), Schenkung kostenlos | fertig, Beträge und Texte prüfen |
 | Öffentliche Seiten `/gea` (Anfrage für ein Haus) und `/anfrage` (allgemeine Frage), Liste unter Verwaltung → Anfragen | fertig (Stufe 3) |
+| Vor echten Kunden (Prüfbericht P0): Danke-Seite mit Einmal-Token, IBAN-Änderung nur nach Bestätigung durch FIX, persönliche Links neu ausstellbar | fertig |
+| Unterschriftslinks erst mit festgelegtem Preis (oder bewusst „Schenkung“), danach Preis/USt/Modell gesperrt, unterschriebene Fassung mit SHA-256 | fertig |
+| Keine Doppelabrechnung überschneidender Zeiträume (Rechnungen und Servicegebühr), Rechnungen als unveränderlicher Snapshot, Storno mit Stornorechnung | fertig |
+| CSRF-Schutz der Verwaltung (Origin/Referer), keine Rechnungen/Verträge ohne vollständige Firmendaten | fertig |
 | Automatische EDA-Anbindung (E-Mail/KEP) | braucht Marktpartner-ID und EDA-Zugang |
 | Automatischer Mailversand (SMTP), SEPA-Lastschrift | später, nach Freigabe |
 
@@ -140,6 +144,8 @@ Die Sicherungen liegen auf demselben Server. Für den Fall, dass der Server ausf
 Vom Testbetrieb in den Echtbetrieb: `systemctl stop nachbarstrom`, `/var/lib/nachbarstrom/nachbarstrom.db` wegsichern (umbenennen), `systemctl start nachbarstrom`. Die Plattform beginnt dann mit einer leeren Datenbank.
 
 **Schutz:** Die Verwaltung ist nur mit Passwort erreichbar, nach 10 falschen Versuchen ist die Adresse 15 Minuten gesperrt. Persönliche Links und die Verwaltung erscheinen nicht in Suchmaschinen. Schriften kommen vom eigenen Server, es werden keine Inhalte von fremden Servern geladen und keine Cookies gesetzt.
+
+**Firmendaten sind Pflicht:** Ohne `NACHBARSTROM_FIRMA`, `NACHBARSTROM_FIRMA_ADRESSE`, `NACHBARSTROM_FIRMA_FN`, `NACHBARSTROM_FIRMA_UID` und `NACHBARSTROM_FIRMA_EMAIL` (oder mit dem Platzhalter „[… eintragen]“) erstellt die Plattform keine Rechnungen und keine Verträge und zeigt in der Verwaltung, was fehlt. Der lokale Testbetrieb (`Nachbarstrom starten.bat`) setzt dafür erkennbare Testangaben.
 
 **Impressum und Datenschutz** (`/impressum`, `/datenschutz`) sind Entwürfe mit Platzhaltern. Firmendaten in der Einstellungsdatei eintragen, Texte rechtlich prüfen lassen und erst dann `NACHBARSTROM_RECHTSTEXTE_GEPRUEFT=ja` setzen. Bis dahin steht auf beiden Seiten ein Entwurfshinweis.
 
