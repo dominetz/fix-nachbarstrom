@@ -157,7 +157,7 @@ def anlegen(neu: bool = False) -> None:
                                anteil_prozent=round(100 / len(wohnungen), 2) if statisch else None))
                 leute_gea.append(w)
             geas.append((g, b, leute_gea, {w.id: 1 / len(wohnungen) for w in leute_gea} if statisch else None))
-            s.add(nachrichten.willkommen_gea(b, g.id, g.titel, kundenlink(b.id)))
+            s.add(nachrichten.willkommen_gea(b, g.id, g.titel, kundenlink(b)))
         s.commit()
 
         # Fiktives Jahr simulieren und als Monatsexporte schreiben
@@ -213,7 +213,7 @@ def anlegen(neu: bool = False) -> None:
                     x.bezahlt_am = x.datum + timedelta(days=zufall.randint(2, 12))
         # Neue Anmeldungen ohne Gruppe bekommen ihre Willkommensmail in den Postausgang
         for i in (10, 11, 12):
-            s.add(nachrichten.willkommen(leute[i], kundenlink(leute[i].id)))
+            s.add(nachrichten.willkommen(leute[i], kundenlink(leute[i])))
         # Zwei Anfragen über die Startseite
         s.add(Anfrage(art="gea", vorname="Nora", nachname="Talhammer", firma="Hausverwaltung Talblick",
                       email="anfrage1@example.com", telefon="0000 000000", strasse="Talblickstraße 9", plz="6800",

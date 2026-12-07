@@ -62,6 +62,7 @@
 {% if verwaltet %}<div class="karte"><h2>Konto für Zahlungen</h2>
 <p class="klein">Die Wohnungen überweisen direkt auf dieses Konto. Die IBAN steht mit QR-Code auf jeder Rechnung.</p>
 {% if iban %}<p>Hinterlegt: <code>{{ iban }}</code></p>{% endif %}
+{% if iban_neu %}<p class="hinweis">Änderung auf <code>{{ iban_neu }}</code> beantragt. Zu Ihrer Sicherheit prüfen wir jede Änderung und übernehmen sie nach kurzer Rückfrage. Bis dahin gilt {{ "das bisherige Konto" if iban else "noch kein Konto" }}.</p>{% endif %}
 {% if iban_fehler %}<p class="fehler">Diese IBAN stimmt nicht. Bitte noch einmal prüfen.</p>{% endif %}
 <form method="post" action="/mein/{{ t.id }}/{{ token }}/iban" class="zeile"><div><input name="iban" required placeholder="AT.. .... .... .... ...."></div><button>{{ "Ändern" if iban else "Speichern" }}</button></form></div>{% endif %}
 <p class="klein">Fragen? {{ dienstleister.email }}</p>

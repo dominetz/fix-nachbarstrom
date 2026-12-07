@@ -284,6 +284,7 @@ def test_dienstleistung_kundenbereich_postausgang_preis(client, laufend):
     assert "stimmt nicht" in c.get(f"{erz}?iban_fehler=1").text
     c.post(f"{erz}/iban", data={"iban": "AT61 1904 3002 3457 3201"})
     assert "AT61 1904" in c.get(erz).text
+    c.post("/verwaltung/teilnehmer/1/iban", auth=auth, data={"aktion": "bestaetigen"})  # FIX prüft die Änderung
 
     c.post(f"/verwaltung/gruppe/{gid}", auth=auth, data={"status": "aktiv", "preis_ct_kwh": 10, "ust_satz": 0})
     # Preis in aktiver Gruppe nur per Ankündigung
@@ -1080,6 +1081,11 @@ def _pfad(link: str) -> str:
     return "/" + link.split("://", 1)[1].split("/", 1)[1]
 
 
+def _kundenlink(engine, tid: int) -> str:
+    with Session(engine) as s:
+        return _pfad(main.kundenlink(s.get(Teilnehmer, tid)))
+
+
 def test_p2p_einmalig_einrichtung(client, einmalig):
     """Erzeuger stellt die Rechnungen selbst: wir verrechnen Einrichtung und Servicegebühr und liefern die Zahlen."""
     from app import config
@@ -1147,24 +1153,24 @@ def test_p2p_einmalig_einrichtung(client, einmalig):
     assert "Stellt der Erzeuger selbst" in c.get(f"/verwaltung/gruppe/{gid}/infoblatt", auth=auth).text
 
     # Kundenbereich: der Erzeuger sieht unsere Rechnung, braucht aber keine IBAN für Abnehmer-Rechnungen
-    bereich = _pfad(main.kundenlink(1))
+    bereich = _kundenlink(engine, 1)
     seite = c.get(bereich).text
     assert f"{bereich}/gebuehr/{x.id}" in seite and "Unsere Rechnung" in seite and "Konto für Zahlungen" not in seite
     assert "Zahlen für Ihre Rechnungen" in seite
     rechnung = c.get(f"{bereich}/gebuehr/{x.id}").text
     assert "Einrichtung Peer-to-Peer-Vertrag" in rechnung and "Leistungsdatum" in rechnung
-    assert "Ihre Rechnung kommt direkt vom Erzeuger" in c.get(_pfad(main.kundenlink(2))).text
+    assert "Ihre Rechnung kommt direkt vom Erzeuger" in c.get(_kundenlink(engine, 2)).text
 
 
 def test_p2p_schenkung_ohne_rechnung(client, einmalig):
-    c, _ = client
+    c, engine = client
     auth = ("admin", "test")
     _anmelden(c, "erzeuger", 1, anlage_kwp=10, jahresverbrauch_kwh=3000, profiltyp="haushalt")
     _anmelden(c, "abnehmer", 2)
     c.post("/verwaltung/gruppe", data={"erzeuger_id": 1, "abnehmer_ids": "2"}, auth=auth)
     assert "Der Abnehmer bekommt keine Rechnung" in c.get("/verwaltung/gruppe/1/vertrag", auth=auth).text
     assert "Keine, der Strom ist geschenkt" in c.get("/verwaltung/gruppe/1/infoblatt", auth=auth).text
-    assert "Der Strom ist geschenkt" in c.get(_pfad(main.kundenlink(2))).text
+    assert "Der Strom ist geschenkt" in c.get(_kundenlink(engine, 2)).text
 
 
 def test_p2p_schenkung_nur_einrichtung(client, laufend, monkeypatch):
@@ -1194,7 +1200,7 @@ def test_p2p_schenkung_nur_einrichtung(client, laufend, monkeypatch):
     with Session(engine) as s:
         assert not s.exec(select(Rechnung)).all()
         assert [x.art for x in s.exec(select(main.Gebuehr)).all()] == ["einrichtung"]
-    assert "Der Strom ist geschenkt" in c.get(_pfad(main.kundenlink(2))).text
+    assert "Der Strom ist geschenkt" in c.get(_kundenlink(engine, 2)).text
 
     # Später „bei allen mitschneiden“: dann auch bei Schenkungen die Servicegebühr
     monkeypatch.setattr(config, "SCHENKUNG_SERVICEGEBUEHR", True)
@@ -1231,7 +1237,7 @@ def test_p2p_einrichtung_plus_laufend(client, laufend):
     with Session(engine) as s:
         assert sorted(x.art for x in s.exec(select(main.Gebuehr)).all()) == ["einrichtung", "kwh"]
     # Der Erzeuger sieht beide Rechnungen von uns und hat sie als Aufgabe
-    bereich = c.get(_pfad(main.kundenlink(1))).text
+    bereich = c.get(_kundenlink(engine, 1)).text
     assert "Unsere Rechnungen an Sie" in bereich and "FIX-0001-E" in bereich and "FIX-0001-202606" in bereich
     assert bereich.count("Unsere Rechnung FIX-0001-") == 2
 
@@ -1338,3 +1344,63 @@ def test_ohne_firmendaten_keine_rechnungen_und_vertraege(client, laufend, monkey
                   c.get(_pfad(main.unterschriftslink(1, 2))).text, c.get("/verwaltung/gruppe/1/vertrag", auth=auth).text):
         assert not any(p in seite for p in PLATZHALTER), seite
     assert "Umsatzsteuerbefreit – Kleinunternehmer gem. § 6 Abs. 1 Z 27 UStG" in c.get(f"/verwaltung/rechnung/{r.id}", auth=auth).text
+
+
+def test_danke_seite_ohne_fremde_bereiche(client):
+    c, engine = client
+    r = _anmelden(c, "erzeuger", 1, anlage_kwp=10, jahresverbrauch_kwh=3000, profiltyp="haushalt")
+    ziel = r.headers["location"]
+    assert ziel.startswith("/danke/") and len(ziel.rsplit("/", 1)[1]) >= 20  # zufällig, keine fortlaufende Nummer
+    seite = c.get(ziel).text
+    assert "Danke" in seite and "/mein/" not in seite and "per E-Mail" in seite
+    assert "einladung=" in seite  # Einladungslink für den Wunschnachbarn bleibt
+    for alt in ("/danke/1", "/danke/2", "/danke/falsch"):
+        assert c.get(alt).status_code == 404
+    # Nur kurz nach der Anmeldung gültig
+    with Session(engine) as s:
+        t = s.get(Teilnehmer, 1)
+        t.danke_bis = main.jetzt() - timedelta(minutes=1)
+        s.add(t)
+        s.commit()
+    assert c.get(ziel).status_code == 404
+
+
+def test_iban_aenderung_nur_nach_bestaetigung(client):
+    c, engine = client
+    auth = ("admin", "test")
+    _anmelden(c, "erzeuger", 1, anlage_kwp=10, jahresverbrauch_kwh=3000, profiltyp="haushalt")
+    bereich = _kundenlink(engine, 1)
+    c.post(f"{bereich}/iban", data={"iban": "AT61 1904 3002 3457 3201"})
+    with Session(engine) as s:
+        t = s.get(Teilnehmer, 1)
+        assert t.iban is None and t.iban_neu == "AT611904300234573201"
+    seite = c.get(bereich).text
+    assert "beantragt" in seite and "AT61 1904" in seite
+    assert "IBAN-Änderung" in c.get("/verwaltung", auth=auth).text
+    liste = c.get("/verwaltung/teilnehmer", auth=auth).text
+    assert "AT61 1904 3002 3457 3201" in liste and "/verwaltung/teilnehmer/1/iban" in liste
+    c.post("/verwaltung/teilnehmer/1/iban", auth=auth, data={"aktion": "bestaetigen"})
+    with Session(engine) as s:
+        t = s.get(Teilnehmer, 1)
+        assert t.iban == "AT611904300234573201" and t.iban_neu is None
+    assert "Ihr Konto für die Zahlungen wurde geändert" in c.get("/verwaltung/postausgang", auth=auth).text
+    # Zweite Änderung abgelehnt: das bisherige Konto bleibt
+    c.post(f"{bereich}/iban", data={"iban": "DE89 3704 0044 0532 0130 00"})
+    c.post("/verwaltung/teilnehmer/1/iban", auth=auth, data={"aktion": "ablehnen"})
+    with Session(engine) as s:
+        t = s.get(Teilnehmer, 1)
+        assert t.iban == "AT611904300234573201" and t.iban_neu is None
+    assert "IBAN-Änderung" not in c.get("/verwaltung", auth=auth).text
+
+
+def test_persoenlicher_link_neu_ausstellen(client):
+    c, engine = client
+    auth = ("admin", "test")
+    _anmelden(c, "abnehmer", 2)
+    alt = _kundenlink(engine, 1)
+    assert c.get(alt).status_code == 200
+    r = c.post("/verwaltung/teilnehmer/1/neuer_link", auth=auth, follow_redirects=False)
+    assert r.status_code == 303
+    neu = _kundenlink(engine, 1)
+    assert neu != alt and c.get(alt).status_code == 404 and c.get(neu).status_code == 200
+    assert neu in c.get("/verwaltung/postausgang", auth=auth).text

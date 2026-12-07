@@ -5,6 +5,7 @@
 {% set fehlen = firmendaten_fehlen() %}{% if fehlen %}<div class="fehler"><b>Firmendaten fehlen:</b> {{ fehlen|join(", ") }}. Bis sie in der Einstellungsdatei stehen, erstellt die Plattform keine Rechnungen und keine Verträge.</div>{% endif %}
 <p class="unter">P2P: {{ erzeuger }} Erzeuger und {{ abnehmer }} Abnehmer angemeldet · {{ gea_zeilen|length }} GEA{% if gesamt %} · Energiedaten bis {{ gesamt.bis.strftime("%d.%m.%Y") }}{% endif %}</p>
 
+{% if k.iban_antraege %}<div class="warnung"><b>IBAN-Änderung:</b> {{ k.iban_antraege }} Antrag/Anträge aus dem Kundenbereich warten auf Bestätigung. <a href="/verwaltung/teilnehmer#iban">Jetzt prüfen</a></div>{% endif %}
 {% if testmodus %}
 <details class="karte test anleitung">
 <summary><span><h2>Testbetrieb: so probierst du alles aus</h2>

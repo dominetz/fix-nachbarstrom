@@ -90,6 +90,16 @@ class Teilnehmer(SQLModel, table=True):
     jahresverbrauch_kwh: float = 0  # Abnehmer, beim Erzeuger der Eigenverbrauch
     anlage_kwp: float = 0  # nur Erzeuger
     iban: Optional[str] = None  # nur Erzeuger: Konto für die Zahlungen der Abnehmer
+    iban_neu: Optional[str] = None  # beantragte Änderung aus dem Kundenbereich, gilt erst nach Bestätigung durch FIX
+    iban_neu_seit: Optional[datetime] = None
+    link_version: int = 0  # Zähler für den persönlichen Link, erhöhen macht den alten Link ungültig
+    danke_token: Optional[str] = None  # einmaliger Zugang zur Danke-Seite direkt nach der Anmeldung
+    danke_bis: Optional[datetime] = None
+    iban_neu: Optional[str] = None  # beantragte Änderung aus dem Kundenbereich, gilt erst nach Bestätigung durch FIX
+    iban_neu_seit: Optional[datetime] = None
+    link_version: int = 0  # Zähler für den persönlichen Link, erhöhen macht den alten Link ungültig
+    danke_token: Optional[str] = None  # einmaliger Zugang zur Danke-Seite direkt nach der Anmeldung
+    danke_bis: Optional[datetime] = None
     wohnung: Optional[str] = None  # GEA: Top-Nummer oder Bezeichnung der Wohnung
     wunschpartner: Optional[str] = None  # P2P: Nachbar, mit dem jemand teilen möchte (freier Text)
     einladung_von: Optional[int] = Field(default=None, foreign_key="teilnehmer.id")

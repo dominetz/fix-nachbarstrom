@@ -90,3 +90,21 @@ def einrichtung(t: Teilnehmer, gruppe_id: int, nummer: str, brutto: str, faellig
                           f"{brutto} € für die Einrichtung Ihres Nachbarstrom-Vertrags (Vermittlung, Vertrag und "
                           f"Anmeldung beim Netzbetreiber), fällig bis {faellig:%d.%m.%Y}. Sie können sie hier ansehen "
                           f"und als PDF speichern:\n{link}{GRUSS}")
+
+
+def iban_geaendert(t: Teilnehmer, iban: str, kundenlink: str) -> Nachricht:
+    """Bestätigung an den Kunden: wenn er die Änderung nicht selbst beantragt hat, merkt er es hier."""
+    return Nachricht(teilnehmer_id=t.id, art="iban",
+                     betreff=f"{MARKE}: Ihr Konto für die Zahlungen wurde geändert",
+                     text=f"Hallo {t.vorname or t.firma or ''},\n\nIhr Konto für die Zahlungen wurde geändert. "
+                          f"Ab sofort steht auf neuen Rechnungen die IBAN {iban}.\n\nHaben Sie diese Änderung nicht "
+                          f"selbst beantragt? Dann melden Sie sich bitte sofort bei uns: {DIENSTLEISTER['email']}.\n\n"
+                          f"Ihr Bereich: {kundenlink}{GRUSS}")
+
+
+def neuer_link(t: Teilnehmer, kundenlink: str) -> Nachricht:
+    return Nachricht(teilnehmer_id=t.id, art="link",
+                     betreff=f"{MARKE}: Ihr neuer persönlicher Link",
+                     text=f"Hallo {t.vorname or t.firma or ''},\n\nwir haben Ihnen einen neuen Link zu Ihrem "
+                          f"persönlichen Bereich ausgestellt. Der bisherige Link gilt nicht mehr.\n\n{kundenlink}\n\n"
+                          f"Bitte geben Sie den Link nicht weiter.{GRUSS}")

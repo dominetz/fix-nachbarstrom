@@ -194,12 +194,18 @@ def unterschrift_token(gruppe_id: int, teilnehmer_id: int) -> str:
     return _signatur(f"{gruppe_id}:{teilnehmer_id}")
 
 
-def kunden_token(teilnehmer_id: int) -> str:
-    return _signatur(f"kunde:{teilnehmer_id}")
+def kunden_token(t: Teilnehmer) -> str:
+    """Token für den persönlichen Bereich. Mit jeder neu ausgestellten Version gilt der alte Link nicht mehr
+    (Version 0 ist der ursprüngliche Link, damit verschickte Links gültig bleiben)."""
+    version = t.link_version or 0
+    return _signatur(f"kunde:{t.id}" if not version else f"kunde:{t.id}:{version}")
 
 
-def kundenlink(teilnehmer_id: int) -> str:
-    return f"{config.BASIS_URL}/mein/{teilnehmer_id}/{kunden_token(teilnehmer_id)}"
+def kundenlink(t: Teilnehmer) -> str:
+    return f"{config.BASIS_URL}/mein/{t.id}/{kunden_token(t)}"
+
+
+DANKE_GUELTIG = timedelta(minutes=30)
 
 
 def unterschriftslink(gruppe_id: int, teilnehmer_id: int) -> str:
@@ -322,17 +328,23 @@ def anmelden(request: Request, s: Session = Depends(sitzung),
     if e and not e.eingeloest_von:
         e.eingeloest_von = t.id
         s.add(e)
-    s.add(nachrichten.willkommen(t, kundenlink(t.id)))
+    s.add(nachrichten.willkommen(t, kundenlink(t)))
+    # Danke-Seite nur über ein zufälliges, kurz gültiges Token. Den persönlichen Bereich gibt es nur per Mail.
+    t.danke_token, t.danke_bis = secrets.token_urlsafe(24), jetzt() + DANKE_GUELTIG
+    s.add(t)
     s.commit()
-    return RedirectResponse(f"/danke/{t.id}", status_code=303)
+    return RedirectResponse(f"/danke/{t.danke_token}", status_code=303)
 
 
-@app.get("/danke/{tid}", response_class=HTMLResponse)
-def danke(request: Request, tid: int, s: Session = Depends(sitzung)):
-    t = s.get(Teilnehmer, tid)
-    if not t:
+@app.get("/danke/{token}", response_class=HTMLResponse)
+def danke(request: Request, token: str, s: Session = Depends(sitzung)):
+    t = s.exec(select(Teilnehmer).where(Teilnehmer.danke_token == token)).first() if len(token) >= 20 else None
+    bis = t.danke_bis if t else None
+    if bis and bis.tzinfo is None:  # SQLite speichert ohne Zeitzone
+        bis = bis.replace(tzinfo=jetzt().tzinfo)
+    if not t or not bis or bis < jetzt():
         raise HTTPException(404)
-    return _seite(request, "danke.html", t=t, link=einladungslink(s, t), bereich=kundenlink(t.id))
+    return _seite(request, "danke.html", t=t, link=einladungslink(s, t))
 
 
 def einladungslink(s: Session, t: Teilnehmer) -> str:
@@ -511,6 +523,7 @@ def uebersicht(request: Request, s: Session = Depends(sitzung), _=Depends(verwal
         "gebuehren": sum(x.netto for x in alle_gebuehren if x.bis > seit),
         "gebuehren_offen": sum(x.brutto for x in alle_gebuehren if not x.bezahlt_am),
         "uploads": len(s.exec(select(Upload)).all()),
+        "iban_antraege": sum(1 for t in teilnehmer if t.iban_neu),
     }
     faellig = []  # Gruppen und GEAs, für die eine Abrechnung möglich ist
     for g in aktiv:
@@ -604,14 +617,45 @@ def p2p_liste(request: Request, s: Session = Depends(sitzung), _=Depends(verwalt
          "einrichtung_fehlt": sum(1 for z in zeilen if z["g"].status == GruppenStatus.AKTIV
                                   and not z["einrichtung"])}
     return _seite(request, "p2p_liste.html", zeilen=zeilen, frei=frei, k=k, namen=namen,
-                  schenkung_gebuehr=config.SCHENKUNG_SERVICEGEBUEHR, bereiche={t.id: kundenlink(t.id) for t in frei})
+                  schenkung_gebuehr=config.SCHENKUNG_SERVICEGEBUEHR, bereiche={t.id: kundenlink(t) for t in frei})
 
 
 @app.get("/verwaltung/teilnehmer", response_class=HTMLResponse)
 def teilnehmer_liste(request: Request, s: Session = Depends(sitzung), _=Depends(verwaltung)):
     liste = s.exec(select(Teilnehmer).order_by(Teilnehmer.erstellt)).all()
     return _seite(request, "teilnehmer.html", liste=liste, in_gruppe=_in_aktiver_gruppe(s),
-                  bereiche={t.id: kundenlink(t.id) for t in liste})
+                  bereiche={t.id: kundenlink(t) for t in liste},
+                  iban_antraege=[(t, zahlung.iban_lesbar(t.iban) if t.iban else None, zahlung.iban_lesbar(t.iban_neu))
+                                 for t in liste if t.iban_neu])
+
+
+@app.post("/verwaltung/teilnehmer/{tid}/iban")
+def iban_aenderung(tid: int, s: Session = Depends(sitzung), _=Depends(verwaltung), aktion: str = Form(...)):
+    """Beantragte IBAN-Änderung aus dem Kundenbereich übernehmen oder verwerfen. Vorher beim Kunden auf
+    bekanntem Weg (Telefon) nachfragen. Bei Übernahme geht eine Bestätigung an den Kunden."""
+    t = s.get(Teilnehmer, tid) or _404()
+    if not t.iban_neu:
+        raise HTTPException(400, "Es gibt keine offene IBAN-Änderung.")
+    if aktion == "bestaetigen":
+        t.iban = t.iban_neu
+        s.add(nachrichten.iban_geaendert(t, zahlung.iban_lesbar(t.iban), kundenlink(t)))
+    elif aktion != "ablehnen":
+        raise HTTPException(400)
+    t.iban_neu, t.iban_neu_seit = None, None
+    s.add(t)
+    s.commit()
+    return RedirectResponse("/verwaltung/teilnehmer#iban", status_code=303)
+
+
+@app.post("/verwaltung/teilnehmer/{tid}/neuer_link")
+def neuer_kundenlink(tid: int, s: Session = Depends(sitzung), _=Depends(verwaltung)):
+    """Neuen persönlichen Link ausstellen, der alte gilt ab sofort nicht mehr. Die Mail landet im Postausgang."""
+    t = s.get(Teilnehmer, tid) or _404()
+    t.link_version = (t.link_version or 0) + 1
+    s.add(t)
+    s.add(nachrichten.neuer_link(t, kundenlink(t)))
+    s.commit()
+    return RedirectResponse("/verwaltung/postausgang", status_code=303)
 
 
 @app.get("/verwaltung/matching", response_class=HTMLResponse)
@@ -655,7 +699,7 @@ def gruppe_anlegen(s: Session = Depends(sitzung), _=Depends(verwaltung),
     for a in abnehmer:
         s.add(Mitglied(gruppe_id=g.id, teilnehmer_id=a.id, erwartete_kwh_jahr=round(menge[a.id])))
     for t in [e] + abnehmer:
-        s.add(nachrichten.unterschrift(t, g.id, unterschriftslink(g.id, t.id), kundenlink(t.id)))
+        s.add(nachrichten.unterschrift(t, g.id, unterschriftslink(g.id, t.id), kundenlink(t)))
     s.commit()
     return RedirectResponse(f"/verwaltung/gruppe/{g.id}", status_code=303)
 
@@ -726,7 +770,7 @@ def gruppe_seite(request: Request, gid: int, s: Session = Depends(sitzung), _=De
     unterschriften = {u.teilnehmer_id for u in s.exec(select(Unterschrift).where(
         Unterschrift.gruppe_id == gid, Unterschrift.dokument == "vertrag")).all()}
     links = {t.id: unterschriftslink(gid, t.id) for t in alle}
-    bereiche = {t.id: kundenlink(t.id) for t in alle}
+    bereiche = {t.id: kundenlink(t) for t in alle}
     zustimmungen = {z.teilnehmer_id: z for z in s.exec(select(Zustimmung).where(Zustimmung.gruppe_id == gid)).all()}
     rechnungen = s.exec(select(Rechnung).where(Rechnung.gruppe_id == gid).order_by(Rechnung.bis.desc())).all()
     namen = {t.id: t.name for t in alle}
@@ -894,7 +938,7 @@ def rechnung_anlegen(s: Session, g: Gruppe, t: Teilnehmer, von: date, bis: date,
     s.flush()
     if mail:
         s.add(nachrichten.rechnung(t, g.id, nummer, _euro(b.brutto), r.faellig,
-                                   f"{kundenlink(t.id)}/rechnung/{r.id}"))
+                                   f"{kundenlink(t)}/rechnung/{r.id}"))
     return r
 
 
@@ -904,7 +948,7 @@ def gebuehr_anlegen(s: Session, g: Gruppe, von: date, bis: date, kwh: float, dat
     if x and mail:
         e = s.get(Teilnehmer, g.erzeuger_id)
         s.add(nachrichten.gebuehr(e, g.id, x.nummer, _euro(x.brutto), x.faellig,
-                                  f"{kundenlink(e.id)}/gebuehr/{x.id}", g.titel))
+                                  f"{kundenlink(e)}/gebuehr/{x.id}", g.titel))
     return x
 
 
@@ -987,7 +1031,7 @@ def einrichtung_verrechnen(gid: int, s: Session = Depends(sitzung), _=Depends(ve
         raise HTTPException(400, "Bitte zuerst den Betrag der Einrichtungsgebühr in den Einstellungen eintragen.")
     x = gebuehren.einrichtung_anlegen(s, g)
     e = s.get(Teilnehmer, g.erzeuger_id)
-    s.add(nachrichten.einrichtung(e, g.id, x.nummer, _euro(x.brutto), x.faellig, f"{kundenlink(e.id)}/gebuehr/{x.id}"))
+    s.add(nachrichten.einrichtung(e, g.id, x.nummer, _euro(x.brutto), x.faellig, f"{kundenlink(e)}/gebuehr/{x.id}"))
     s.commit()
     return RedirectResponse(f"/verwaltung/gruppe/{gid}#einrichtung", status_code=303)
 
@@ -1075,7 +1119,7 @@ def rechnung_mahnung(rid: int, s: Session = Depends(sitzung), _=Depends(verwaltu
     r = s.get(Rechnung, rid) or _404()
     t = s.get(Teilnehmer, r.abnehmer_id)
     s.add(nachrichten.zahlungserinnerung(t, r.gruppe_id, r.nummer, _euro(r.brutto), r.faellig,
-                                         f"{kundenlink(t.id)}/rechnung/{r.id}"))
+                                         f"{kundenlink(t)}/rechnung/{r.id}"))
     r.gemahnt_am = date.today()
     s.add(r)
     s.commit()
@@ -1126,7 +1170,7 @@ def import_verarbeiten(s: Session, inhalt: bytes, dateiname: str, ziel_gid: int 
         g, ergebnis = importe.gea_anlegen(s, imp, angaben or {})
         betreiber = s.get(Teilnehmer, g.erzeuger_id)
         if betreiber.email:
-            s.add(nachrichten.willkommen_gea(betreiber, g.id, g.titel, kundenlink(betreiber.id)))
+            s.add(nachrichten.willkommen_gea(betreiber, g.id, g.titel, kundenlink(betreiber)))
         return {**basis, **ergebnis, "gea_neu": g, "erkannt": "neu angelegt"}
     g = s.get(Gruppe, ziel_gid) if ziel_gid else None
     erkannt = "ausgewählt"
@@ -1277,7 +1321,7 @@ async def gea_neu(request: Request, s: Session = Depends(sitzung), _=Depends(ver
         g, _e = importe.gea_anlegen(s, None, angaben)
         betreiber = s.get(Teilnehmer, g.erzeuger_id)
         if betreiber.email:
-            s.add(nachrichten.willkommen_gea(betreiber, g.id, g.titel, kundenlink(betreiber.id)))
+            s.add(nachrichten.willkommen_gea(betreiber, g.id, g.titel, kundenlink(betreiber)))
     else:
         ergebnis = import_verarbeiten(s, inhalt, dateiname, aktion="gea_neu", angaben=angaben)
         if u:
@@ -1319,8 +1363,8 @@ def gea_seite(request: Request, gid: int, s: Session = Depends(sitzung), _=Depen
     return _seite(request, "gea.html", g=g, betreiber=betreiber, a=a, tag=tag, tagesdiagramm=tagesdiagramm,
                   wohnungen=wohnungen, rechnungen=rechnungen, gebuehren=gebuehr_liste,
                   namen={t.id: t.name for _, t in wohnungen}, vorschlag=abrechnungs_vorschlag(s, g),
-                  zeitraeume=gea.zeitraeume(s, g), bereich=kundenlink(betreiber.id),
-                  bereiche={t.id: kundenlink(t.id) for _, t in wohnungen}, stati=GEA_STATUS, anfrage=anfrage,
+                  zeitraeume=gea.zeitraeume(s, g), bereich=kundenlink(betreiber),
+                  bereiche={t.id: kundenlink(t) for _, t in wohnungen}, stati=GEA_STATUS, anfrage=anfrage,
                   ohne_zp=betreiber.zaehlpunkt.startswith(importe.OHNE_ZP),
                   frueheste_aenderung=date.today() + timedelta(days=31))
 
@@ -1468,7 +1512,7 @@ def preisaenderung(gid: int, s: Session = Depends(sitzung), _=Depends(verwaltung
     s.add(g)
     for _m, t in _gruppen_daten(s, g)["abnehmer"]:
         s.add(nachrichten.preisaenderung(t, g.id, _euro(alt), _euro(neuer_preis), ab, grund.strip(),
-                                         kundenlink(t.id)))
+                                         kundenlink(t)))
     s.commit()
     return RedirectResponse("/verwaltung/postausgang", status_code=303)
 
@@ -1495,9 +1539,10 @@ def nachricht_gesendet(nid: int, s: Session = Depends(sitzung), _=Depends(verwal
 # ---------------------------------------------------------------- Kundenbereich
 
 def _kunde(s: Session, tid: int, token: str) -> Teilnehmer:
-    if not hmac.compare_digest(token, kunden_token(tid)):
+    t = s.get(Teilnehmer, tid)
+    if not t or not hmac.compare_digest(token, kunden_token(t)):
         raise HTTPException(404)
-    return s.get(Teilnehmer, tid) or _404()
+    return t
 
 
 def _gruppe_von(s: Session, t: Teilnehmer) -> Gruppe | None:
@@ -1532,6 +1577,7 @@ def _mein_daten(s: Session, t: Teilnehmer, token: str) -> dict:
              "gea": bool(g and g.art == Art.GEA), "betreiber_gea": False, "ergebnisse": None}
     if t.rolle == Rolle.ERZEUGER:
         daten["iban"] = zahlung.iban_lesbar(t.iban) if t.iban else None
+        daten["iban_neu"] = zahlung.iban_lesbar(t.iban_neu) if t.iban_neu else None
     if not daten["gea"]:  # Wunschnachbar einladen gibt es bei P2P
         daten["einladung"] = einladungslink(s, t)
     if not g:
@@ -1555,7 +1601,7 @@ def _mein_daten(s: Session, t: Teilnehmer, token: str) -> dict:
             daten["aufgaben"].append((f"Im Kundenportal von Vorarlberg Netz zustimmen, bis {frist:%d.%m.%Y}", None))
     # P2P „einmalig“: FIX stellt keine Rechnungen an die Abnehmer, die IBAN braucht es hier nicht
     rechnet_fix = (g.modell == Modell.VERWALTET) if gea_art else not gebuehren.einmalig(g)
-    if t.rolle == Rolle.ERZEUGER and g.preis_ct_kwh > 0 and rechnet_fix and not t.iban:
+    if t.rolle == Rolle.ERZEUGER and g.preis_ct_kwh > 0 and rechnet_fix and not t.iban and not t.iban_neu:
         daten["aufgaben"].append(("Konto (IBAN) für die Zahlungen eintragen, siehe unten", None))
     abfrage = select(Rechnung).where(Rechnung.gruppe_id == g.id)
     if t.id != g.erzeuger_id:
@@ -1655,9 +1701,12 @@ def mein_iban(tid: int, token: str, s: Session = Depends(sitzung), iban: str = F
         raise HTTPException(400)
     if not zahlung.iban_gueltig(iban):
         return RedirectResponse(f"/mein/{tid}/{token}?iban_fehler=1", status_code=303)
-    t.iban = zahlung.iban_normalisieren(iban)
-    s.add(t)
-    s.commit()
+    # Nicht sofort wirksam: FIX bestätigt die Änderung in der Verwaltung (Schutz vor Zahlungsbetrug)
+    neu = zahlung.iban_normalisieren(iban)
+    if neu != t.iban:
+        t.iban_neu, t.iban_neu_seit = neu, jetzt()
+        s.add(t)
+        s.commit()
     return RedirectResponse(f"/mein/{tid}/{token}", status_code=303)
 
 
