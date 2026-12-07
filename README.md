@@ -146,9 +146,11 @@ Vom Testbetrieb in den Echtbetrieb: `systemctl stop nachbarstrom`, `/var/lib/nac
 ## Tests
 
 ```bash
-pip install -r requirements-dev.txt
-pytest
+pip install -r requirements-dev.txt   # enthält auch requirements.txt
+python -m pytest
 ```
+
+`python -m pytest` (nicht nur `pytest`), damit das Paket `app` aus dem Projektordner gefunden wird. Die Tests setzen eigene Firmendaten und eine Datenbank im Speicher, die echten Daten bleiben unberührt.
 
 ## Annahmen, die noch bestätigt werden müssen
 
