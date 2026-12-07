@@ -108,3 +108,12 @@ def neuer_link(t: Teilnehmer, kundenlink: str) -> Nachricht:
                      text=f"Hallo {t.vorname or t.firma or ''},\n\nwir haben Ihnen einen neuen Link zu Ihrem "
                           f"persönlichen Bereich ausgestellt. Der bisherige Link gilt nicht mehr.\n\n{kundenlink}\n\n"
                           f"Bitte geben Sie den Link nicht weiter.{GRUSS}")
+
+
+def storno(t: Teilnehmer, gruppe_id: int, nummer: str, original: str, link: str) -> Nachricht:
+    return Nachricht(teilnehmer_id=t.id, gruppe_id=gruppe_id, art="storno",
+                     betreff=f"{MARKE}: Storno zu Rechnung {original}",
+                     text=f"Hallo {t.vorname or t.firma or ''},\n\nRechnung {original} ist mit der Stornorechnung "
+                          f"{nummer} aufgehoben. Haben Sie schon bezahlt, verrechnen wir den Betrag mit der "
+                          f"berichtigten Rechnung oder überweisen ihn zurück. Die Stornorechnung finden Sie hier:\n"
+                          f"{link}{GRUSS}")

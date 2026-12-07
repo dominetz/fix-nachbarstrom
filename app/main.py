@@ -49,6 +49,7 @@ async def _lebenszyklus(_app):
     SQLModel.metadata.create_all(engine)
     _spalten_ergaenzen()
     importe.alte_werte_zuordnen(engine)
+    _rechnungen_einfrieren()
     if config.firmendaten_fehlen():
         print("ACHTUNG: Firmendaten fehlen (" + ", ".join(config.firmendaten_fehlen()) + "). Bis sie eingetragen "
               "sind, erstellt die Plattform keine Rechnungen und keine Verträge.", flush=True)
@@ -77,6 +78,18 @@ def _spalten_ergaenzen():
                     zusatz = " DEFAULT '" + standard.replace("'", "''") + "'"
                 with engine.begin() as v:
                     v.execute(text(f"ALTER TABLE {tabelle.name} ADD COLUMN {spalte.name} {typ}{zusatz}"))
+
+
+def _rechnungen_einfrieren():
+    """Rechnungen aus der Zeit vor den Snapshots einmal mit dem heutigen Stand festhalten. Ab dann zeigen
+    sie immer diesen Stand, auch wenn sich Namen, Adressen oder das Konto ändern."""
+    with Session(engine) as s:
+        for r in s.exec(select(Rechnung).where(Rechnung.snapshot == None)).all():  # noqa: E711
+            r.snapshot = json.dumps(rechnung_snapshot(s, r), ensure_ascii=False)
+            s.add(r)
+        for x in s.exec(select(Gebuehr).where(Gebuehr.snapshot == None)).all():  # noqa: E711
+            gebuehren.einfrieren(s, x)
+        s.commit()
 
 
 app = FastAPI(title=config.MARKE, lifespan=_lebenszyklus, docs_url=None, redoc_url=None, openapi_url=None)
@@ -129,9 +142,18 @@ vorlagen = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 
 def rechnung_status(r: Rechnung, heute: date | None = None) -> str:
+    if r.storno_zu_id:
+        return "Storno"
+    if r.storniert_am:
+        return "storniert"
     if r.bezahlt_am:
         return "bezahlt"
     return "überfällig" if (heute or date.today()) > r.faellig else "offen"
+
+
+def ist_offen(r: Rechnung | Gebuehr) -> bool:
+    """Noch zu bezahlen: nicht bezahlt, nicht storniert und keine Stornorechnung."""
+    return not r.bezahlt_am and not r.storniert_am and not r.storno_zu_id
 
 
 def zp_anzeige(nummer: str) -> str:
@@ -142,7 +164,7 @@ vorlagen.env.globals.update(marke=config.MARKE, dienstleister=config.DIENSTLEIST
                             gea_status_text=GEA_STATUS_TEXT, maskiert=zp_anzeige, rechnung_status=rechnung_status,
                             monatsname=diagramme.monatsname, feld_text=eda_import.FELD_TEXT,
                             einmalig=gebuehren.einmalig, dienstleister_ust=config.DIENSTLEISTER_UST,
-                            firmendaten_fehlen=config.firmendaten_fehlen)
+                            firmendaten_fehlen=config.firmendaten_fehlen, ist_offen=ist_offen)
 vorlagen.env.filters["zahl"] = lambda x, s=0: f"{x:,.{s}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 sicherheit = HTTPBasic(auto_error=True)
 
@@ -534,7 +556,7 @@ def uebersicht(request: Request, s: Session = Depends(sitzung), _=Depends(verwal
     alle_gebuehren = s.exec(select(Gebuehr)).all()
     heute = date.today()
     gesamt = _auswertung_mehrere(s, aktiv)
-    offen = [r for r in rechnungen if not r.bezahlt_am]
+    offen = [r for r in rechnungen if ist_offen(r)]
     belegt = _in_aktiver_gruppe(s)
     in_gea = {t.id for g in geas for t in importe.zaehlpunkte(s, g).values()}
     seit = (gesamt["bis"] if gesamt else heute) - timedelta(days=365)
@@ -551,7 +573,7 @@ def uebersicht(request: Request, s: Session = Depends(sitzung), _=Depends(verwal
         "frei": sum(1 for t in teilnehmer if t.id not in belegt and t.id not in in_gea),
         "anfragen": len(s.exec(select(Anfrage).where(Anfrage.status == "neu")).all()),
         "gebuehren": sum(x.netto for x in alle_gebuehren if x.bis > seit),
-        "gebuehren_offen": sum(x.brutto for x in alle_gebuehren if not x.bezahlt_am),
+        "gebuehren_offen": sum(x.brutto for x in alle_gebuehren if ist_offen(x)),
         "uploads": len(s.exec(select(Upload)).all()),
         "iban_antraege": sum(1 for t in teilnehmer if t.iban_neu),
     }
@@ -568,7 +590,8 @@ def uebersicht(request: Request, s: Session = Depends(sitzung), _=Depends(verwal
         was = "Servicegebühr" if gebuehren.nur_gebuehr(g, von) else "Abrechnung"
         faellig.append((g, s.get(Teilnehmer, g.erzeuger_id), von, bis, bool(letzter and letzter >= bis), was))
     # Aktive P2P-Gruppen, deren Einrichtung noch nicht verrechnet ist (auch bei einer Schenkung)
-    einrichtungen = {x.gruppe_id: x for x in alle_gebuehren if x.art == "einrichtung"}
+    einrichtungen = {x.gruppe_id: x for x in alle_gebuehren if x.art == "einrichtung"
+                     and not x.storniert_am and not x.storno_zu_id}
     einrichtung_offen = [(g, s.get(Teilnehmer, g.erzeuger_id)) for g in aktiv
                          if g.art == Art.P2P and g.id not in einrichtungen]
     testmodus = any(t.email.endswith("@example.com") for t in teilnehmer)
@@ -620,9 +643,9 @@ def p2p_liste(request: Request, s: Session = Depends(sitzung), _=Depends(verwalt
         e = s.get(Teilnehmer, g.erzeuger_id)
         abnehmer = [t for _, t in importe.mitglieder(s, g)]
         a = _auswertung(s, e, abnehmer, g.id)
-        offen = [r for r in s.exec(select(Rechnung).where(Rechnung.gruppe_id == g.id)).all() if not r.bezahlt_am]
+        offen = [r for r in s.exec(select(Rechnung).where(Rechnung.gruppe_id == g.id)).all() if ist_offen(r)]
         gebuehr_offen = sum(x.brutto for x in s.exec(select(Gebuehr).where(Gebuehr.gruppe_id == g.id)).all()
-                            if not x.bezahlt_am)
+                            if ist_offen(x))
         naechste = abrechnungs_vorschlag(s, g) if g.status == GruppenStatus.AKTIV else None
         zeilen.append({"g": g, "e": e, "abnehmer": abnehmer, "a": a, "naechste": naechste,
                        "einrichtung": gebuehren.einrichtung(s, g),
@@ -643,7 +666,7 @@ def p2p_liste(request: Request, s: Session = Depends(sitzung), _=Depends(verwalt
          "frei": len(frei), "geteilt": sum(z["a"]["geteilt"] for z in aktiv if z["a"]),
          "offen": sum(z["offen"] for z in zeilen), "ueberfaellig": sum(z["ueberfaellig"] for z in zeilen),
          "einrichtung_offen": sum(z["einrichtung"].brutto for z in zeilen
-                                  if z["einrichtung"] and not z["einrichtung"].bezahlt_am),
+                                  if z["einrichtung"] and ist_offen(z["einrichtung"])),
          "einrichtung_fehlt": sum(1 for z in zeilen if z["g"].status == GruppenStatus.AKTIV
                                   and not z["einrichtung"])}
     return _seite(request, "p2p_liste.html", zeilen=zeilen, frei=frei, k=k, namen=namen,
@@ -975,7 +998,9 @@ _schenkung = gebuehren.schenkung
 def rechnung_ueberschneidung(s: Session, g: Gruppe, t: Teilnehmer, von: date, bis: date) -> Rechnung | None:
     """Rechnung an denselben Abnehmer in dieser Gruppe, deren Zeitraum sich mit von–bis überschneidet."""
     return s.exec(select(Rechnung).where(Rechnung.gruppe_id == g.id, Rechnung.abnehmer_id == t.id,
-                                         Rechnung.von <= bis, Rechnung.bis >= von).order_by(Rechnung.von)).first()
+                                         Rechnung.von <= bis, Rechnung.bis >= von,
+                                         Rechnung.storniert_am == None, Rechnung.storno_zu_id == None)  # noqa: E711
+                  .order_by(Rechnung.von)).first()
 
 
 def rechnung_anlegen(s: Session, g: Gruppe, t: Teilnehmer, von: date, bis: date, kwh: float,
@@ -993,6 +1018,7 @@ def rechnung_anlegen(s: Session, g: Gruppe, t: Teilnehmer, von: date, bis: date,
                  brutto=b.brutto, datum=datum, faellig=abrechnung.faelligkeit(datum))
     s.add(r)
     s.flush()
+    r.snapshot = json.dumps(rechnung_snapshot(s, r), ensure_ascii=False)
     if mail:
         s.add(nachrichten.rechnung(t, g.id, nummer, _euro(b.brutto), r.faellig,
                                    f"{kundenlink(t)}/rechnung/{r.id}"))
@@ -1011,9 +1037,13 @@ def gebuehr_anlegen(s: Session, g: Gruppe, von: date, bis: date, kwh: float, dat
 
 def abrechnungs_vorschlag(s: Session, g: Gruppe) -> tuple[date, date]:
     """Nächster offener Zeitraum: ab dem Tag nach der letzten Rechnung, ein Monat oder ein Jahr."""
-    letzte = s.exec(select(Rechnung.bis).where(Rechnung.gruppe_id == g.id).order_by(Rechnung.bis.desc())).first()
+    letzte = s.exec(select(Rechnung.bis).where(Rechnung.gruppe_id == g.id, Rechnung.storniert_am == None,  # noqa: E711
+                                               Rechnung.storno_zu_id == None)  # noqa: E711
+                    .order_by(Rechnung.bis.desc())).first()
     if gebuehren.nur_gebuehr(g):  # FIX stellt nur die Servicegebühr in Rechnung
-        letzte = s.exec(select(Gebuehr.bis).where(Gebuehr.gruppe_id == g.id, Gebuehr.art == "kwh")
+        letzte = s.exec(select(Gebuehr.bis).where(Gebuehr.gruppe_id == g.id, Gebuehr.art == "kwh",
+                                                  Gebuehr.storniert_am == None,  # noqa: E711
+                                                  Gebuehr.storno_zu_id == None)  # noqa: E711
                         .order_by(Gebuehr.bis.desc())).first()
     erster = auswertung.erster_tag(s, list(importe.zaehlpunkte(s, g)), g.id)
     von = letzte + timedelta(days=1) if letzte else (g.aktiv_seit or erster or date.today().replace(day=1))
@@ -1114,14 +1144,33 @@ def rechnung(request: Request, rid: int, s: Session = Depends(sitzung), _=Depend
     return _seite(request, "rechnung.html", **_rechnung_daten(s, r))
 
 
-def _rechnung_daten(s: Session, r: Rechnung) -> dict:
+def rechnung_snapshot(s: Session, r: Rechnung) -> dict:
+    """Inhalt der Rechnung, wie er beim Erstellen gilt: Aussteller (Erzeuger bzw. Betreiber), Empfänger,
+    Adressen, Zählpunkte, Konto, Positionen und Beträge. Angezeigt wird danach nur noch dieser Stand."""
     g = s.get(Gruppe, r.gruppe_id)  # bei einer GEA ist der Erzeuger der Betreiber
-    erzeuger = s.get(Teilnehmer, g.erzeuger_id)
+    e, a = s.get(Teilnehmer, g.erzeuger_id), s.get(Teilnehmer, r.abnehmer_id)
+
+    def person(t: Teilnehmer) -> dict:
+        return {"name": t.name, "strasse": t.strasse, "plz": t.plz, "ort": t.ort}
+
+    return {"aussteller": person(e), "empfaenger": person(a),
+            "gruppe": {"art": g.art.value, "id": g.id, "titel": g.titel, "gemeinschafts_id": g.gemeinschafts_id},
+            "zp_aussteller": None if e.zaehlpunkt.startswith(importe.OHNE_ZP) else e.zaehlpunkt,
+            "zp_empfaenger": a.zaehlpunkt, "iban": e.iban,
+            "positionen": [{"text": "Gemeinsam genutzter Strom aus erneuerbarer Erzeugung (PV)", "menge": r.kwh,
+                            "einheit": "kWh", "preis": r.preis_ct_kwh, "preis_einheit": "ct/kWh", "betrag": r.netto}],
+            "netto": r.netto, "ust_satz": r.ust_satz, "ust": r.ust, "brutto": r.brutto,
+            "dienstleister": {"firma": config.DIENSTLEISTER["firma"], "email": config.DIENSTLEISTER["email"]}}
+
+
+def _rechnung_daten(s: Session, r: Rechnung) -> dict:
+    g = s.get(Gruppe, r.gruppe_id)
+    sn = json.loads(r.snapshot) if r.snapshot else rechnung_snapshot(s, r)
     qr = None
-    if erzeuger.iban and r.brutto > 0:
-        qr = zahlung.qr_svg(erzeuger.name, erzeuger.iban, r.brutto, f"Rechnung {r.nummer}")
-    return {"r": r, "g": g, "abnehmer": s.get(Teilnehmer, r.abnehmer_id), "erzeuger": erzeuger, "qr": qr,
-            "iban": zahlung.iban_lesbar(erzeuger.iban) if erzeuger.iban else None}
+    if sn.get("iban") and r.brutto > 0 and ist_offen(r):
+        qr = zahlung.qr_svg(sn["aussteller"]["name"], sn["iban"], r.brutto, f"Rechnung {r.nummer}")
+    return {"r": r, "g": g, "sn": sn, "qr": qr, "iban": zahlung.iban_lesbar(sn["iban"]) if sn.get("iban") else None,
+            "storno_durch": s.exec(select(Rechnung).where(Rechnung.storno_zu_id == r.id)).first()}
 
 
 @app.get("/verwaltung/rechnungen", response_class=HTMLResponse)
@@ -1150,12 +1199,12 @@ def gebuehr_seite(request: Request, gid: int, s: Session = Depends(sitzung), _=D
 
 def _gebuehr_daten(s: Session, x: Gebuehr) -> dict:
     g = s.get(Gruppe, x.gruppe_id)
+    sn = json.loads(x.snapshot) if x.snapshot else gebuehren.snapshot(s, x)
     qr = None
-    iban = config.DIENSTLEISTER.get("iban")
-    if iban and zahlung.iban_gueltig(iban) and x.brutto > 0:
-        qr = zahlung.qr_svg(config.DIENSTLEISTER["firma"], iban, x.brutto, f"Rechnung {x.nummer}")
-    return {"x": x, "g": g, "empfaenger": s.get(Teilnehmer, x.empfaenger_id), "qr": qr,
-            "iban": zahlung.iban_lesbar(iban) if iban and zahlung.iban_gueltig(iban) else None}
+    if sn.get("iban") and x.brutto > 0 and ist_offen(x):
+        qr = zahlung.qr_svg(sn["aussteller"]["firma"], sn["iban"], x.brutto, f"Rechnung {x.nummer}")
+    return {"x": x, "g": g, "sn": sn, "qr": qr, "iban": zahlung.iban_lesbar(sn["iban"]) if sn.get("iban") else None,
+            "storno_durch": s.exec(select(Gebuehr).where(Gebuehr.storno_zu_id == x.id)).first()}
 
 
 @app.post("/verwaltung/gebuehr/{gid}/bezahlt")
@@ -1179,6 +1228,8 @@ def rechnung_bezahlt(rid: int, s: Session = Depends(sitzung), _=Depends(verwaltu
 @app.post("/verwaltung/rechnung/{rid}/mahnung")
 def rechnung_mahnung(rid: int, s: Session = Depends(sitzung), _=Depends(verwaltung)):
     r = s.get(Rechnung, rid) or _404()
+    if not ist_offen(r):
+        raise HTTPException(400, "Diese Rechnung ist nicht offen (bezahlt, storniert oder Stornorechnung).")
     t = s.get(Teilnehmer, r.abnehmer_id)
     s.add(nachrichten.zahlungserinnerung(t, r.gruppe_id, r.nummer, _euro(r.brutto), r.faellig,
                                          f"{kundenlink(t)}/rechnung/{r.id}"))
@@ -1186,6 +1237,42 @@ def rechnung_mahnung(rid: int, s: Session = Depends(sitzung), _=Depends(verwaltu
     s.add(r)
     s.commit()
     return RedirectResponse("/verwaltung/postausgang", status_code=303)
+
+
+@app.post("/verwaltung/rechnung/{rid}/storno")
+def rechnung_storno(rid: int, s: Session = Depends(sitzung), _=Depends(verwaltung)):
+    """Rechnung stornieren: Stornorechnung mit Bezug und negativen Beträgen, die Rechnung bleibt erhalten.
+    Danach lässt sich der Zeitraum neu verrechnen. Die Mail an den Empfänger landet im Postausgang."""
+    r = s.get(Rechnung, rid) or _404()
+    if r.storniert_am or r.storno_zu_id:
+        raise HTTPException(400, "Diese Rechnung ist schon storniert bzw. selbst eine Stornorechnung.")
+    if not r.snapshot:
+        r.snapshot = json.dumps(rechnung_snapshot(s, r), ensure_ascii=False)
+    heute = date.today()
+    st = Rechnung(nummer=abrechnung.freie_nummer(s, Rechnung, f"{r.nummer}-S"), gruppe_id=r.gruppe_id,
+                  abnehmer_id=r.abnehmer_id, von=r.von, bis=r.bis, kwh=-r.kwh, preis_ct_kwh=r.preis_ct_kwh,
+                  ust_satz=r.ust_satz, netto=-r.netto, ust=-r.ust, brutto=-r.brutto, datum=heute, faellig=heute,
+                  storno_zu_id=r.id, snapshot=abrechnung.storno_snapshot(r.snapshot, r.nummer, r.datum))
+    r.storniert_am = heute
+    s.add(r)
+    s.add(st)
+    s.flush()
+    t = s.get(Teilnehmer, r.abnehmer_id)
+    s.add(nachrichten.storno(t, r.gruppe_id, st.nummer, r.nummer, f"{kundenlink(t)}/rechnung/{st.id}"))
+    s.commit()
+    return RedirectResponse(f"/verwaltung/rechnung/{st.id}", status_code=303)
+
+
+@app.post("/verwaltung/gebuehr/{gid}/storno")
+def gebuehr_storno(gid: int, s: Session = Depends(sitzung), _=Depends(verwaltung)):
+    x = s.get(Gebuehr, gid) or _404()
+    if x.storniert_am or x.storno_zu_id:
+        raise HTTPException(400, "Diese Rechnung ist schon storniert bzw. selbst eine Stornorechnung.")
+    st = gebuehren.stornieren(s, x)
+    e = s.get(Teilnehmer, x.empfaenger_id)
+    s.add(nachrichten.storno(e, x.gruppe_id, st.nummer, x.nummer, f"{kundenlink(e)}/gebuehr/{st.id}"))
+    s.commit()
+    return RedirectResponse(f"/verwaltung/gebuehr/{st.id}", status_code=303)
 
 
 def _sicher_zurueck(ziel: str) -> str:
@@ -1674,7 +1761,7 @@ def _mein_daten(s: Session, t: Teilnehmer, token: str) -> dict:
                                     .order_by(Gebuehr.bis.desc())).all()
         if not gea_art:
             for x in daten["gebuehren"]:
-                if not x.bezahlt_am:
+                if ist_offen(x):
                     text_ = f"Unsere Rechnung {x.nummer} über {_euro(x.brutto)} € bezahlen, fällig bis {x.faellig:%d.%m.%Y}"
                     daten["aufgaben"].append((text_, f"/mein/{t.id}/{token}/gebuehr/{x.id}"))
     if daten["betreiber_gea"]:
@@ -1689,7 +1776,7 @@ def _mein_daten(s: Session, t: Teilnehmer, token: str) -> dict:
         daten["a"] = _auswertung(s, t, [a for _, a in d["abnehmer"]], g.id)
     else:
         daten["a"] = _auswertung(s, None, [t], g.id)
-    offen = [r for r in daten["rechnungen"] if not r.bezahlt_am]
+    offen = [r for r in daten["rechnungen"] if ist_offen(r)]
     if t.id != g.erzeuger_id and offen:
         daten["aufgaben"].append((f"{len(offen)} offene Rechnung(en) bezahlen, siehe unten", None))
     jahre: dict[int, dict] = {}

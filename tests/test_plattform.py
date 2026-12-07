@@ -329,8 +329,11 @@ def test_neue_spalten_in_alter_datenbank(monkeypatch, tmp_path):
     with alt.begin() as v:
         v.execute(text("CREATE TABLE teilnehmer (id INTEGER PRIMARY KEY, vorname VARCHAR)"))
     monkeypatch.setattr(main, "engine", alt)
+    with alt.begin() as v:
+        v.execute(text("CREATE TABLE rechnung (id INTEGER PRIMARY KEY, nummer VARCHAR)"))
     main._spalten_ergaenzen()
     assert "iban" in {c["name"] for c in inspect(alt).get_columns("teilnehmer")}
+    assert {"snapshot", "storniert_am", "storno_zu_id"} <= {c["name"] for c in inspect(alt).get_columns("rechnung")}
 
 
 def test_geheimnis_bleibt_nach_neustart(monkeypatch, tmp_path):
@@ -1515,3 +1518,67 @@ def test_keine_doppelte_abrechnung_bei_ueberschneidung(client, laufend):
         gebuehren = sorted(x.nummer for x in s.exec(select(main.Gebuehr)).all())
     assert nummern == ["NS-0001-00002-202606", "NS-0001-00002-202607", "NS-0001-00002-202607-2"]
     assert gebuehren == ["FIX-0001-202606", "FIX-0001-202607", "FIX-0001-202607-2"]
+
+
+def test_rechnung_unveraenderlich_und_storno(client, laufend):
+    import json
+    from sqlalchemy import text
+    c, engine = client
+    auth = ("admin", "test")
+    _gruppe_mit_daten(c, engine)
+    with Session(engine) as s:  # Konto des Erzeugers wie nach einer bestätigten Änderung
+        e = s.get(Teilnehmer, 1)
+        e.iban = "AT611904300234573201"
+        s.add(e)
+        s.commit()
+    lauf = {"von": "2026-06-01", "bis": "2026-06-30"}
+    c.post("/verwaltung/gruppe/1/abrechnungslauf", auth=auth, data=lauf)
+    with Session(engine) as s:
+        r = s.exec(select(Rechnung)).one()
+        x = s.exec(select(main.Gebuehr)).one()
+        sn = json.loads(r.snapshot)
+        assert sn["empfaenger"]["name"] == "Vor Name2" and sn["iban"] == "AT611904300234573201"
+        assert sn["positionen"][0]["betrag"] == r.netto and json.loads(x.snapshot)["aussteller"]["uid"] == "ATU00000000"
+        rid, xid, nummer, brutto = r.id, x.id, r.nummer, r.brutto
+        # Name, Adresse und Konto ändern sich später
+        a, e = s.get(Teilnehmer, 2), s.get(Teilnehmer, 1)
+        a.nachname, a.ort, e.iban = "Neuname", "Neustadt", "DE89370400440532013000"
+        s.add(a)
+        s.add(e)
+        s.commit()
+    for seite in (c.get(f"/verwaltung/rechnung/{rid}", auth=auth).text, c.get(f"{_kundenlink(engine, 2)}/rechnung/{rid}").text):
+        assert "Vor Name2" in seite and "Neuname" not in seite and "Neustadt" not in seite
+        assert "AT61 1904" in seite and "DE89" not in seite
+
+    # Storno statt Löschen: Stornorechnung mit Bezug, danach lässt sich der Zeitraum neu verrechnen
+    assert c.post(f"/verwaltung/rechnung/{rid}/storno", auth=auth, follow_redirects=False).status_code == 303
+    assert c.post(f"/verwaltung/rechnung/{rid}/storno", auth=auth).status_code == 400  # nur einmal
+    assert c.post(f"/verwaltung/rechnung/{rid}/mahnung", auth=auth).status_code == 400
+    assert c.post(f"/verwaltung/gebuehr/{xid}/storno", auth=auth, follow_redirects=False).status_code == 303
+    with Session(engine) as s:
+        storno = s.exec(select(Rechnung).where(Rechnung.storno_zu_id == rid)).one()
+        assert storno.nummer == f"{nummer}-S" and storno.brutto == -brutto and storno.netto == -s.get(Rechnung, rid).netto
+        assert s.get(Rechnung, rid).storniert_am == date.today()
+        assert main.rechnung_status(s.get(Rechnung, rid)) == "storniert"
+        gstorno = s.exec(select(main.Gebuehr).where(main.Gebuehr.storno_zu_id == xid)).one()
+        sid, gsid = storno.id, gstorno.id
+    seite = c.get(f"/verwaltung/rechnung/{sid}", auth=auth).text
+    assert "Stornorechnung" in seite and f"zu Rechnung {nummer}" in seite and "Vor Name2" in seite
+    assert "Storniert am" in c.get(f"/verwaltung/rechnung/{rid}", auth=auth).text
+    assert "Stornorechnung" in c.get(f"/verwaltung/gebuehr/{gsid}", auth=auth).text
+    assert "Storno" in c.get("/verwaltung/postausgang", auth=auth).text
+    seite = c.post("/verwaltung/gruppe/1/abrechnungslauf", auth=auth, data=lauf).text
+    assert "1 Rechnung(en) erstellt" in seite and "FIX-0001-202606-2" in seite
+    with Session(engine) as s:
+        neu = s.exec(select(Rechnung).where(Rechnung.nummer == f"{nummer}-2")).one()
+        assert json.loads(neu.snapshot)["empfaenger"]["name"] == "Vor Neuname"
+        # Offene Beträge zählen Storniertes nicht
+        offen = [r for r in s.exec(select(Rechnung)).all() if main.ist_offen(r)]
+        assert [r.nummer for r in offen] == [f"{nummer}-2"]
+        # Rechnungen aus der Zeit vor der Umstellung werden beim Start eingefroren
+        neu_id = neu.id
+        s.exec(text("UPDATE rechnung SET snapshot = NULL WHERE id = :i").bindparams(i=neu_id))
+        s.commit()
+    main._rechnungen_einfrieren()
+    with Session(engine) as s:
+        assert json.loads(s.get(Rechnung, neu_id).snapshot)["empfaenger"]["ort"] == "Neustadt"

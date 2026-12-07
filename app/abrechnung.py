@@ -103,3 +103,19 @@ def freie_nummer(s, tabelle, basis: str) -> str:
 
 def zeitraum_text(von: date, bis: date) -> str:
     return f"{von:%d.%m.%Y}–{bis:%d.%m.%Y}"
+
+
+def storno_snapshot(original: str, nummer: str, datum: date) -> str:
+    """Inhalt der Stornorechnung: wie das Original, Mengen und Beträge negativ, mit Bezug."""
+    import json
+    sn = json.loads(original)
+    for pos in sn.get("positionen", []):
+        pos["betrag"] = -pos["betrag"]
+        if isinstance(pos.get("menge"), (int, float)):
+            pos["menge"] = -pos["menge"]
+        if pos.get("menge_text"):
+            pos["menge_text"] = "-" + pos["menge_text"]
+    for feld in ("netto", "ust", "brutto"):
+        sn[feld] = -sn[feld]
+    sn["storno_zu"] = {"nummer": nummer, "datum": f"{datum:%d.%m.%Y}"}
+    return json.dumps(sn, ensure_ascii=False)

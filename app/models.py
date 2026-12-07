@@ -216,6 +216,9 @@ class Rechnung(SQLModel, table=True):
     faellig: date
     bezahlt_am: Optional[date] = None
     gemahnt_am: Optional[date] = None
+    snapshot: Optional[str] = None  # JSON: Aussteller, Empfänger, Adressen, IBAN, Positionen, Beträge beim Erstellen
+    storniert_am: Optional[date] = None  # durch eine Stornorechnung aufgehoben
+    storno_zu_id: Optional[int] = None  # diese Rechnung ist die Stornorechnung zu jener
 
 
 class Nachricht(SQLModel, table=True):
@@ -322,3 +325,6 @@ class Gebuehr(SQLModel, table=True):
     datum: date = Field(default_factory=date.today)
     faellig: date
     bezahlt_am: Optional[date] = None
+    snapshot: Optional[str] = None  # wie bei Rechnung: Inhalt beim Erstellen, daraus wird angezeigt
+    storniert_am: Optional[date] = None
+    storno_zu_id: Optional[int] = None

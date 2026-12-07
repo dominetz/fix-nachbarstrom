@@ -1,5 +1,5 @@
 {% extends "verwaltung_basis.html" %}
 {% block inhalt %}
-<div class="belegleiste nicht-drucken"><p class="klein">Zum Speichern als PDF: Drucken → „Als PDF speichern“.</p></div>
+<div class="belegleiste nicht-drucken"><p class="klein">Zum Speichern als PDF: Drucken → „Als PDF speichern“. Rechnungen bleiben unverändert gespeichert. Korrigiert wird mit einem Storno.</p>{% if not x.storniert_am and not x.storno_zu_id %}<form method="post" action="/verwaltung/gebuehr/{{ x.id }}/storno" onsubmit="return confirm('Rechnung {{ x.nummer }} stornieren? Es entsteht eine Stornorechnung, die Mail dazu landet im Postausgang.')"><button class="zweit klein-knopf">Stornieren</button></form>{% endif %}</div>
 <article class="beleg">{% include "_gebuehr_inhalt.html" %}</article>
 {% endblock %}

@@ -1,14 +1,19 @@
+{# Angezeigt wird der beim Erstellen gespeicherte Inhalt (sn), nicht der heutige Stand der Daten #}
+{% set gea = sn.gruppe.art == "gea" %}
 <img class="dok-logo" src="/static/fixpv-logo.png" alt="FIX PV" width="150" height="43">
-<p><b>{{ dienstleister.firma }}</b><br>{{ dienstleister.adresse }}<br>{{ dienstleister.fn }} · UID {{ dienstleister.uid }}<br>{{ dienstleister.email }}</p>
-<p>An: {{ empfaenger.name }}<br>{{ empfaenger.strasse }}<br>{{ empfaenger.plz }} {{ empfaenger.ort }}</p>
-<h1>Rechnung {{ x.nummer }}</h1>
-<p>Rechnungsdatum: {{ x.datum.strftime("%d.%m.%Y") }} · {% if x.art == "einrichtung" %}Leistungsdatum: {{ x.bis.strftime("%d.%m.%Y") }}{% else %}Leistungszeitraum: {{ x.von.strftime("%d.%m.%Y") }} bis {{ x.bis.strftime("%d.%m.%Y") }}{% endif %}</p>
-<p>{% if g.art.value == "gea" %}Gemeinschaftliche Erzeugungsanlage „{{ g.titel }}“{% else %}Peer-to-Peer-Gruppe {{ g.id }}{% endif %}{% if g.gemeinschafts_id %}, Gemeinschafts-ID {{ g.gemeinschafts_id }}{% endif %}</p>
+<p><b>{{ sn.aussteller.firma }}</b><br>{{ sn.aussteller.adresse }}<br>{{ sn.aussteller.fn }} · UID {{ sn.aussteller.uid }}<br>{{ sn.aussteller.email }}</p>
+<p>An: {{ sn.empfaenger.name }}<br>{{ sn.empfaenger.strasse }}<br>{{ sn.empfaenger.plz }} {{ sn.empfaenger.ort }}</p>
+<h1>{{ "Stornorechnung" if sn.storno_zu else "Rechnung" }} {{ x.nummer }}</h1>
+{% if sn.storno_zu %}<p><b>Storno zu Rechnung {{ sn.storno_zu.nummer }} vom {{ sn.storno_zu.datum }}.</b> Diese Rechnung ist damit aufgehoben.</p>{% endif %}
+{% if x.storniert_am %}<p class="fehler">Storniert am {{ x.storniert_am.strftime("%d.%m.%Y") }}{% if storno_durch %} durch Stornorechnung {{ storno_durch.nummer }}{% endif %}. Bitte nicht mehr bezahlen.</p>{% endif %}
+<p>Rechnungsdatum: {{ x.datum.strftime("%d.%m.%Y") }} · {% if sn.art == "einrichtung" %}Leistungsdatum: {{ x.bis.strftime("%d.%m.%Y") }}{% else %}Leistungszeitraum: {{ x.von.strftime("%d.%m.%Y") }} bis {{ x.bis.strftime("%d.%m.%Y") }}{% endif %}</p>
+<p>{% if gea %}Gemeinschaftliche Erzeugungsanlage „{{ sn.gruppe.titel }}“{% else %}Peer-to-Peer-Gruppe {{ sn.gruppe.id }}{% endif %}{% if sn.gruppe.gemeinschafts_id %}, Gemeinschafts-ID {{ sn.gruppe.gemeinschafts_id }}{% endif %}</p>
 <table><tr><th>Leistung</th><th>Menge</th><th>Preis</th><th>Betrag</th></tr>
-{% if x.art == "einrichtung" %}<tr><td>Einrichtung Peer-to-Peer-Vertrag: Vermittlung, Vertrag, Registrierung und Anmeldung beim Netzbetreiber, pauschal</td><td>1</td><td>{{ x.netto|zahl(2) }} €</td><td>{{ x.netto|zahl(2) }} €</td></tr>
-{% else %}<tr><td>Servicegebühr {{ "Auswertung und Abwicklung" if g.art.value == "gea" else "Vermittlung, Anmeldung und Abrechnung" }}, je geteilter kWh</td><td>{{ x.kwh|zahl(1) }} kWh</td><td>{{ x.ct_kwh|zahl(2) }} ct/kWh</td><td>{{ x.netto|zahl(2) }} €</td></tr>{% endif %}
-<tr><td colspan="3">Umsatzsteuer {{ (x.ust_satz*100)|zahl }} %</td><td>{{ x.ust|zahl(2) }} €</td></tr>
-<tr><th colspan="3">Gesamtbetrag</th><th>{{ x.brutto|zahl(2) }} €</th></tr></table>
-{% if x.art != "einrichtung" %}<p class="klein">Geteilte Menge = Summe der „Eigendeckung gemeinschaftlicher Erzeugung“ aller {{ "Wohnungen" if g.art.value == "gea" else "Abnehmer" }} im Zeitraum laut EDA-Energiedaten.</p>{% endif %}
-<p>Fällig bis {{ x.faellig.strftime("%d.%m.%Y") }}.{% if iban %} Bitte überweisen Sie auf <b>{{ dienstleister.firma }}</b>, IBAN <code style="white-space:nowrap">{{ iban }}</code>, Verwendungszweck „Rechnung {{ x.nummer }}“.{% endif %}</p>
+{% for p in sn.positionen %}<tr><td>{{ p.text }}</td><td>{% if p.menge_text %}{{ p.menge_text }}{% else %}{{ p.menge|zahl(1) }} {{ p.einheit }}{% endif %}</td><td>{{ p.preis|zahl(2) }} {{ p.preis_einheit }}</td><td>{{ p.betrag|zahl(2) }} €</td></tr>{% endfor %}
+<tr><td colspan="3">Umsatzsteuer {{ (sn.ust_satz*100)|zahl }} %</td><td>{{ sn.ust|zahl(2) }} €</td></tr>
+<tr><th colspan="3">Gesamtbetrag</th><th>{{ sn.brutto|zahl(2) }} €</th></tr></table>
+{% if not sn.ust_satz %}<p class="klein">Umsatzsteuerbefreit – Kleinunternehmer gem. § 6 Abs. 1 Z 27 UStG</p>{% endif %}
+{% if sn.art != "einrichtung" %}<p class="klein">Geteilte Menge = Summe der „Eigendeckung gemeinschaftlicher Erzeugung“ aller {{ "Wohnungen" if gea else "Abnehmer" }} im Zeitraum laut EDA-Energiedaten.</p>{% endif %}
+{% if sn.storno_zu %}<p>Ein bereits bezahlter Betrag wird mit der berichtigten Rechnung verrechnet oder zurücküberwiesen.</p>
+{% else %}<p>Fällig bis {{ x.faellig.strftime("%d.%m.%Y") }}.{% if iban %} Bitte überweisen Sie auf <b>{{ sn.aussteller.firma }}</b>, IBAN <code style="white-space:nowrap">{{ iban }}</code>, Verwendungszweck „Rechnung {{ x.nummer }}“.{% endif %}</p>{% endif %}
 {% if qr %}<div style="display:flex;gap:12px;align-items:center"><div>{{ qr|safe }}</div><p class="klein">Mit der Banking-App scannen, Betrag und Verwendungszweck sind schon ausgefüllt.</p></div>{% endif %}
