@@ -25,12 +25,13 @@
 <div class="hinweis">Für diese Gruppe gibt es noch keine Energiedaten. Sie kommen nach der Aktivierung aus dem EDA-Export (<a href="/verwaltung/energiedaten">Energiedaten</a>).</div>
 {% endif %}
 
+{% if not links and not unterschriften and g.status.value in ("vorschlag", "vertrag_offen") %}<div class="warnung"><b>Preis festlegen:</b> Bevor Vertrag und Vollmacht unterschrieben werden können, unten in den Einstellungen den Preis eintragen oder die Gruppe bewusst als Schenkung markieren. Beim Speichern gehen die Unterschriftslinks als Mails in den Postausgang. Ab der ersten Unterschrift sind Preis, USt und Abrechnung fest.</div>{% endif %}
 <div class="karte"><h2>Teilnehmer</h2>
 <div class="tabelle"><table class="stapel"><tr class="kopf"><th>Name</th><th class="zahl">12 Monate</th><th>Unterschrift</th><th>Zustimmung im Netzportal</th></tr>
 {% for t in alle %}{% set z = zustimmungen.get(t.id) %}{% set w = a.je_zp.get(t.zaehlpunkt) if a else None %}<tr>
 <td><a href="{{ bereiche[t.id] }}" title="Kundenbereich öffnen">{{ t.name }}</a><br><span class="klein">{{ "Erzeuger, Einspeisung" if t.rolle.value == "erzeuger" else "Abnehmer, Bezug" }} {{ maskiert(t.zaehlpunkt) }}{% if t.rolle.value == "erzeuger" and not selbst %} · IBAN {{ "✓" if t.iban else "fehlt" }}{% endif %}</span></td>
 <td class="zahl">{% if w %}{% if t.rolle.value == "erzeuger" %}{{ (w.erzeugung - w.restueberschuss)|zahl }} kWh geteilt{% else %}{{ w.eigendeckung|zahl }} von {{ w.verbrauch|zahl }} kWh<br><span class="klein">{{ (w.eigendeckung / w.verbrauch * 100 if w.verbrauch else 0)|zahl }} % Sonnenstrom</span>{% endif %}{% else %}–{% endif %}</td>
-<td class="m-status">{% if t.id in unterschriften %}<span class="badge ok">unterschrieben</span>{% else %}<span class="badge warn">offen</span><details class="klein"><summary>Link</summary><code>{{ links[t.id] }}</code></details>{% endif %}</td>
+<td class="m-status">{% if t.id in unterschriften %}<span class="badge ok">unterschrieben</span> <a class="klein" href="/verwaltung/unterschrift/{{ unterschriften[t.id].id }}">Fassung</a>{% elif links %}<span class="badge warn">offen</span><details class="klein"><summary>Link</summary><code>{{ links[t.id] }}</code></details>{% else %}<span class="badge neutral">Preis offen</span>{% endif %}</td>
 <td class="m-aktion"><form method="post" action="/verwaltung/gruppe/{{ g.id }}/zustimmung" class="zeile"><input type="hidden" name="teilnehmer_id" value="{{ t.id }}">
 <div><span class="klein">Freigabe NB</span><input type="date" name="freigegeben_am" value="{{ z.freigegeben_am if z and z.freigegeben_am else '' }}"></div>
 <div><span class="klein">Zugestimmt</span><input type="date" name="erteilt_am" value="{{ z.erteilt_am if z and z.erteilt_am else '' }}"></div>
@@ -90,11 +91,12 @@
 <div class="zeile">
 <div><label>Status</label><select name="status">{% for s in stati %}<option value="{{ s.value }}" {{ "selected" if s == g.status }}>{{ status_text[s] }}</option>{% endfor %}</select></div>
 <div><label>Rechnungen an die Abnehmer</label><select name="modell" {{ "disabled" if unterschriften }}><option value="verwaltet" {{ "selected" if not selbst }}>Über uns, im Namen des Erzeugers</option><option value="selbst" {{ "selected" if selbst }}>Stellt der Erzeuger selbst</option></select></div>
-<div><label>Preis ct/kWh netto</label><input type="number" step="0.01" name="preis_ct_kwh" value="{{ g.preis_ct_kwh }}"></div>
+<div><label>Preis ct/kWh netto{% if unterschriften %} (fest laut Vertrag){% endif %}</label><input type="number" step="0.01" min="0" name="preis_ct_kwh" value="{{ g.preis_ct_kwh }}" {{ "readonly" if unterschriften }}></div>
 <div><label>USt-Satz Erzeuger</label><select name="ust_satz"><option value="0" {{ "selected" if not g.ust_satz }}>0 % (Kleinunternehmer)</option><option value="0.2" {{ "selected" if g.ust_satz }}>20 %</option></select></div>
 <div><label>Einrichtungsgebühr € netto</label><input type="number" step="0.01" min="0" name="einrichtung_eur" value="{{ g.einrichtung_eur }}" {{ "disabled" if einrichtung }}></div>
 <div><label>Servicegebühr FIX ct/kWh</label><input type="number" step="0.01" name="gebuehr_ct_kwh" value="{{ g.gebuehr_ct_kwh }}"></div>
 </div>
+<label><input type="checkbox" name="schenkung" value="true" {{ "checked" if g.schenkung }}> Schenkung: Preis 0 ist so mit dem Erzeuger vereinbart (unentgeltlich, keine Rechnungen an die Abnehmer)</label>
 <label><input type="checkbox" name="rechnung_monatlich" value="true" {{ "checked" if g.rechnung_monatlich }}> {{ "Erzeuger rechnet monatlich ab (steht so im Vertrag)" if selbst else "Monatliche Rechnung" }}</label>
 <div class="zeile">
 <div><label>Marktpartner-ID (PP…)</label><input name="marktpartner_id" value="{{ g.marktpartner_id or '' }}"></div>

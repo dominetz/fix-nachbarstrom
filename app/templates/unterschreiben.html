@@ -2,9 +2,13 @@
 {% block inhalt %}
 <div class="belegleiste"><h1>Vertrag und Vollmacht unterschreiben</h1>
 <p>Hallo {{ t.vorname }}, bitte lesen Sie den Vertrag und die Vollmacht. Mit Ihrer Unterschrift beauftragen Sie {{ dienstleister.firma }}, die Anmeldung beim Netzbetreiber und die Abrechnung für Sie zu erledigen.</p></div>
-<article class="beleg">{% include "_vertrag_inhalt.html" %}
+{% if fassungen %}<article class="beleg">{{ fassungen.vertrag.fassung|safe if fassungen.vertrag }}
 <hr>
-{% include "_vollmacht_inhalt.html" %}</article>
+{{ fassungen.vollmacht.fassung|safe if fassungen.vollmacht }}
+<p class="klein">Unterschriebene Fassung, unveränderlich gespeichert. Prüfsumme (SHA-256) Vertrag: <code style="word-break:break-all">{{ fassungen.vertrag.sha256 if fassungen.vertrag }}</code>{% if fassungen.vollmacht %}, Vollmacht: <code style="word-break:break-all">{{ fassungen.vollmacht.sha256 }}</code>{% endif %}</p></article>
+{% else %}<article class="beleg">{% include "_vertrag_inhalt.html" %}
+<hr>
+{% include "_vollmacht_inhalt.html" %}</article>{% endif %}
 <div class="belegleiste">
 {% if erledigt %}
 <div class="hinweis">Unterschrieben am {{ erledigt[0].zeit.strftime("%d.%m.%Y um %H:%M") }}. Danke! Als Nächstes bekommen Sie eine Mail von Vorarlberg Netz und bestätigen dort einmal im Kundenportal.</div>

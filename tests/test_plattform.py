@@ -202,6 +202,8 @@ def test_ablauf_von_anmeldung_bis_rechnung(client, laufend):
 
     r = c.post("/verwaltung/gruppe", data={"erzeuger_id": 1, "abnehmer_ids": ids}, auth=auth, follow_redirects=False)
     gid = int(r.headers["location"].rsplit("/", 1)[1])
+    # Erst der Preis, dann gibt es Unterschriftslinks
+    c.post(f"/verwaltung/gruppe/{gid}", auth=auth, data={"status": "vertrag_offen", "preis_ct_kwh": 10, "ust_satz": 0})
     gruppe = c.get(f"/verwaltung/gruppe/{gid}", auth=auth).text
     for teil in ("vertrag", "vollmacht", "anmeldung"):
         assert c.get(f"/verwaltung/gruppe/{gid}/{teil}", auth=auth).status_code == 200
@@ -272,13 +274,13 @@ def test_dienstleistung_kundenbereich_postausgang_preis(client, laufend):
 
     r = c.post("/verwaltung/gruppe", data={"erzeuger_id": 1, "abnehmer_ids": "2"}, auth=auth, follow_redirects=False)
     gid = int(r.headers["location"].rsplit("/", 1)[1])
+    c.post(f"/verwaltung/gruppe/{gid}", auth=auth, data={"status": "vertrag_offen", "preis_ct_kwh": 10, "ust_satz": 0})
     seite = c.get(bereich).text
     assert "Vertrag und Vollmacht unterschreiben" in seite and "Partner gefunden" in seite
     assert c.get(f"{bereich}/infoblatt").status_code == 200
     assert "Partner ist gefunden" in c.get("/verwaltung/postausgang", auth=auth).text
 
     # Erzeuger hinterlegt IBAN im eigenen Bereich (nur nötig, wenn der Strom etwas kostet)
-    c.post(f"/verwaltung/gruppe/{gid}", auth=auth, data={"status": "vertrag_offen", "preis_ct_kwh": 10, "ust_satz": 0})
     erz = re.search(r"http://localhost:8000(/mein/1/\w+)", c.get("/verwaltung/postausgang", auth=auth).text).group(1)
     c.post(f"{erz}/iban", data={"iban": "AT61 1904 3002 3457 3202"})
     assert "stimmt nicht" in c.get(f"{erz}?iban_fehler=1").text
@@ -1404,3 +1406,71 @@ def test_persoenlicher_link_neu_ausstellen(client):
     neu = _kundenlink(engine, 1)
     assert neu != alt and c.get(alt).status_code == 404 and c.get(neu).status_code == 200
     assert neu in c.get("/verwaltung/postausgang", auth=auth).text
+
+
+def test_preis_vor_unterschrift_festlegen_und_danach_gesperrt(client, laufend):
+    import hashlib
+    c, engine = client
+    auth = ("admin", "test")
+    _anmelden(c, "erzeuger", 1, anlage_kwp=10, jahresverbrauch_kwh=3000, profiltyp="haushalt")
+    _anmelden(c, "abnehmer", 2)
+    c.post("/verwaltung/gruppe", data={"erzeuger_id": 1, "abnehmer_ids": "2"}, auth=auth)
+    # Ohne festgelegten Preis: keine Unterschriftslinks, kein Vertrag zum Unterschreiben
+    seite = c.get("/verwaltung/gruppe/1", auth=auth).text
+    assert "/unterschreiben/" not in seite and "Preis festlegen" in seite
+    assert "Partner ist gefunden" not in c.get("/verwaltung/postausgang", auth=auth).text
+    link = _pfad(main.unterschriftslink(1, 2))
+    assert "nicht verfügbar" in c.get(link).text
+    assert c.post(link, data={"gelesen": "true", "name_getippt": "Vor Name2"}).status_code == 409
+    assert "Vertrag und Vollmacht unterschreiben" not in c.get(_kundenlink(engine, 2)).text
+
+    daten = {"status": "vertrag_offen", "preis_ct_kwh": 10, "ust_satz": 0}
+    c.post("/verwaltung/gruppe/1", auth=auth, data=daten)
+    assert c.get("/verwaltung/postausgang", auth=auth).text.count("Partner ist gefunden") == 2
+    assert "/unterschreiben/1/2/" in c.get("/verwaltung/gruppe/1", auth=auth).text
+    c.post("/verwaltung/gruppe/1", auth=auth, data=dict(daten, preis_ct_kwh=11))  # vor der Unterschrift änderbar
+    assert c.get("/verwaltung/postausgang", auth=auth).text.count("Partner ist gefunden") == 2  # nicht doppelt
+    assert c.post(link, data={"gelesen": "true", "name_getippt": "Vor Name2"}, follow_redirects=False).status_code == 303
+
+    # Ab der ersten Unterschrift: Preis, USt und Modell fest
+    for aenderung in ({"preis_ct_kwh": 12}, {"ust_satz": 0.2}, {"modell": "selbst"}):
+        r = c.post("/verwaltung/gruppe/1", auth=auth, data={**daten, "preis_ct_kwh": 11, **aenderung})
+        assert r.status_code == 400, aenderung
+    assert c.post("/verwaltung/gruppe/1", auth=auth, data=dict(daten, preis_ct_kwh=11),
+                  follow_redirects=False).status_code == 303
+
+    # Die unterschriebene Fassung ist mit SHA-256 festgehalten und bleibt so, auch wenn sich Daten ändern
+    with Session(engine) as s:
+        u = s.exec(select(main.Unterschrift).where(main.Unterschrift.dokument == "vertrag")).one()
+        assert u.sha256 == hashlib.sha256(u.fassung.encode("utf-8")).hexdigest()
+        assert "11,00 ct/kWh" in u.fassung and "Name1" in u.fassung
+        u_id, u_hash = u.id, u.sha256
+        e = s.get(Teilnehmer, 1)
+        e.nachname = "Umbenannt"
+        s.add(e)
+        s.commit()
+    seite = c.get(link).text
+    assert "Name1" in seite and "Umbenannt" not in seite and u_hash in seite
+    seite = c.get(f"/verwaltung/unterschrift/{u_id}", auth=auth).text
+    assert u_hash in seite and "Name1" in seite and "Vor Name2" in seite
+    assert f"/verwaltung/unterschrift/{u_id}" in c.get("/verwaltung/gruppe/1", auth=auth).text
+
+
+def test_schenkung_bewusst_markieren(client, laufend):
+    c, engine = client
+    auth = ("admin", "test")
+    _anmelden(c, "erzeuger", 1, anlage_kwp=10, jahresverbrauch_kwh=3000, profiltyp="haushalt")
+    _anmelden(c, "abnehmer", 2)
+    c.post("/verwaltung/gruppe", data={"erzeuger_id": 1, "abnehmer_ids": "2"}, auth=auth)
+    c.post("/verwaltung/gruppe/1", auth=auth, data={"status": "vertrag_offen", "preis_ct_kwh": 0, "ust_satz": 0})
+    assert "Partner ist gefunden" not in c.get("/verwaltung/postausgang", auth=auth).text
+    c.post("/verwaltung/gruppe/1", auth=auth, data={"status": "vertrag_offen", "preis_ct_kwh": 0, "ust_satz": 0,
+                                                    "schenkung": "true"})
+    assert c.get("/verwaltung/postausgang", auth=auth).text.count("Partner ist gefunden") == 2
+    assert "Unentgeltlich (Schenkung)" in c.get(_pfad(main.unterschriftslink(1, 2))).text
+    c.post(_pfad(main.unterschriftslink(1, 2)), data={"gelesen": "true", "name_getippt": "Vor Name2"})
+    # Nach der Unterschrift lässt sich aus der Schenkung kein Verkauf mehr machen
+    assert c.post("/verwaltung/gruppe/1", auth=auth, data={"status": "vertrag_offen", "preis_ct_kwh": 0,
+                                                           "ust_satz": 0}).status_code == 400
+    with Session(engine) as s:
+        assert s.get(Gruppe, 1).schenkung

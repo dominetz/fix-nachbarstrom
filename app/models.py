@@ -143,6 +143,7 @@ class Gruppe(SQLModel, table=True):
     status: GruppenStatus = GruppenStatus.VORSCHLAG
     zonelevel: int = 6  # 1 Hauptleitung (Gebäude), 3 lokal (Trafo), 4 regional (Umspannwerk), 6 ohne Rabatt
     preis_ct_kwh: float = 0.0  # netto; 0 = Schenkung
+    schenkung: bool = False  # P2P: Preis 0 bewusst als Schenkung festgelegt, erst dann gibt es Unterschriftslinks
     preis_neu_ct_kwh: Optional[float] = None  # angekündigte Preisänderung
     preis_neu_ab: Optional[date] = None  # frühestens ein Monat nach Ankündigung (§ 69 ElWG)
     ust_satz: float = 0.0  # 0.0 Kleinunternehmer, 0.20 sonst; mit Steuerberater klären
@@ -183,6 +184,8 @@ class Unterschrift(SQLModel, table=True):
     name_getippt: str
     zeit: datetime = Field(default_factory=jetzt)
     ip: Optional[str] = None
+    fassung: Optional[str] = None  # unterschriebener Text (HTML), so wie er beim Unterschreiben angezeigt wurde
+    sha256: Optional[str] = None  # Prüfsumme der Fassung
 
 
 class Zustimmung(SQLModel, table=True):

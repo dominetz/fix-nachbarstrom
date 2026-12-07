@@ -431,22 +431,27 @@ def unterschreiben_seite(request: Request, gid: int, tid: int, token: str, s: Se
     daten = _gruppen_daten(s, g)
     erledigt = s.exec(select(Unterschrift).where(Unterschrift.gruppe_id == gid,
                                                  Unterschrift.teilnehmer_id == tid)).all()
-    if not erledigt and config.firmendaten_fehlen():
+    if not erledigt and (config.firmendaten_fehlen() or not preis_festgelegt(g)):
         return _seite(request, "nicht_verfuegbar.html", t=t)
-    return _seite(request, "unterschreiben.html", g=g, t=t, token=token, erledigt=erledigt, **daten)
+    fassungen = {u.dokument: u for u in erledigt if u.fassung}
+    return _seite(request, "unterschreiben.html", g=g, t=t, token=token, erledigt=erledigt, fassungen=fassungen,
+                  **daten)
 
 
 @app.post("/unterschreiben/{gid}/{tid}/{token}")
 def unterschreiben(request: Request, gid: int, tid: int, token: str, s: Session = Depends(sitzung),
                    name_getippt: str = Form(...), gelesen: bool = Form(False)):
     g, t = _pruefe_unterschrift(s, gid, tid, token)
-    if config.firmendaten_fehlen():
+    if config.firmendaten_fehlen() or not preis_festgelegt(g):
         raise HTTPException(409, "Der Vertrag ist gerade nicht verfügbar. Wir melden uns.")
     if not gelesen or name_getippt.strip().lower() != f"{t.vorname} {t.nachname}".lower():
         raise HTTPException(400, "Bitte Häkchen setzen und Vor- und Nachnamen genau so eintippen.")
+    if s.exec(select(Unterschrift).where(Unterschrift.gruppe_id == gid, Unterschrift.teilnehmer_id == tid)).first():
+        return RedirectResponse(f"/unterschreiben/{gid}/{tid}/{token}", status_code=303)
     ip = _adresse(request)
-    for dok in ("vertrag", "vollmacht"):
-        s.add(Unterschrift(gruppe_id=gid, teilnehmer_id=tid, dokument=dok, name_getippt=name_getippt.strip(), ip=ip))
+    for dok, text_ in vertragsfassung(s, g).items():  # Fassung mit Prüfsumme festhalten
+        s.add(Unterschrift(gruppe_id=gid, teilnehmer_id=tid, dokument=dok, name_getippt=name_getippt.strip(), ip=ip,
+                           fassung=text_, sha256=hashlib.sha256(text_.encode("utf-8")).hexdigest()))
     s.commit()
     if _alle_unterschrieben(s, g) and g.status in (GruppenStatus.VORSCHLAG, GruppenStatus.VERTRAG_OFFEN):
         g.status = GruppenStatus.UNTERSCHRIEBEN
@@ -465,6 +470,31 @@ def _pruefe_unterschrift(s: Session, gid: int, tid: int, token: str):
 
 
 # ---------------------------------------------------------------- Hilfen
+
+def preis_festgelegt(g: Gruppe) -> bool:
+    """Vertrag kann unterschrieben werden: Preis über 0 oder bewusst als Schenkung festgelegt."""
+    return g.art != Art.P2P or g.preis_ct_kwh > 0 or g.schenkung
+
+
+def vertragsfassung(s: Session, g: Gruppe) -> dict[str, str]:
+    """Vertrag und Vollmacht als Text, genau wie auf der Unterschriftsseite."""
+    daten = {"g": g, **_gruppen_daten(s, g)}
+    return {dok: vorlagen.env.get_template(f"_{dok}_inhalt.html").render(**daten) for dok in ("vertrag", "vollmacht")}
+
+
+def unterschrift_freigeben(s: Session, g: Gruppe) -> bool:
+    """Unterschriftslinks verschicken (Postausgang), sobald der Preis feststeht. Nur einmal je Gruppe."""
+    if g.art != Art.P2P or not preis_festgelegt(g) or g.status not in (GruppenStatus.VORSCHLAG,
+                                                                         GruppenStatus.VERTRAG_OFFEN):
+        return False
+    if s.exec(select(Nachricht).where(Nachricht.gruppe_id == g.id, Nachricht.art == "unterschrift")).first():
+        return False
+    firmendaten_pruefen()
+    d = _gruppen_daten(s, g)
+    for t in [d["erzeuger"]] + [a for _, a in d["abnehmer"]]:
+        s.add(nachrichten.unterschrift(t, g.id, unterschriftslink(g.id, t.id), kundenlink(t)))
+    return True
+
 
 def _gruppen_daten(s: Session, g: Gruppe) -> dict:
     erzeuger = s.get(Teilnehmer, g.erzeuger_id)
@@ -698,8 +728,7 @@ def gruppe_anlegen(s: Session = Depends(sitzung), _=Depends(verwaltung),
     s.refresh(g)
     for a in abnehmer:
         s.add(Mitglied(gruppe_id=g.id, teilnehmer_id=a.id, erwartete_kwh_jahr=round(menge[a.id])))
-    for t in [e] + abnehmer:
-        s.add(nachrichten.unterschrift(t, g.id, unterschriftslink(g.id, t.id), kundenlink(t)))
+    # Die Unterschriftslinks gehen erst raus, wenn der Preis feststeht (Einstellungen der Gruppe)
     s.commit()
     return RedirectResponse(f"/verwaltung/gruppe/{g.id}", status_code=303)
 
@@ -767,9 +796,9 @@ def gruppe_seite(request: Request, gid: int, s: Session = Depends(sitzung), _=De
             tagesdiagramm = _tagesdiagramm(s, d["erzeuger"], abnehmer, tag, g.id)
     vorschlag = abrechnungs_vorschlag(s, g)
     alle = [d["erzeuger"]] + [t for _, t in d["abnehmer"]]
-    unterschriften = {u.teilnehmer_id for u in s.exec(select(Unterschrift).where(
+    unterschriften = {u.teilnehmer_id: u for u in s.exec(select(Unterschrift).where(
         Unterschrift.gruppe_id == gid, Unterschrift.dokument == "vertrag")).all()}
-    links = {t.id: unterschriftslink(gid, t.id) for t in alle}
+    links = {t.id: unterschriftslink(gid, t.id) for t in alle} if preis_festgelegt(g) else {}
     bereiche = {t.id: kundenlink(t) for t in alle}
     zustimmungen = {z.teilnehmer_id: z for z in s.exec(select(Zustimmung).where(Zustimmung.gruppe_id == gid)).all()}
     rechnungen = s.exec(select(Rechnung).where(Rechnung.gruppe_id == gid).order_by(Rechnung.bis.desc())).all()
@@ -789,13 +818,21 @@ def gruppe_aendern(gid: int, s: Session = Depends(sitzung), _=Depends(verwaltung
                    rechnung_monatlich: bool = Form(False), marktpartner_id: str = Form(""),
                    gemeinschafts_id: str = Form(""), notiz: str = Form(""),
                    gebuehr_ct_kwh: float | None = Form(None), einrichtung_eur: float | None = Form(None),
-                   modell: Modell | None = Form(None)):
+                   modell: Modell | None = Form(None), schenkung: bool = Form(False)):
     g = s.get(Gruppe, gid) or _404()
+    unterschrieben = s.exec(select(Unterschrift).where(Unterschrift.gruppe_id == gid)).first() is not None
     if modell is not None and modell != g.modell:
-        if s.exec(select(Unterschrift).where(Unterschrift.gruppe_id == gid)).first():
+        if unterschrieben:
             raise HTTPException(400, "Wer abrechnet, steht im Vertrag. Nach der ersten Unterschrift lässt es sich "
                                      "nicht mehr ändern.")
         g.modell = modell
+    schenkung = schenkung and preis_ct_kwh <= 0
+    if unterschrieben:  # Preis, USt und Schenkung stehen im unterschriebenen Vertrag
+        if preis_ct_kwh != g.preis_ct_kwh or ust_satz != g.ust_satz or (g.schenkung and not schenkung):
+            raise HTTPException(400, "Preis und Umsatzsteuer stehen im unterschriebenen Vertrag. Ändern lassen sie "
+                                     "sich nur über „Preisänderung ankündigen“ (§ 69 ElWG)" +
+                                (", bei P2P mit eigener Abrechnung nur zwischen Erzeuger und Abnehmern."
+                                 if gebuehren.einmalig(g) else "."))
     if status == GruppenStatus.REGISTRIERT and not (marktpartner_id.strip() and gemeinschafts_id.strip()):
         raise HTTPException(400, "Für „registriert“ bitte Marktpartner-ID und Gemeinschafts-ID eintragen.")
     if preis_ct_kwh != g.preis_ct_kwh and g.status == GruppenStatus.AKTIV:
@@ -807,6 +844,7 @@ def gruppe_aendern(gid: int, s: Session = Depends(sitzung), _=Depends(verwaltung
             and gebuehren.einrichtung(s, g):
         raise HTTPException(400, "Die Einrichtung ist schon verrechnet, der Betrag lässt sich nicht mehr ändern.")
     g.status, g.preis_ct_kwh, g.ust_satz = status, preis_ct_kwh, ust_satz
+    g.schenkung = schenkung if g.art == Art.P2P else False
     g.rechnung_monatlich = rechnung_monatlich
     if gebuehr_ct_kwh is not None:
         g.gebuehr_ct_kwh = max(0.0, gebuehr_ct_kwh)
@@ -816,6 +854,7 @@ def gruppe_aendern(gid: int, s: Session = Depends(sitzung), _=Depends(verwaltung
     g.gemeinschafts_id = normalisieren(gemeinschafts_id) or None
     g.notiz = notiz.strip() or None
     s.add(g)
+    unterschrift_freigeben(s, g)
     s.commit()
     return RedirectResponse(f"/verwaltung/gruppe/{gid}", status_code=303)
 
@@ -852,6 +891,16 @@ def zustimmung_setzen(gid: int, s: Session = Depends(sitzung), _=Depends(verwalt
 def vertrag(request: Request, gid: int, s: Session = Depends(sitzung), _=Depends(verwaltung)):
     g = s.get(Gruppe, gid) or _404()
     return _seite(request, "vertrag.html", g=g, **_gruppen_daten(s, g))
+
+
+@app.get("/verwaltung/unterschrift/{uid}", response_class=HTMLResponse)
+def unterschrift_fassung(request: Request, uid: int, s: Session = Depends(sitzung), _=Depends(verwaltung)):
+    """Die unterschriebene Fassung von Vertrag und Vollmacht eines Teilnehmers, mit Prüfsumme."""
+    u = s.get(Unterschrift, uid) or _404()
+    alle = s.exec(select(Unterschrift).where(Unterschrift.gruppe_id == u.gruppe_id,
+                                             Unterschrift.teilnehmer_id == u.teilnehmer_id)).all()
+    return _seite(request, "unterschrift_fassung.html", u=u, alle=alle, g=s.get(Gruppe, u.gruppe_id),
+                  t=s.get(Teilnehmer, u.teilnehmer_id))
 
 
 @app.get("/verwaltung/gruppe/{gid}/vollmacht", response_class=HTMLResponse)
@@ -1593,7 +1642,7 @@ def _mein_daten(s: Session, t: Teilnehmer, token: str) -> dict:
     if not gea_art:
         unterschrieben = s.exec(select(Unterschrift).where(Unterschrift.gruppe_id == g.id,
                                                            Unterschrift.teilnehmer_id == t.id)).first()
-        if not unterschrieben and g.status != GruppenStatus.BEENDET:
+        if not unterschrieben and g.status != GruppenStatus.BEENDET and preis_festgelegt(g):
             daten["aufgaben"].append(("Vertrag und Vollmacht unterschreiben", unterschriftslink(g.id, t.id)))
         z = s.exec(select(Zustimmung).where(Zustimmung.gruppe_id == g.id, Zustimmung.teilnehmer_id == t.id)).first()
         if z and z.freigegeben_am and not z.erteilt_am:

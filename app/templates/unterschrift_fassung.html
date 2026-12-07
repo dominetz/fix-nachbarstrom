@@ -1,0 +1,9 @@
+{% extends "verwaltung_basis.html" %}
+{% block inhalt %}
+<p class="zurueck nicht-drucken"><a href="{{ gruppenlink(g) }}">← {{ g.titel }}</a></p>
+<h1>Unterschriebene Fassung: {{ t.name }}</h1>
+<div class="karte"><div class="tabelle"><table class="stapel"><tr class="kopf"><th>Dokument</th><th>Unterschrieben</th><th>Name getippt</th><th>IP</th><th>SHA-256</th></tr>
+{% for x in alle %}<tr><td>{{ x.dokument|capitalize }}</td><td class="nw">{{ x.zeit.strftime("%d.%m.%Y %H:%M") }}</td><td>{{ x.name_getippt }}</td><td>{{ x.ip or "–" }}</td><td><code style="word-break:break-all">{{ x.sha256 or "nicht gespeichert (vor der Umstellung unterschrieben)" }}</code></td></tr>{% endfor %}
+</table></div></div>
+{% for x in alle %}{% if x.fassung %}<article class="beleg">{{ x.fassung|safe }}</article>{% endif %}{% endfor %}
+{% endblock %}
