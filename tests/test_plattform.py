@@ -1474,3 +1474,44 @@ def test_schenkung_bewusst_markieren(client, laufend):
                                                            "ust_satz": 0}).status_code == 400
     with Session(engine) as s:
         assert s.get(Gruppe, 1).schenkung
+
+
+def _gruppe_mit_daten(c, engine, von=date(2026, 6, 1), bis=date(2026, 7, 31), preis=10):
+    """Aktive P2P-Gruppe 1 (Erzeuger 1, Abnehmer 2), monatlich über FIX, mit Energiedaten im Zeitraum."""
+    from app import energiedaten as ed
+    auth = ("admin", "test")
+    _anmelden(c, "erzeuger", 1, anlage_kwp=10, jahresverbrauch_kwh=3000, profiltyp="haushalt")
+    _anmelden(c, "abnehmer", 2)
+    c.post("/verwaltung/gruppe", data={"erzeuger_id": 1, "abnehmer_ids": "2"}, auth=auth)
+    c.post("/verwaltung/gruppe/1", auth=auth, data={"status": "aktiv", "preis_ct_kwh": preis, "ust_satz": 0,
+                                                    "rechnung_monatlich": "true", "gebuehr_ct_kwh": 1.5})
+    with Session(engine) as s:
+        zeiten = ed.viertelstunden(von, bis)
+        spuren = ed.simulieren(s.get(Teilnehmer, 1), [s.get(Teilnehmer, 2)], zeiten)
+    c.post("/verwaltung/energiedaten", auth=auth, files=[("dateien", ("daten.xlsx", ed.export_schreiben(spuren, zeiten, "X")))])
+
+
+def test_keine_doppelte_abrechnung_bei_ueberschneidung(client, laufend):
+    c, engine = client
+    auth = ("admin", "test")
+    _gruppe_mit_daten(c, engine)
+    lauf = "/verwaltung/gruppe/1/abrechnungslauf"
+    assert "1 Rechnung(en) erstellt" in c.post(lauf, auth=auth, data={"von": "2026-06-01", "bis": "2026-06-30"}).text
+    # 15.06.–14.07. überschneidet sich mit Juni: weder Rechnung an den Abnehmer noch Servicegebühr
+    seite = c.post(lauf, auth=auth, data={"von": "2026-06-15", "bis": "2026-07-14"}).text
+    assert "0 Rechnung(en) erstellt" in seite and "schon verrechnet" in seite and "NS-0001-00002-202606" in seite
+    assert "FIX-0001-202606" in seite
+    with Session(engine) as s:
+        assert len(s.exec(select(Rechnung)).all()) == 1 and len(s.exec(select(main.Gebuehr)).all()) == 1
+    # Auch über den CSV-Weg nicht
+    csv = f"zaehlpunkt;von;bis;kwh\n{zp(2)};2026-06-20;2026-07-10;50\n"
+    seite = c.post("/verwaltung/gruppe/1/abrechnung", auth=auth, files={"report": ("r.csv", csv, "text/csv")}).text
+    assert "0 Rechnung" in seite and "schon verrechnet" in seite
+    # Der anschließende Zeitraum geht, auch wenn er im selben Monat endet wie ein früherer Teilzeitraum
+    assert "1 Rechnung(en) erstellt" in c.post(lauf, auth=auth, data={"von": "2026-07-01", "bis": "2026-07-15"}).text
+    assert "1 Rechnung(en) erstellt" in c.post(lauf, auth=auth, data={"von": "2026-07-16", "bis": "2026-07-31"}).text
+    with Session(engine) as s:
+        nummern = sorted(r.nummer for r in s.exec(select(Rechnung)).all())
+        gebuehren = sorted(x.nummer for x in s.exec(select(main.Gebuehr)).all())
+    assert nummern == ["NS-0001-00002-202606", "NS-0001-00002-202607", "NS-0001-00002-202607-2"]
+    assert gebuehren == ["FIX-0001-202606", "FIX-0001-202607", "FIX-0001-202607-2"]

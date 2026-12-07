@@ -9,7 +9,7 @@
 {% if gebuehr %}<div class="hinweis">Servicegebühr <a href="/verwaltung/gebuehr/{{ gebuehr.id }}">{{ gebuehr.nummer }}</a> erstellt: {{ gebuehr.kwh|zahl(1) }} kWh × {{ gebuehr.ct_kwh|zahl(2) }} ct = {{ gebuehr.netto|zahl(2) }} € netto, {{ gebuehr.brutto|zahl(2) }} € brutto.</div>{% endif %}
 {% if rechnungen %}<div class="karte"><div class="tabelle"><table class="stapel"><tr class="kopf"><th>Nummer</th><th>{{ "Wohnung" if g.art.value == "gea" else "Abnehmer" }}</th><th>Zeitraum</th><th class="zahl">kWh</th><th class="zahl">Brutto</th><th>Status</th></tr>
 {% for r in rechnungen %}<tr><td class="nw"><a href="/verwaltung/rechnung/{{ r.id }}">{{ r.nummer }}</a></td><td>{{ namen[r.abnehmer_id] }}</td><td class="nw">{{ r.von.strftime("%d.%m.%Y") }} – {{ r.bis.strftime("%d.%m.%Y") }}</td><td class="zahl" data-nach="kWh">{{ r.kwh|zahl(1) }}</td><td class="zahl m-betrag">{{ r.brutto|zahl(2) }} €</td><td class="m-status">{{ status.rechnung(r) }}</td></tr>{% endfor %}</table></div></div>{% endif %}
-{% if uebersprungen %}<div class="warnung">Übersprungen: {{ uebersprungen|join(", ") }}</div>{% endif %}
+{% if uebersprungen %}<div class="warnung"><b>Übersprungen:</b><ul>{% for u in uebersprungen %}<li>{{ u }}</li>{% endfor %}</ul>{% if "schon verrechnet" in uebersprungen|join(" ") %}<p class="klein">Ein Zeitraum wird je Empfänger nur einmal verrechnet. Zum Korrigieren die alte Rechnung stornieren und neu erstellen.</p>{% endif %}</div>{% endif %}
 <p><a class="knopf" href="{{ gruppenlink(g) }}#abrechnung">Zurück</a></p>
 {% endif %}
 {% endblock %}

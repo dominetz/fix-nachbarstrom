@@ -89,3 +89,17 @@ def preis_fuer(g, tag: date) -> float:
 
 def rechnungsnummer(gruppe_id: int, abnehmer_id: int, bis: date) -> str:
     return f"NS-{gruppe_id:04d}-{abnehmer_id:05d}-{bis:%Y%m}"
+
+
+def freie_nummer(s, tabelle, basis: str) -> str:
+    """Rechnungsnummer, die es noch nicht gibt: basis, sonst basis-2, basis-3 … (z. B. zwei Teilzeiträume,
+    die im selben Monat enden, oder eine Neuausstellung nach einem Storno)."""
+    from sqlmodel import select
+    nummer, i = basis, 2
+    while s.exec(select(tabelle).where(tabelle.nummer == nummer)).first():
+        nummer, i = f"{basis}-{i}", i + 1
+    return nummer
+
+
+def zeitraum_text(von: date, bis: date) -> str:
+    return f"{von:%d.%m.%Y}–{bis:%d.%m.%Y}"

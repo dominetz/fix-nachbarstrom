@@ -958,11 +958,13 @@ async def abrechnen(request: Request, gid: int, report: UploadFile, s: Session =
         if _schenkung(g, z.von):
             uebersprungen.append(f"{maskiert(z.zaehlpunkt)}: Schenkung, keine Rechnung")
             continue
-        r = rechnung_anlegen(s, g, t, z.von, z.bis, z.kwh)
-        if not r:
-            uebersprungen.append(f"{abrechnung.rechnungsnummer(g.id, t.id, z.bis)} (gibt es schon)")
+        alt = rechnung_ueberschneidung(s, g, t, z.von, z.bis)
+        if alt:
+            uebersprungen.append(f"{t.name} {abrechnung.zeitraum_text(z.von, z.bis)}: Zeitraum schon verrechnet "
+                                 f"(Rechnung {alt.nummer}, {abrechnung.zeitraum_text(alt.von, alt.bis)})")
             continue
-        neu += 1
+        if rechnung_anlegen(s, g, t, z.von, z.bis, z.kwh):
+            neu += 1
     s.commit()
     return _seite(request, "abrechnung_ergebnis.html", g=g, neu=neu, uebersprungen=uebersprungen, rechnungen=[])
 
@@ -970,13 +972,19 @@ async def abrechnen(request: Request, gid: int, report: UploadFile, s: Session =
 _schenkung = gebuehren.schenkung
 
 
+def rechnung_ueberschneidung(s: Session, g: Gruppe, t: Teilnehmer, von: date, bis: date) -> Rechnung | None:
+    """Rechnung an denselben Abnehmer in dieser Gruppe, deren Zeitraum sich mit von–bis überschneidet."""
+    return s.exec(select(Rechnung).where(Rechnung.gruppe_id == g.id, Rechnung.abnehmer_id == t.id,
+                                         Rechnung.von <= bis, Rechnung.bis >= von).order_by(Rechnung.von)).first()
+
+
 def rechnung_anlegen(s: Session, g: Gruppe, t: Teilnehmer, von: date, bis: date, kwh: float,
                      datum: date | None = None, mail: bool = True) -> Rechnung | None:
-    """Eine Rechnung im Namen des Erzeugers. None, wenn es sie für den Zeitraum schon gibt oder der
-    Strom geschenkt ist."""
-    nummer = abrechnung.rechnungsnummer(g.id, t.id, bis)
-    if _schenkung(g, von) or s.exec(select(Rechnung).where(Rechnung.nummer == nummer)).first():
+    """Eine Rechnung im Namen des Erzeugers. None, wenn der Zeitraum (auch nur teilweise) schon verrechnet
+    oder der Strom geschenkt ist."""
+    if _schenkung(g, von) or rechnung_ueberschneidung(s, g, t, von, bis):
         return None
+    nummer = abrechnung.freie_nummer(s, Rechnung, abrechnung.rechnungsnummer(g.id, t.id, bis))
     preis = preis_fuer(g, von)
     b = abrechnung.berechnen(kwh, preis, g.ust_satz)
     datum = datum or date.today()
@@ -1048,16 +1056,21 @@ def abrechnungslauf(request: Request, gid: int, s: Session = Depends(sitzung), _
             "" if config.SCHENKUNG_SERVICEGEBUEHR else " und keine Servicegebühr"))
     if not nur_gebuehr:
         for t in abnehmer:
+            alt = rechnung_ueberschneidung(s, g, t, von, bis)
+            if alt:
+                uebersprungen.append(f"{t.name}: Zeitraum schon verrechnet (Rechnung {alt.nummer}, "
+                                     f"{abrechnung.zeitraum_text(alt.von, alt.bis)})")
+                continue
             r = rechnung_anlegen(s, g, t, von, bis, werte[t.zaehlpunkt]["eigendeckung"])
             if r:
                 neu.append(r)
-            else:
-                uebersprungen.append(f"{t.name}: Rechnung für diesen Zeitraum gibt es schon")
     geteilt = sum(werte[t.zaehlpunkt]["eigendeckung"] for t in abnehmer)
-    gebuehr = gebuehr_anlegen(s, g, von, bis, geteilt)
-    if not gebuehr and g.gebuehr_ct_kwh > 0 and geteilt > 0 and (config.SCHENKUNG_SERVICEGEBUEHR
+    alt_gebuehr = gebuehren.ueberschneidung(s, g, von, bis)
+    gebuehr = None if alt_gebuehr else gebuehr_anlegen(s, g, von, bis, geteilt)
+    if alt_gebuehr and g.gebuehr_ct_kwh > 0 and geteilt > 0 and (config.SCHENKUNG_SERVICEGEBUEHR
                                                                  or not _schenkung(g, von)):
-        uebersprungen.append(f"Servicegebühr {gebuehren.nummer(g, bis)} gibt es schon")
+        uebersprungen.append(f"Servicegebühr: Zeitraum schon verrechnet (Rechnung {alt_gebuehr.nummer}, "
+                             f"{abrechnung.zeitraum_text(alt_gebuehr.von, alt_gebuehr.bis)})")
     s.commit()
     namen = {t.id: t.name for t in abnehmer}
     return _seite(request, "abrechnung_ergebnis.html", g=g, neu=len(neu), uebersprungen=uebersprungen,

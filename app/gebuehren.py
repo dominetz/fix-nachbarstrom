@@ -46,14 +46,21 @@ def einrichtung_nummer(g: Gruppe) -> str:
     return f"FIX-{g.id:04d}-E"
 
 
+def ueberschneidung(s: Session, g: Gruppe, von: date, bis: date) -> Gebuehr | None:
+    """Servicegebühr an denselben Empfänger, deren Zeitraum sich mit von–bis überschneidet."""
+    return s.exec(select(Gebuehr).where(Gebuehr.gruppe_id == g.id, Gebuehr.empfaenger_id == g.erzeuger_id,
+                                        Gebuehr.art == "kwh", Gebuehr.von <= bis, Gebuehr.bis >= von)
+                  .order_by(Gebuehr.von)).first()
+
+
 def anlegen(s: Session, g: Gruppe, von: date, bis: date, kwh: float, datum: date | None = None) -> Gebuehr | None:
     """Gebührenrechnung für den Zeitraum. None, wenn keine Gebühr vereinbart ist, der Strom geschenkt ist
-    oder es sie schon gibt."""
+    oder der Zeitraum (auch nur teilweise) schon verrechnet ist."""
     if g.gebuehr_ct_kwh <= 0 or kwh <= 0 or (schenkung(g, von) and not config.SCHENKUNG_SERVICEGEBUEHR):
         return None
-    n = nummer(g, bis)
-    if s.exec(select(Gebuehr).where(Gebuehr.nummer == n)).first():
+    if ueberschneidung(s, g, von, bis):
         return None
+    n = abrechnung.freie_nummer(s, Gebuehr, nummer(g, bis))
     b = abrechnung.berechnen(kwh, g.gebuehr_ct_kwh, config.DIENSTLEISTER_UST)
     datum = datum or date.today()
     gebuehr = Gebuehr(nummer=n, gruppe_id=g.id, empfaenger_id=g.erzeuger_id, von=von, bis=bis, kwh=round(kwh, 3),
