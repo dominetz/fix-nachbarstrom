@@ -4,6 +4,10 @@ from datetime import date, datetime, timedelta
 
 os.environ["NACHBARSTROM_DB"] = "sqlite:///:memory:"
 os.environ["NACHBARSTROM_ADMIN_PASSWORD"] = "test"
+# Firmendaten wie im Echtbetrieb, sonst verweigert die Plattform Rechnungen und Verträge
+os.environ.setdefault("NACHBARSTROM_FIRMA_ADRESSE", "Teststraße 1, 6800 Feldkirch")
+os.environ.setdefault("NACHBARSTROM_FIRMA_FN", "FN 000000t")
+os.environ.setdefault("NACHBARSTROM_FIRMA_UID", "ATU00000000")
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1279,3 +1283,58 @@ def test_verwaltung_csrf_schutz(client):
                   headers={"origin": "", "referer": "http://localhost:8000/verwaltung/postausgang"}).status_code == 303
     # Öffentliche Formulare (Anmeldung) und der Kundenbereich brauchen das nicht
     assert _anmelden(c, "abnehmer", 3).status_code == 303
+
+
+PLATZHALTER = ("eintragen]", "[Mit Steuerberater", "Steuerberater bestätigen")
+
+
+def _ohne_firmendaten(monkeypatch):
+    from app import config
+    monkeypatch.setitem(config.DIENSTLEISTER, "adresse", "[Adresse eintragen]")
+    monkeypatch.setitem(config.DIENSTLEISTER, "uid", "[UID eintragen]")
+
+
+def test_ohne_firmendaten_keine_rechnungen_und_vertraege(client, laufend, monkeypatch):
+    from app import config
+    from app import energiedaten as ed
+    c, engine = client
+    auth = ("admin", "test")
+    assert config.firmendaten_fehlen() == []
+    _anmelden(c, "erzeuger", 1, anlage_kwp=10, jahresverbrauch_kwh=3000, profiltyp="haushalt")
+    _anmelden(c, "abnehmer", 2)
+    c.post("/verwaltung/gruppe", data={"erzeuger_id": 1, "abnehmer_ids": "2"}, auth=auth)
+    c.post("/verwaltung/gruppe/1", auth=auth, data={"status": "aktiv", "preis_ct_kwh": 10, "ust_satz": 0,
+                                                    "rechnung_monatlich": "true"})
+    with Session(engine) as s:
+        zeiten = ed.viertelstunden(date(2026, 6, 1), date(2026, 6, 30))
+        spuren = ed.simulieren(s.get(Teilnehmer, 1), [s.get(Teilnehmer, 2)], zeiten)
+    c.post("/verwaltung/energiedaten", auth=auth, files=[("dateien", ("juni.xlsx", ed.export_schreiben(spuren, zeiten, "X")))])
+
+    echt = dict(config.DIENSTLEISTER)
+    _ohne_firmendaten(monkeypatch)
+    assert set(config.firmendaten_fehlen()) == {"Adresse (NACHBARSTROM_FIRMA_ADRESSE)", "UID (NACHBARSTROM_FIRMA_UID)"}
+    assert "Firmendaten fehlen" in c.get("/verwaltung", auth=auth).text
+    lauf = {"von": "2026-06-01", "bis": "2026-06-30"}
+    for pfad, daten in (("/verwaltung/gruppe/1/abrechnungslauf", lauf), ("/verwaltung/gruppe/1/einrichtung", {}),
+                        ("/verwaltung/gruppe", {"erzeuger_id": 1, "abnehmer_ids": "2"})):
+        r = c.post(pfad, auth=auth, data=daten)
+        assert r.status_code == 400 and "Firmendaten fehlen" in r.text and "NACHBARSTROM_FIRMA_UID" in r.text
+    csv = f"zaehlpunkt;von;bis;kwh\n{zp(2)};2026-06-01;2026-06-30;100\n"
+    assert c.post("/verwaltung/gruppe/1/abrechnung", auth=auth,
+                  files={"report": ("r.csv", csv, "text/csv")}).status_code == 400
+    with Session(engine) as s:
+        assert not s.exec(select(Rechnung)).all() and not s.exec(select(main.Gebuehr)).all()
+    # Der Kunde sieht keinen Vertrag mit Platzhaltern, sondern einen Hinweis
+    seite = c.get(_pfad(main.unterschriftslink(1, 2))).text
+    assert not any(p in seite for p in PLATZHALTER) and "Vertrag ist gerade nicht verfügbar" in seite
+
+    # Mit Firmendaten: Rechnung ohne Entwurfstext, Kleinunternehmer-Hinweis korrekt formuliert
+    config.DIENSTLEISTER.update(echt)
+    assert "1 Rechnung(en) erstellt" in c.post("/verwaltung/gruppe/1/abrechnungslauf", auth=auth, data=lauf).text
+    with Session(engine) as s:
+        r = s.exec(select(Rechnung)).one()
+        x = s.exec(select(main.Gebuehr)).one()
+    for seite in (c.get(f"/verwaltung/rechnung/{r.id}", auth=auth).text, c.get(f"/verwaltung/gebuehr/{x.id}", auth=auth).text,
+                  c.get(_pfad(main.unterschriftslink(1, 2))).text, c.get("/verwaltung/gruppe/1/vertrag", auth=auth).text):
+        assert not any(p in seite for p in PLATZHALTER), seite
+    assert "Umsatzsteuerbefreit – Kleinunternehmer gem. § 6 Abs. 1 Z 27 UStG" in c.get(f"/verwaltung/rechnung/{r.id}", auth=auth).text

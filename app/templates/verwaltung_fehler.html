@@ -1,0 +1,6 @@
+{% extends "verwaltung_basis.html" %}
+{% block inhalt %}
+<h1>{{ titel }}</h1>
+<div class="fehler">{% if fehlen %}<b>Firmendaten fehlen:</b> {{ fehlen|join(", ") }}.{% endif %} {{ text }}</div>
+<p><a class="knopf zweit" href="javascript:history.back()">Zurück</a> <a class="knopf zweit" href="/verwaltung">Zur Übersicht</a></p>
+{% endblock %}

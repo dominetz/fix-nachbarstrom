@@ -2,6 +2,7 @@
 {% import "_status.html" as status %}
 {% block inhalt %}
 <h1>Übersicht</h1>
+{% set fehlen = firmendaten_fehlen() %}{% if fehlen %}<div class="fehler"><b>Firmendaten fehlen:</b> {{ fehlen|join(", ") }}. Bis sie in der Einstellungsdatei stehen, erstellt die Plattform keine Rechnungen und keine Verträge.</div>{% endif %}
 <p class="unter">P2P: {{ erzeuger }} Erzeuger und {{ abnehmer }} Abnehmer angemeldet · {{ gea_zeilen|length }} GEA{% if gesamt %} · Energiedaten bis {{ gesamt.bis.strftime("%d.%m.%Y") }}{% endif %}</p>
 
 {% if testmodus %}

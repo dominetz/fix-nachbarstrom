@@ -9,7 +9,7 @@
 <tr><td>Gemeinsam genutzter Strom aus erneuerbarer Erzeugung (PV)</td><td>{{ r.kwh|zahl(1) }} kWh</td><td>{{ r.preis_ct_kwh|zahl(2) }} ct/kWh</td><td>{{ r.netto|zahl(2) }} €</td></tr>
 <tr><td colspan="3">Umsatzsteuer {{ (r.ust_satz*100)|zahl }} %</td><td>{{ r.ust|zahl(2) }} €</td></tr>
 <tr><th colspan="3">Gesamtbetrag</th><th>{{ r.brutto|zahl(2) }} €</th></tr></table>
-{% if not r.ust_satz %}<p class="klein">Umsatzsteuerfrei aufgrund der Kleinunternehmerregelung (§ 6 Abs 1 Z 27 UStG). [Mit Steuerberater bestätigen]</p>{% endif %}
+{% if not r.ust_satz %}<p class="klein">Umsatzsteuerbefreit – Kleinunternehmer gem. § 6 Abs. 1 Z 27 UStG</p>{% endif %}
 <p>Fällig bis {{ r.faellig.strftime("%d.%m.%Y") }}.{% if iban and r.brutto > 0 %} Bitte überweisen Sie auf das Konto {{ "des Betreibers" if gea else "des Erzeugers" }}: <b>{{ erzeuger.name }}</b>, IBAN <code style="white-space:nowrap">{{ iban }}</code>, Verwendungszweck „Rechnung {{ r.nummer }}“.{% endif %} Die Netzentgelte stellt Ihnen weiterhin der Netzbetreiber in Rechnung, den restlichen Strom Ihr Lieferant.</p>
 {% if qr %}<div style="display:flex;gap:12px;align-items:center"><div>{{ qr|safe }}</div><p class="klein">Mit der Banking-App scannen, Betrag und Verwendungszweck sind schon ausgefüllt.</p></div>{% endif %}
 <p class="klein">Erstellt im Namen {{ "des Betreibers" if gea else "des Erzeugers" }} durch {{ dienstleister.firma }} ({{ dienstleister.email }}). Bei Streitigkeiten können Sie sich an die Schlichtungsstelle der E-Control wenden.</p>

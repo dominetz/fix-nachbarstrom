@@ -29,6 +29,27 @@ DIENSTLEISTER = {
     "hoster": os.environ.get("NACHBARSTROM_HOSTER", "[Hosting-Anbieter eintragen]"),
     "iban": os.environ.get("NACHBARSTROM_FIRMA_IBAN", ""),  # für den QR-Code auf Gebührenrechnungen
 }
+# Diese Angaben stehen auf Rechnungen und Verträgen. Fehlt eine oder steht noch der Platzhalter
+# „[… eintragen]“ drin, erstellt die Plattform keine Rechnungen und Verträge.
+FIRMENDATEN_PFLICHT = {
+    "firma": "Firmenname (NACHBARSTROM_FIRMA)",
+    "adresse": "Adresse (NACHBARSTROM_FIRMA_ADRESSE)",
+    "fn": "Firmenbuchnummer (NACHBARSTROM_FIRMA_FN)",
+    "uid": "UID (NACHBARSTROM_FIRMA_UID)",
+    "email": "E-Mail (NACHBARSTROM_FIRMA_EMAIL)",
+}
+
+
+def firmendaten_fehlen() -> list[str]:
+    """Pflichtangaben für Kundendokumente, die noch fehlen oder nur den Platzhalter enthalten."""
+    fehlen = []
+    for feld, text in FIRMENDATEN_PFLICHT.items():
+        wert = (DIENSTLEISTER.get(feld) or "").strip()
+        if not wert or (wert.startswith("[") and wert.endswith("]")):
+            fehlen.append(text)
+    return fehlen
+
+
 # Impressum und Datenschutzerklärung sind Entwürfe, bis sie geprüft sind. Erst dann "ja" setzen,
 # vorher steht auf beiden Seiten ein Hinweis.
 RECHTSTEXTE_GEPRUEFT = os.environ.get("NACHBARSTROM_RECHTSTEXTE_GEPRUEFT", "") == "ja"

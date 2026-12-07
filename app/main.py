@@ -49,6 +49,9 @@ async def _lebenszyklus(_app):
     SQLModel.metadata.create_all(engine)
     _spalten_ergaenzen()
     importe.alte_werte_zuordnen(engine)
+    if config.firmendaten_fehlen():
+        print("ACHTUNG: Firmendaten fehlen (" + ", ".join(config.firmendaten_fehlen()) + "). Bis sie eingetragen "
+              "sind, erstellt die Plattform keine Rechnungen und keine Verträge.", flush=True)
     yield
 
 
@@ -138,7 +141,8 @@ def zp_anzeige(nummer: str) -> str:
 vorlagen.env.globals.update(marke=config.MARKE, dienstleister=config.DIENSTLEISTER, status_text=STATUS_TEXT,
                             gea_status_text=GEA_STATUS_TEXT, maskiert=zp_anzeige, rechnung_status=rechnung_status,
                             monatsname=diagramme.monatsname, feld_text=eda_import.FELD_TEXT,
-                            einmalig=gebuehren.einmalig, dienstleister_ust=config.DIENSTLEISTER_UST)
+                            einmalig=gebuehren.einmalig, dienstleister_ust=config.DIENSTLEISTER_UST,
+                            firmendaten_fehlen=config.firmendaten_fehlen)
 vorlagen.env.filters["zahl"] = lambda x, s=0: f"{x:,.{s}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 sicherheit = HTTPBasic(auto_error=True)
 
@@ -214,6 +218,30 @@ vorlagen.env.globals["gruppenlink"] = gruppenlink
 
 def _seite(request: Request, name: str, **daten):
     return vorlagen.TemplateResponse(request, name, daten)
+
+
+class Firmendatenfehler(Exception):
+    """Rechnung oder Vertrag soll entstehen, aber die Firmendaten sind noch nicht vollständig."""
+
+    def __init__(self, fehlen: list[str]):
+        self.fehlen = fehlen
+        super().__init__(", ".join(fehlen))
+
+
+@app.exception_handler(Firmendatenfehler)
+async def _firmendaten_fehlerseite(request: Request, fehler: Firmendatenfehler):
+    antwort = _seite(request, "verwaltung_fehler.html", titel="Firmendaten fehlen", fehlen=fehler.fehlen,
+                     text="Ohne vollständige Firmendaten erstellt die Plattform keine Rechnungen und keine Verträge, "
+                          "damit nie ein Platzhalter auf einem Kundendokument steht. Bitte in der Einstellungsdatei "
+                          "eintragen und die Plattform neu starten.")
+    antwort.status_code = 400
+    return antwort
+
+
+def firmendaten_pruefen() -> None:
+    fehlen = config.firmendaten_fehlen()
+    if fehlen:
+        raise Firmendatenfehler(fehlen)
 
 
 # ---------------------------------------------------------------- öffentlich
@@ -391,6 +419,8 @@ def unterschreiben_seite(request: Request, gid: int, tid: int, token: str, s: Se
     daten = _gruppen_daten(s, g)
     erledigt = s.exec(select(Unterschrift).where(Unterschrift.gruppe_id == gid,
                                                  Unterschrift.teilnehmer_id == tid)).all()
+    if not erledigt and config.firmendaten_fehlen():
+        return _seite(request, "nicht_verfuegbar.html", t=t)
     return _seite(request, "unterschreiben.html", g=g, t=t, token=token, erledigt=erledigt, **daten)
 
 
@@ -398,6 +428,8 @@ def unterschreiben_seite(request: Request, gid: int, tid: int, token: str, s: Se
 def unterschreiben(request: Request, gid: int, tid: int, token: str, s: Session = Depends(sitzung),
                    name_getippt: str = Form(...), gelesen: bool = Form(False)):
     g, t = _pruefe_unterschrift(s, gid, tid, token)
+    if config.firmendaten_fehlen():
+        raise HTTPException(409, "Der Vertrag ist gerade nicht verfügbar. Wir melden uns.")
     if not gelesen or name_getippt.strip().lower() != f"{t.vorname} {t.nachname}".lower():
         raise HTTPException(400, "Bitte Häkchen setzen und Vor- und Nachnamen genau so eintippen.")
     ip = _adresse(request)
@@ -602,6 +634,7 @@ def matching_seite(request: Request, s: Session = Depends(sitzung), _=Depends(ve
 @app.post("/verwaltung/gruppe")
 def gruppe_anlegen(s: Session = Depends(sitzung), _=Depends(verwaltung),
                    erzeuger_id: int = Form(...), abnehmer_ids: str = Form(...)):
+    firmendaten_pruefen()
     e = s.get(Teilnehmer, erzeuger_id)
     abnehmer = [s.get(Teilnehmer, int(i)) for i in abnehmer_ids.split(",") if i]
     if not e or not abnehmer or None in abnehmer:
@@ -814,6 +847,7 @@ def _erinnerungen(s: Session):
 async def abrechnen(request: Request, gid: int, report: UploadFile, s: Session = Depends(sitzung),
                     _=Depends(verwaltung)):
     g = s.get(Gruppe, gid) or _404()
+    firmendaten_pruefen()
     if gebuehren.einmalig(g):
         raise HTTPException(400, "In dieser Gruppe stellt der Erzeuger die Rechnungen selbst.")
     d = _gruppen_daten(s, g)
@@ -895,6 +929,7 @@ def abrechnungslauf(request: Request, gid: int, s: Session = Depends(sitzung), _
     """Rechnungen für alle Abnehmer bzw. Wohnungen direkt aus den gespeicherten Energiedaten,
     dazu die Servicegebühr von FIX. Bei einer GEA in Selbstverwaltung nur die Servicegebühr."""
     g = s.get(Gruppe, gid) or _404()
+    firmendaten_pruefen()
     d = _gruppen_daten(s, g)
     if bis < von:
         raise HTTPException(400, "Das Ende liegt vor dem Beginn.")
@@ -941,6 +976,7 @@ def einrichtung_verrechnen(gid: int, s: Session = Depends(sitzung), _=Depends(ve
     """Einmalige Rechnung von FIX an den Erzeuger für das Aufsetzen des P2P-Vertrags. Die Mail
     dazu landet als Entwurf im Postausgang."""
     g = s.get(Gruppe, gid) or _404()
+    firmendaten_pruefen()
     if g.art != Art.P2P:
         raise HTTPException(400, "Die Einrichtungsgebühr gibt es nur bei P2P.")
     if gebuehren.einrichtung(s, g):
