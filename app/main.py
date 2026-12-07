@@ -22,6 +22,7 @@ from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from enum import Enum
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
@@ -79,6 +80,34 @@ app = FastAPI(title=config.MARKE, lifespan=_lebenszyklus, docs_url=None, redoc_u
 app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
 _OEFFENTLICH = ("/", "/gea", "/anfrage", "/anmelden", "/impressum", "/datenschutz")
+
+
+def _eigene_herkunft(request: Request) -> bool:
+    """Schutz vor untergeschobenen Formularen (CSRF): Der Browser schickt die Anmeldung der Verwaltung
+    (HTTP-Basic) bei jeder Anfrage mit, auch wenn eine fremde Seite das Formular abschickt. Deshalb muss
+    jede ändernde Anfrage an die Verwaltung von der eigenen Seite kommen. Moderne Browser setzen dafür
+    Origin, sonst gilt der Referer. Fehlt beides, wird abgelehnt."""
+    herkunft = (request.headers.get("origin") or "").strip()
+    if not herkunft or herkunft == "null":
+        herkunft = (request.headers.get("referer") or "").strip()
+    if not herkunft:
+        return False
+    teile = urlsplit(herkunft)
+    if teile.scheme not in ("http", "https") or not teile.netloc:
+        return False
+    erlaubt = {urlsplit(config.BASIS_URL).netloc.lower()}
+    if request.headers.get("host"):
+        erlaubt.add(request.headers["host"].strip().lower())
+    return teile.netloc.lower() in erlaubt
+
+
+@app.middleware("http")
+async def _csrf_schutz(request: Request, call_next):
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path.startswith("/verwaltung") \
+            and not _eigene_herkunft(request):
+        return HTMLResponse("<h1>Abgelehnt</h1><p>Unbekannte Herkunft des Formulars. Bitte die Seite in der "
+                            "Verwaltung neu laden und noch einmal absenden.</p>", status_code=403)
+    return await call_next(request)
 
 
 @app.middleware("http")

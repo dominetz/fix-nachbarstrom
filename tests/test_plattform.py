@@ -134,7 +134,8 @@ def client(monkeypatch):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     monkeypatch.setattr(main, "engine", engine)
     SQLModel.metadata.create_all(engine)
-    with TestClient(main.app) as c:
+    # Formulare der Verwaltung kommen im Browser immer von der eigenen Seite (Origin), siehe CSRF-Schutz
+    with TestClient(main.app, headers={"origin": "http://testserver"}) as c:
         yield c, engine
 
 
@@ -1254,3 +1255,27 @@ def test_abrechnung_je_gruppe_waehlbar_bis_zur_unterschrift(client):
     assert c.post("/verwaltung/gruppe/1", auth=auth, data=dict(daten, modell="verwaltet")).status_code == 400
     with Session(engine) as s:
         assert s.get(Gruppe, 1).modell.value == "selbst"
+
+
+# ---------------------------------------------------------------- Prüfung vor echten Kunden (P0)
+
+def test_verwaltung_csrf_schutz(client):
+    """Formulare der Verwaltung nur von der eigenen Seite: fremde oder fehlende Herkunft wird abgelehnt."""
+    c, engine = client
+    auth = ("admin", "test")
+    _anmelden(c, "erzeuger", 1, anlage_kwp=10, jahresverbrauch_kwh=3000, profiltyp="haushalt")
+    _anmelden(c, "abnehmer", 2)
+    daten = {"erzeuger_id": 1, "abnehmer_ids": "2"}
+    for kopf in ({"origin": "https://boese.example"}, {"origin": "null"},
+                 {"origin": "", "referer": "https://boese.example/seite"}, {"origin": ""}):
+        r = c.post("/verwaltung/gruppe", data=daten, auth=auth, headers=kopf, follow_redirects=False)
+        assert r.status_code == 403 and "Herkunft" in r.text
+    with Session(engine) as s:
+        assert not s.exec(select(Gruppe)).all()
+    # Eigene Seite (Host der Anfrage oder Basis-URL) ist erlaubt, über Origin oder Referer
+    assert c.post("/verwaltung/gruppe", data=daten, auth=auth, follow_redirects=False,
+                  headers={"origin": "http://testserver"}).status_code == 303
+    assert c.post("/verwaltung/postausgang/1/gesendet", auth=auth, follow_redirects=False,
+                  headers={"origin": "", "referer": "http://localhost:8000/verwaltung/postausgang"}).status_code == 303
+    # Öffentliche Formulare (Anmeldung) und der Kundenbereich brauchen das nicht
+    assert _anmelden(c, "abnehmer", 3).status_code == 303
