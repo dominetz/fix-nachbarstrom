@@ -1,0 +1,76 @@
+// Rauchtest der PWA im Browser, aufgerufen von test_frontend_browser.py (Node-Weg, wenn das Python-Paket
+// playwright fehlt):  node tests/browser_rauchtest.js http://127.0.0.1:<port>
+// Ablauf wie dort: Login demo/demo, alle vier Ansichten, Abmelden. Ausgabe JSON auf stdout:
+//   {ereignisse: [{art, phase, text, url, status}], ansichten: {name: Überschrift}, sichtbare_fehler: [...]}
+// Exit 0: durchgelaufen (bewertet wird in Python), 2: Chromium startet nicht (Test wird übersprungen).
+'use strict';
+const { chromium } = require('playwright');
+
+const ANSICHTEN = ['live', 'heute', 'monat', 'meldungen'];
+const FEHLER_BANNER = ['#live-fehler', '#tag-fehler', '#monat-fehler', '#meldungen-fehler'];
+
+// Ansicht fertig geladen? (gleiche Prüfung wie BEREIT in test_frontend_browser.py)
+function bereit(ansicht) {
+  const text = (sel) => (document.querySelector(sel)?.textContent || '').trim();
+  const sichtbar = (sel) => { const e = document.querySelector(sel); return !!e && !e.hidden; };
+  const grafik = (name) => document.querySelectorAll(`#${name}-kpis .kpi`).length > 0
+    && (!!document.querySelector(`#${name}-diagramm svg`) || sichtbar(`#${name}-leer`) || sichtbar(`#${name}-fehler`));
+  if (ansicht === 'live') return !/werden geladen/.test(text('#live-titel'));
+  if (ansicht === 'heute') return grafik('tag');
+  if (ansicht === 'monat') return grafik('monat');
+  return !/geladen/.test(text('#meldungen-status')) || sichtbar('#meldungen-fehler');
+}
+
+async function main(basis) {
+  let browser;
+  try {
+    browser = await chromium.launch();
+  } catch (fehler) {
+    process.stdout.write(JSON.stringify({ start_fehler: String(fehler) }));
+    process.exit(2);
+  }
+  const ergebnis = { ereignisse: [], ansichten: {}, sichtbare_fehler: [] };
+  let phase = 'start';
+  try {
+    const seite = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    seite.on('console', (m) => {
+      if (m.type() === 'error') ergebnis.ereignisse.push({ art: 'konsole', phase, text: m.text(), url: m.location().url || '' });
+    });
+    seite.on('pageerror', (e) => ergebnis.ereignisse.push({ art: 'seitenfehler', phase, text: String(e), url: '' }));
+    seite.on('response', (r) => {
+      if (r.status() >= 400) {
+        ergebnis.ereignisse.push({ art: 'http', phase, text: `${r.request().method()} ${r.status()}`, url: r.url(), status: r.status() });
+      }
+    });
+
+    await seite.goto(`${basis}/`);
+    await seite.waitForSelector('#login:not([hidden])');
+    await seite.fill('#login-benutzer', 'demo');
+    await seite.fill('#login-passwort', 'demo');
+    phase = 'angemeldet';
+    await seite.click('#login-knopf');
+    await seite.waitForSelector('#app:not([hidden])');
+    for (const ansicht of ANSICHTEN) {
+      await seite.click(`.tab[data-ansicht="${ansicht}"]`);
+      await seite.waitForSelector(`#ansicht-${ansicht}:not([hidden])`);
+      await seite.waitForFunction(bereit, ansicht);
+      ergebnis.ansichten[ansicht] = (await seite.textContent(`#ansicht-${ansicht} h2`)).trim();
+      for (const banner of FEHLER_BANNER) {
+        if (await seite.isVisible(banner)) ergebnis.sichtbare_fehler.push(`${ansicht}: ${banner}`);
+      }
+    }
+    phase = 'abgemeldet';
+    await seite.click('#abmelden');
+    await seite.waitForSelector('#login:not([hidden])');
+  } catch (fehler) {
+    ergebnis.ablauf_fehler = String(fehler);
+  } finally {
+    await browser.close();
+  }
+  process.stdout.write(JSON.stringify(ergebnis));
+}
+
+main(process.argv[2]).catch((fehler) => {
+  process.stderr.write(String(fehler && fehler.stack || fehler));
+  process.exit(1);
+});

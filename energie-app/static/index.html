@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="de-AT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>FIX PV Energie</title>
+  <meta name="description" content="Ihre PV-Anlage von FIX PV: Live-Werte, Tages- und Monatsertrag, Meldungen.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#F2F5F1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0C100D" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="FIX PV">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="/static/icons/favicon-64.png">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/static/app.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <noscript>
+    <p class="noscript">Bitte aktivieren Sie JavaScript, um die FIX PV Energie-App zu nutzen.</p>
+  </noscript>
+
+  <!-- Startbild, bis feststeht, ob jemand angemeldet ist -->
+  <div id="startbild" class="startbild" role="status">
+    <picture>
+      <source srcset="/static/icons/logo-dunkel.png" media="(prefers-color-scheme: dark)">
+      <img src="/static/logo.png" alt="FIX PV" width="600" height="172" class="startbild-logo">
+    </picture>
+    <p id="startbild-text">Wird geladen …</p>
+    <button type="button" id="startbild-nochmal" class="knopf knopf-zweit" hidden>Erneut versuchen</button>
+    <button type="button" id="startbild-abmelden" class="knopf knopf-text" hidden>Abmelden</button>
+  </div>
+
+  <!-- Anmeldung -->
+  <main id="login" class="login" hidden>
+    <picture>
+      <source srcset="/static/icons/logo-dunkel.png" media="(prefers-color-scheme: dark)">
+      <img src="/static/logo.png" alt="FIX PV" width="600" height="172" class="login-logo">
+    </picture>
+    <h1 class="login-titel">Ihre Energie im Blick</h1>
+    <p class="login-text">Melden Sie sich mit Ihren Zugangsdaten an.</p>
+
+    <form id="login-form" class="login-form" novalidate>
+      <div class="feld">
+        <label for="login-benutzer">Benutzername</label>
+        <input id="login-benutzer" name="benutzer" type="text" autocomplete="username"
+               autocapitalize="none" autocorrect="off" spellcheck="false" required
+               aria-describedby="login-fehler">
+      </div>
+      <div class="feld">
+        <label for="login-passwort">Passwort</label>
+        <div class="passwort-feld">
+          <input id="login-passwort" name="passwort" type="password" autocomplete="current-password"
+                 required aria-describedby="login-fehler">
+          <button type="button" id="passwort-zeigen" class="passwort-zeigen"
+                  aria-pressed="false" aria-label="Passwort anzeigen" aria-controls="login-passwort"></button>
+        </div>
+      </div>
+      <p id="login-fehler" class="login-fehler" role="alert" hidden></p>
+      <button type="submit" id="login-knopf" class="knopf knopf-primaer">Anmelden</button>
+    </form>
+
+    <div id="demo-hinweis" class="demo-hinweis" hidden>
+      <p><strong>Demo:</strong> <kbd>demo</kbd> / <kbd>demo</kbd><span class="sr-only"> (Benutzername und Passwort)</span></p>
+      <button type="button" id="demo-ausfuellen" class="knopf knopf-text">Ausfüllen</button>
+    </div>
+
+    <p id="login-fuss" class="login-fuss">Zugangsdaten vergessen? Wenden Sie sich bitte an FIX PV.</p>
+  </main>
+
+  <!-- App -->
+  <div id="app" class="app" hidden>
+    <header class="kopf">
+      <div class="kopf-text">
+        <div class="anlage-titel">
+          <h1 id="anlage-name">Ihre Anlage</h1>
+          <span id="anlage-wahl-pfeil" class="anlage-wahl-pfeil" data-icon="runter" aria-hidden="true" hidden></span>
+          <select id="anlage-wahl" class="anlage-wahl" aria-label="Anlage wählen" hidden></select>
+        </div>
+        <p id="anlage-unter" class="kopf-unter"></p>
+      </div>
+      <picture class="kopf-logo">
+        <source srcset="/static/icons/logo-dunkel.png" media="(prefers-color-scheme: dark)">
+        <img src="/static/logo.png" alt="FIX PV" width="600" height="172">
+      </picture>
+    </header>
+
+    <div id="offline-banner" class="banner banner-offline" role="status" hidden>
+      <span class="banner-icon" data-icon="offline" aria-hidden="true"></span>
+      <p>Sie sind offline. Die Werte werden aktualisiert, sobald wieder eine Verbindung besteht.</p>
+    </div>
+
+    <main id="inhalt" class="inhalt">
+
+      <!-- Live -->
+      <section id="ansicht-live" class="ansicht" aria-labelledby="live-titel" hidden>
+        <p class="ueberzeile"><span id="live-punkt" class="live-punkt" aria-hidden="true"></span><span id="live-stand">Live</span></p>
+        <h2 id="live-titel" class="ansicht-titel" tabindex="-1">Live-Werte werden geladen …</h2>
+        <p id="live-unter" class="unterzeile"></p>
+
+        <a id="live-stoerung" class="banner banner-stoerung banner-link" href="#meldungen" hidden>
+          <span class="banner-icon" data-icon="stoerung" aria-hidden="true"></span>
+          <span class="banner-text"><strong id="live-stoerung-titel">Störung</strong><span>Details und Kontakt</span></span>
+          <span class="banner-pfeil" data-icon="rechts" aria-hidden="true"></span>
+        </a>
+        <div id="live-veraltet" class="banner banner-warnung" role="status" hidden>
+          <span class="banner-icon" data-icon="warnung" aria-hidden="true"></span>
+          <p id="live-veraltet-text"></p>
+        </div>
+        <div id="live-fehler" class="banner banner-warnung" role="status" hidden>
+          <span class="banner-icon" data-icon="warnung" aria-hidden="true"></span>
+          <p><span id="live-fehler-text">Live-Werte sind gerade nicht verfügbar.</span>
+            <button type="button" id="live-nochmal" class="link-knopf">Erneut versuchen</button></p>
+        </div>
+
+        <figure class="karte fluss-karte">
+          <svg id="fluss" class="fluss" role="img" aria-labelledby="fluss-titel" aria-describedby="fluss-text"></svg>
+          <figcaption class="sr-only"><span id="fluss-titel">Energiefluss jetzt</span>: <span id="fluss-text"></span></figcaption>
+        </figure>
+
+        <a id="live-heute" class="karte heute-kurz" href="#heute" hidden>
+          <span class="heute-kurz-titel">Heute bisher</span>
+          <span class="heute-kurz-werte">
+            <span><strong id="live-heute-ertrag">–</strong> erzeugt</span>
+            <span><strong id="live-heute-autarkie">–</strong> Autarkie</span>
+          </span>
+          <span class="heute-kurz-pfeil" data-icon="rechts" aria-hidden="true"></span>
+        </a>
+      </section>
+
+      <!-- Heute / Tag -->
+      <section id="ansicht-heute" class="ansicht" aria-labelledby="tag-titel" hidden>
+        <div class="datum-nav">
+          <button type="button" id="tag-zurueck" class="nav-knopf" aria-label="Vorheriger Tag" data-icon="links"></button>
+          <div class="datum-nav-mitte">
+            <h2 id="tag-titel" class="ansicht-titel" tabindex="-1">Heute</h2>
+            <p id="tag-datum" class="unterzeile"></p>
+          </div>
+          <button type="button" id="tag-vor" class="nav-knopf" aria-label="Nächster Tag" data-icon="rechts"></button>
+        </div>
+
+        <div id="tag-inhalt" class="laedt-rahmen">
+          <div class="kpis" id="tag-kpis"></div>
+          <details class="erklaerung">
+            <summary>Was bedeuten die Werte?</summary>
+            <dl>
+              <dt>Ertrag</dt><dd>Strom, den Ihre Anlage erzeugt hat.</dd>
+              <dt>Autarkie</dt><dd>So viel Ihres Verbrauchs haben Sie mit eigenem Strom gedeckt.</dd>
+              <dt>Eigenverbrauch</dt><dd>So viel Ihres Solarstroms haben Sie selbst genutzt statt eingespeist.</dd>
+            </dl>
+          </details>
+
+          <figure class="karte diagramm-karte">
+            <figcaption>
+              <h3 class="karte-titel">Leistung im Tagesverlauf</h3>
+              <ul class="legende" id="tag-legende"></ul>
+              <p id="tag-wallbox-hinweis" class="karte-hinweis" hidden>Ohne Wallbox-Werte. Die Bilanz enthält auch die Wallbox.</p>
+            </figcaption>
+            <div id="tag-diagramm" class="diagramm"></div>
+            <p id="tag-leer" class="leer-text" hidden>Für diesen Tag liegen keine Messwerte vor.</p>
+            <details class="tabelle-ansicht" id="tag-tabelle">
+              <summary>Werte als Tabelle</summary>
+              <div class="tabelle-scroll"></div>
+            </details>
+          </figure>
+
+          <figure class="karte diagramm-karte" id="soc-karte" hidden>
+            <figcaption><h3 class="karte-titel">Ladestand Speicher</h3></figcaption>
+            <div id="soc-diagramm" class="diagramm"></div>
+          </figure>
+
+          <section class="karte" aria-labelledby="tag-bilanz-titel">
+            <h3 id="tag-bilanz-titel" class="karte-titel">Bilanz</h3>
+            <dl class="bilanz" id="tag-bilanz"></dl>
+          </section>
+        </div>
+        <div id="tag-fehler" class="banner banner-warnung" role="status" hidden>
+          <span class="banner-icon" data-icon="warnung" aria-hidden="true"></span>
+          <p><span class="fehler-text">Die Daten konnten nicht geladen werden.</span>
+            <button type="button" class="link-knopf" data-nochmal="tag">Erneut versuchen</button></p>
+        </div>
+      </section>
+
+      <!-- Monat -->
+      <section id="ansicht-monat" class="ansicht" aria-labelledby="monat-titel" hidden>
+        <div class="datum-nav">
+          <button type="button" id="monat-zurueck" class="nav-knopf" aria-label="Vorheriger Monat" data-icon="links"></button>
+          <div class="datum-nav-mitte">
+            <h2 id="monat-titel" class="ansicht-titel" tabindex="-1">Monat</h2>
+            <p id="monat-unter" class="unterzeile"></p>
+          </div>
+          <button type="button" id="monat-vor" class="nav-knopf" aria-label="Nächster Monat" data-icon="rechts"></button>
+        </div>
+
+        <div id="monat-inhalt" class="laedt-rahmen">
+          <section class="karte monat-summe" aria-labelledby="monat-summe-titel">
+            <h3 id="monat-summe-titel" class="kpi-label">Ertrag</h3>
+            <p class="held"><span id="monat-ertrag">–</span></p>
+            <p id="monat-schnitt" class="unterzeile"></p>
+          </section>
+          <div class="kpis" id="monat-kpis"></div>
+
+          <figure class="karte diagramm-karte">
+            <figcaption>
+              <h3 class="karte-titel">Ertrag je Tag</h3>
+              <p class="karte-hinweis">Tippen Sie auf einen Tag für Details.</p>
+            </figcaption>
+            <div id="monat-diagramm" class="diagramm"></div>
+            <p id="monat-leer" class="leer-text" hidden>Für diesen Monat liegen keine Messwerte vor.</p>
+            <div id="monat-auswahl" class="tag-detail" aria-live="polite"></div>
+            <details class="tabelle-ansicht" id="monat-tabelle">
+              <summary>Werte als Tabelle</summary>
+              <div class="tabelle-scroll"></div>
+            </details>
+          </figure>
+
+          <section class="karte" aria-labelledby="monat-bilanz-titel">
+            <h3 id="monat-bilanz-titel" class="karte-titel">Bilanz</h3>
+            <dl class="bilanz" id="monat-bilanz"></dl>
+          </section>
+        </div>
+        <div id="monat-fehler" class="banner banner-warnung" role="status" hidden>
+          <span class="banner-icon" data-icon="warnung" aria-hidden="true"></span>
+          <p><span class="fehler-text">Die Daten konnten nicht geladen werden.</span>
+            <button type="button" class="link-knopf" data-nochmal="monat">Erneut versuchen</button></p>
+        </div>
+      </section>
+
+      <!-- Meldungen -->
+      <section id="ansicht-meldungen" class="ansicht" aria-labelledby="meldungen-titel" hidden>
+        <h2 id="meldungen-titel" class="ansicht-titel" tabindex="-1">Meldungen</h2>
+        <p id="meldungen-status" class="unterzeile">Wird geladen …</p>
+
+        <div id="meldungen-fehler" class="banner banner-warnung" role="status" hidden>
+          <span class="banner-icon" data-icon="warnung" aria-hidden="true"></span>
+          <p><span class="fehler-text">Die Meldungen konnten nicht geladen werden.</span>
+            <button type="button" class="link-knopf" data-nochmal="meldungen">Erneut versuchen</button></p>
+        </div>
+
+        <ul id="meldungen-offen" class="meldungen-liste" aria-label="Offene Meldungen"></ul>
+
+        <div class="kontakt">
+          <button type="button" id="kontakt-knopf" class="knopf knopf-primaer" aria-expanded="false" aria-controls="kontakt-optionen">
+            <span data-icon="telefon" aria-hidden="true"></span>FIX PV kontaktieren
+          </button>
+          <div id="kontakt-optionen" class="kontakt-optionen" hidden>
+            <a id="kontakt-tel" class="kontakt-option" href="#">
+              <span class="kontakt-icon" data-icon="telefon" aria-hidden="true"></span>
+              <span><strong>Anrufen</strong><span id="kontakt-tel-text" class="kontakt-detail"></span></span>
+            </a>
+            <a id="kontakt-mail" class="kontakt-option" href="#">
+              <span class="kontakt-icon" data-icon="mail" aria-hidden="true"></span>
+              <span><strong>E-Mail schreiben</strong><span id="kontakt-mail-text" class="kontakt-detail"></span></span>
+            </a>
+            <a id="kontakt-web" class="kontakt-option" href="#" target="_blank" rel="noopener">
+              <span class="kontakt-icon" data-icon="web" aria-hidden="true"></span>
+              <span><strong>Website</strong><span id="kontakt-web-text" class="kontakt-detail"></span></span>
+            </a>
+            <p id="kontakt-fehler" class="kontakt-fehler" hidden>Die Kontaktdaten konnten nicht geladen werden.</p>
+          </div>
+        </div>
+
+        <h3 id="meldungen-erledigt-titel" class="abschnitt-titel" hidden>Frühere Meldungen</h3>
+        <ul id="meldungen-erledigt" class="meldungen-liste" aria-labelledby="meldungen-erledigt-titel"></ul>
+
+        <section class="karte anlage-info" aria-labelledby="anlage-info-titel">
+          <h3 id="anlage-info-titel" class="karte-titel">Ihre Anlage</h3>
+          <dl class="bilanz" id="anlage-info"></dl>
+        </section>
+
+        <p id="angemeldet-als" class="angemeldet-als" hidden></p>
+        <button type="button" id="abmelden" class="knopf knopf-zweit knopf-breit">
+          <span data-icon="abmelden" aria-hidden="true"></span>Abmelden
+        </button>
+        <p id="app-fuss" class="app-fuss"></p>
+      </section>
+    </main>
+
+    <nav class="tabs" aria-label="Hauptnavigation">
+      <div class="tabs-innen">
+        <a class="tab" href="#live" data-ansicht="live"><span class="tab-icon" data-icon="blitz" aria-hidden="true"></span><span class="tab-text">Live</span></a>
+        <a class="tab" href="#heute" data-ansicht="heute"><span class="tab-icon" data-icon="kurve" aria-hidden="true"></span><span class="tab-text">Heute</span></a>
+        <a class="tab" href="#monat" data-ansicht="monat"><span class="tab-icon" data-icon="balken" aria-hidden="true"></span><span class="tab-text">Monat</span></a>
+        <a class="tab" href="#meldungen" data-ansicht="meldungen" id="tab-meldungen"><span class="tab-icon" data-icon="glocke" aria-hidden="true"></span><span class="tab-text">Meldungen</span><span id="tab-zaehler-text" class="sr-only"></span><span id="tab-zaehler" class="tab-zaehler" aria-hidden="true" hidden></span></a>
+      </div>
+    </nav>
+  </div>
+
+  <div id="ansage" class="sr-only" aria-live="polite"></div>
+</body>
+</html>
