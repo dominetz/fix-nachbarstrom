@@ -18,6 +18,14 @@
   <link rel="icon" type="image/png" sizes="64x64" href="/static/icons/favicon-64.png">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/css/szene.css">
+  <link rel="stylesheet" href="/static/css/einblicke.css">
+  <!-- Module früh laden (sonst erst, wenn app.js gelesen ist); rueckblick.css lädt app.js nach dem Start nach -->
+  <link rel="modulepreload" href="/static/js/format.js">
+  <link rel="modulepreload" href="/static/js/sonne.js">
+  <link rel="modulepreload" href="/static/js/szene.js">
+  <link rel="modulepreload" href="/static/js/einblicke.js">
+  <link rel="modulepreload" href="/static/js/rueckblick.js">
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
@@ -31,7 +39,8 @@
       <source srcset="/static/icons/logo-dunkel.png" media="(prefers-color-scheme: dark)">
       <img src="/static/logo.png" alt="FIX PV" width="600" height="172" class="startbild-logo">
     </picture>
-    <p id="startbild-text">Wird geladen …</p>
+    <span id="startbild-lader" class="start-lader" aria-hidden="true"><span></span></span>
+    <p id="startbild-text" class="sr-only">Wird geladen …</p>
     <button type="button" id="startbild-nochmal" class="knopf knopf-zweit" hidden>Erneut versuchen</button>
     <button type="button" id="startbild-abmelden" class="knopf knopf-text" hidden>Abmelden</button>
   </div>
@@ -77,11 +86,7 @@
   <div id="app" class="app" hidden>
     <header class="kopf">
       <div class="kopf-text">
-        <div class="anlage-titel">
-          <h1 id="anlage-name">Ihre Anlage</h1>
-          <span id="anlage-wahl-pfeil" class="anlage-wahl-pfeil" data-icon="runter" aria-hidden="true" hidden></span>
-          <select id="anlage-wahl" class="anlage-wahl" aria-label="Anlage wählen" hidden></select>
-        </div>
+        <h1 id="anlage-name" class="anlage-name">Ihre Anlage</h1>
         <p id="anlage-unter" class="kopf-unter"></p>
       </div>
       <picture class="kopf-logo">
@@ -96,12 +101,19 @@
     </div>
 
     <main id="inhalt" class="inhalt">
+      <!-- Anlagenauswahl (nur bei mehreren Anlagen); Knöpfe setzt app.js -->
+      <div id="anlagen-wahl" class="anlagen-wahl" role="radiogroup" aria-label="Anlage wählen" hidden></div>
 
       <!-- Live -->
       <section id="ansicht-live" class="ansicht" aria-labelledby="live-titel" hidden>
-        <p class="ueberzeile"><span id="live-punkt" class="live-punkt" aria-hidden="true"></span><span id="live-stand">Live</span></p>
-        <h2 id="live-titel" class="ansicht-titel" tabindex="-1">Live-Werte werden geladen …</h2>
-        <p id="live-unter" class="unterzeile"></p>
+        <!-- Live-Szene (LiveSzene aus js/szene.js setzt role="img" und aria-label selbst) -->
+        <div id="live-szene" class="live-szene laedt"></div>
+
+        <div class="live-text">
+          <p class="ueberzeile"><span id="live-punkt" class="live-punkt" aria-hidden="true"></span><span id="live-stand">Live</span></p>
+          <h2 id="live-titel" class="ansicht-titel live-titel" tabindex="-1">Live-Werte werden geladen …</h2>
+          <p id="live-unter" class="unterzeile live-unter"></p>
+        </div>
 
         <a id="live-stoerung" class="banner banner-stoerung banner-link" href="#meldungen" hidden>
           <span class="banner-icon" data-icon="stoerung" aria-hidden="true"></span>
@@ -118,19 +130,40 @@
             <button type="button" id="live-nochmal" class="link-knopf">Erneut versuchen</button></p>
         </div>
 
-        <figure class="karte fluss-karte">
-          <svg id="fluss" class="fluss" role="img" aria-labelledby="fluss-titel" aria-describedby="fluss-text"></svg>
-          <figcaption class="sr-only"><span id="fluss-titel">Energiefluss jetzt</span>: <span id="fluss-text"></span></figcaption>
-        </figure>
+        <!-- Tipps (zeichneTipps aus js/einblicke.js setzt hidden selbst) -->
+        <div id="tipps" class="tipps" hidden></div>
+
+        <!-- Einstieg Jahresrückblick („Ihr Solarjahr“, js/rueckblick.js) -->
+        <button type="button" id="solarjahr" class="solarjahr" hidden>
+          <span class="solarjahr-bild" aria-hidden="true">
+            <span class="solarjahr-sterne"></span>
+            <span class="solarjahr-sonne"><span class="solarjahr-strahlen"></span></span>
+            <span class="solarjahr-berge"></span>
+          </span>
+          <span class="solarjahr-text">
+            <span class="solarjahr-ueber">Jahresrückblick</span>
+            <span class="solarjahr-titel">Ihr Solarjahr <span id="solarjahr-jahr"></span></span>
+          </span>
+          <span class="solarjahr-los"><span class="solarjahr-funke" aria-hidden="true">✦</span> ansehen</span>
+        </button>
 
         <a id="live-heute" class="karte heute-kurz" href="#heute" hidden>
-          <span class="heute-kurz-titel">Heute bisher</span>
-          <span class="heute-kurz-werte">
-            <span><strong id="live-heute-ertrag">–</strong> erzeugt</span>
-            <span><strong id="live-heute-autarkie">–</strong> Autarkie</span>
+          <span class="heute-kurz-kopf">
+            <span class="heute-kurz-icon" data-icon="sonne" aria-hidden="true"></span>
+            <span class="heute-kurz-titel">Heute bisher</span>
+            <span class="heute-kurz-pfeil" data-icon="rechts" aria-hidden="true"></span>
           </span>
-          <span class="heute-kurz-pfeil" data-icon="rechts" aria-hidden="true"></span>
+          <span class="heute-kurz-werte">
+            <span class="heute-kurz-wert"><strong id="live-heute-ertrag">–</strong> <span class="heute-kurz-name">erzeugt</span></span>
+            <span class="heute-kurz-wert"><strong id="live-heute-autarkie">–</strong> <span class="heute-kurz-name">Autarkie</span></span>
+          </span>
         </a>
+
+        <!-- Einblicke (zeichneEinblicke aus js/einblicke.js; Karten mit h3) -->
+        <section id="einblicke-bereich" class="einblicke-bereich" aria-labelledby="einblicke-titel" hidden>
+          <h2 id="einblicke-titel" class="bereich-titel">Ihre Einblicke</h2>
+          <div id="einblicke" class="einblicke"></div>
+        </section>
       </section>
 
       <!-- Heute / Tag -->
@@ -281,8 +314,19 @@
       </section>
     </main>
 
+    <!-- Einmaliger Hinweis für iPhone/iPad in Safari (app.js zeigt ihn nur dort und nicht als installierte App) -->
+    <aside id="ios-hinweis" class="ios-hinweis" aria-labelledby="ios-hinweis-titel" hidden>
+      <img src="/static/icons/apple-touch-icon.png" alt="" width="180" height="180" class="ios-hinweis-icon">
+      <div class="ios-hinweis-text">
+        <p id="ios-hinweis-titel" class="ios-hinweis-titel">FIX PV als App auf dem Home-Bildschirm</p>
+        <p>Tippen Sie auf <span class="ios-hinweis-teilen" data-icon="teilen" aria-hidden="true"></span>„Teilen“ und dann auf „Zum Home-Bildschirm“.</p>
+      </div>
+      <button type="button" id="ios-hinweis-zu" class="ios-hinweis-zu" aria-label="Hinweis schließen"><span data-icon="schliessen" aria-hidden="true"></span></button>
+    </aside>
+
     <nav class="tabs" aria-label="Hauptnavigation">
       <div class="tabs-innen">
+        <span class="tab-indikator" aria-hidden="true"><span></span></span>
         <a class="tab" href="#live" data-ansicht="live"><span class="tab-icon" data-icon="blitz" aria-hidden="true"></span><span class="tab-text">Live</span></a>
         <a class="tab" href="#heute" data-ansicht="heute"><span class="tab-icon" data-icon="kurve" aria-hidden="true"></span><span class="tab-text">Heute</span></a>
         <a class="tab" href="#monat" data-ansicht="monat"><span class="tab-icon" data-icon="balken" aria-hidden="true"></span><span class="tab-text">Monat</span></a>

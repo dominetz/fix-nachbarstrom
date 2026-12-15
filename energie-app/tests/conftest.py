@@ -18,7 +18,10 @@ from zoneinfo import ZoneInfo
 import pytest
 
 _EINSTELLUNGEN = ("DATENQUELLE", "HUAWEI_BASIS_URL", "HUAWEI_BENUTZER", "HUAWEI_PASSWORT", "ENERGIE_SECRET",
-                  "COOKIE_SECURE", "SITZUNG_TAGE", "ENERGIE_KUNDEN", "ZEITZONE")
+                  "COOKIE_SECURE", "SITZUNG_TAGE", "ENERGIE_KUNDEN", "ZEITZONE",
+                  # Einblicke (VERTRAG-WOW): Annahmen und Nachladen
+                  "BEZUGSPREIS_EUR_KWH", "EINSPEISEVERGUETUNG_EUR_KWH", "CO2_KG_KWH", "CO2_QUELLE",
+                  "NACHBARSTROM_URL", "VERLAUF_MONATE_JE_TAG")
 for _name in list(os.environ):
     if _name in _EINSTELLUNGEN or _name.startswith("KONTAKT_"):
         del os.environ[_name]

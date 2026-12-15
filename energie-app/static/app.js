@@ -1,18 +1,29 @@
 /* FIX PV Energie-App – Frontend (ohne Build-Schritt, ohne Framework).
-   Bildschirme: Anmeldung, Live (Energiefluss), Heute (Tageskurve), Monat (Balken), Meldungen.
-   Datenmodell und Endpunkte: siehe VERTRAG.md; Anmeldung wie energie/auth.py
-   (POST /api/login {benutzer, passwort}, GET /api/ich, POST /api/logout, Sitzung als HttpOnly-Cookie). */
+   Bildschirme: Anmeldung, Live (Szene, Tipps, Solarjahr, Einblicke), Heute (Tageskurve), Monat (Balken), Meldungen.
+   Datenmodell und Endpunkte: siehe VERTRAG.md und VERTRAG-WOW.md; Anmeldung wie energie/auth.py
+   (POST /api/login {benutzer, passwort}, GET /api/ich, POST /api/logout, Sitzung als HttpOnly-Cookie).
+   Module der WOW-Runde (static/js/): szene.js (LiveSzene), einblicke.js (Einblicke, Tipps),
+   rueckblick.js (Jahresrückblick als Story), format.js (gemeinsame Hilfen). Sie importieren app.js nie. */
+
+import { LiveSzene } from './js/szene.js';
+import { zeichneEinblicke, zeichneTipps } from './js/einblicke.js';
+import { rueckblickAnbieten, rueckblickJahr, oeffneRueckblick } from './js/rueckblick.js';
+import { hochzaehlen, reduzierteBewegung, tippen } from './js/format.js';
 
 // ======================================================================= Einstellungen
 const TZ = 'Europe/Vienna';
 const LIVE_MS = 60_000;                 // Live-Werte alle 60 s (Server hält 5 min vor)
 const TICK_MS = 10_000;                 // Prüftakt für fällige Aktualisierungen
 const MELDUNGEN_MS = 10 * 60_000;
+const EINBLICKE_MS = 10 * 60_000;       // wie der Server-Cache der Einblicke
 const TAG_HEUTE_MS = 5 * 60_000;
 const MONAT_AKTUELL_MS = 15 * 60_000;
 const VERGANGEN_MS = 6 * 60 * 60_000;   // vergangene Tage/Monate im Arbeitsspeicher
+const SKELETT_NACH_MS = 220;            // vorhandene Werte erst abdunkeln, Platzhalter nur bei längerem Laden
 const AN = 0.05;                        // ab hier gilt ein Fluss als „aktiv“ (kW)
 const SCHLUESSEL_ANLAGE = 'fixpv.anlage';
+const SCHLUESSEL_IOS = 'fixpv.ios-hinweis';   // Hinweis „Zum Home-Bildschirm“ schon gezeigt
+const RUECKBLICK_CSS = '/static/css/rueckblick.css';
 const ANSICHTEN = ['live', 'heute', 'monat', 'meldungen'];
 const TITEL = { live: 'Live', heute: 'Tagesverlauf', monat: 'Monat', meldungen: 'Meldungen' };
 const TITEL_ID = { live: 'live-titel', heute: 'tag-titel', monat: 'monat-titel', meldungen: 'meldungen-titel' };
@@ -32,21 +43,29 @@ const z = {
   live: null,
   liveZeit: 0,
   liveFehler: null,
-  liveLaedt: false,
+  liveLaedt: null,        // ID der Anlage, deren Live-Werte gerade geladen werden
   meldungen: null,
   meldungenZeit: 0,
   meldungenFehler: null,
-  meldungenLaedt: false,
-  flussSchluessel: null,
+  meldungenLaedt: null,
+  einblicke: null,
+  einblickeZeit: 0,
+  einblickeFehler: null,
+  einblickeLaedt: null,
+  einblickeGezeichnet: null,   // { daten, kontakt, anlage } des letzten Zeichnens
   heute: null,
   offline: false,
   cache: new Map(),
   laeuft: new Map(),
 };
 let timer = null;
+let szene = null;         // { id: Anlagen-ID, instanz: LiveSzene | null }
+let rueckblick = null;    // { steuerung: {schliessen} | null, abbrechen: bool } solange die Story offen ist
+let anlageWahl = null;    // gewählte Anlage, solange der Wechsel (View Transition) noch aussteht
 
 // ======================================================================= Hilfen: DOM
 const $ = (sel, wurzel = document) => wurzel.querySelector(sel);
+const $$ = (sel, wurzel = document) => [...wurzel.querySelectorAll(sel)];
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 function h(tag, eig = {}, ...kinder) {
@@ -76,17 +95,12 @@ function ansagen(text) { const a = $('#ansage'); a.textContent = ''; setTimeout(
 // ======================================================================= Symbole (eigene Zeichnungen, 24 × 24)
 const PFADE = {
   sonne: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.3M12 19.2v2.3M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.3M19.2 12h2.3M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/>',
-  haus: '<path d="M3.5 11.2 12 4.2l8.5 7"/><path d="M5.8 9.6V20h12.4V9.6"/><path d="M10.2 20v-5.2h3.6V20"/>',
-  netz: '<path d="M7.6 21 12 3l4.4 18"/><path d="M5 8h14M6.6 12.6h10.8"/><path d="M5 8v2.2M19 8v2.2M6.6 12.6v2.2M17.4 12.6v2.2"/><path d="M9.2 17h5.6"/>',
-  speicher: '<rect x="6.5" y="5" width="11" height="16" rx="2.4"/><path d="M10 2.8h4"/><path d="m12.9 8.8-2.4 4.2h3l-2.4 4.2"/>',
-  auto: '<path d="M4 16.5v-3.6l1.9-4.3A2 2 0 0 1 7.7 7.4h8.6a2 2 0 0 1 1.8 1.2L20 12.9v3.6"/><path d="M3.5 12.9h17"/><circle cx="7.6" cy="17" r="1.9"/><circle cx="16.4" cy="17" r="1.9"/><path d="M9.5 17h5"/>',
   blitz: '<path d="M13.2 2.5 4.8 13.6h6.4l-1 7.9 8.4-11.1h-6.4z"/>',
   kurve: '<path d="M3.5 20h17"/><path d="M4 16c2.6 0 3.1-8.5 6.2-8.5S13.8 14 16 14s2.6-3.6 4.5-3.6"/>',
   balken: '<path d="M3.5 20h17"/><path d="M6.5 16.5v-5M10.5 16.5v-11M14.5 16.5V8.5M18.5 16.5v-4"/>',
   glocke: '<path d="M6 16.4V11a6 6 0 0 1 12 0v5.4l1.6 2.1H4.4z"/><path d="M10 20.6a2.1 2.1 0 0 0 4 0"/>',
   links: '<path d="m14.5 5.5-6.5 6.5 6.5 6.5"/>',
   rechts: '<path d="m9.5 5.5 6.5 6.5-6.5 6.5"/>',
-  runter: '<path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>',
   auge: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
   augeZu: '<path d="m3.5 3.5 17 17"/><path d="M10.4 5.6a9.6 9.6 0 0 1 1.6-.1c6 0 9.5 6.5 9.5 6.5a16 16 0 0 1-2.9 3.7M6.5 6.6A16.4 16.4 0 0 0 2.5 12s3.5 6.5 9.5 6.5a9.4 9.4 0 0 0 4.6-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
   telefon: '<path d="M8.6 3.5H5.7a2 2 0 0 0-2 2.2c.9 7.9 6.6 13.6 14.4 14.5a2 2 0 0 0 2.2-2v-2.9l-4.3-1.8-2.1 2.1a12.4 12.4 0 0 1-6.2-6.2l2.1-2.1z"/>',
@@ -98,6 +112,8 @@ const PFADE = {
   haken: '<circle cx="12" cy="12" r="9"/><path d="m8.2 12.4 2.6 2.6 5-5.4"/>',
   offline: '<path d="M2.5 8.8a14.5 14.5 0 0 1 19 0"/><path d="M5.6 12.2a10 10 0 0 1 12.8 0"/><path d="M8.9 15.6a5 5 0 0 1 6.2 0"/><path d="M12 19.4h.01"/><path d="m3.5 3.5 17 17"/>',
   abmelden: '<path d="M10 4.5H6.5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2H10"/><path d="m14.5 7.5 4.5 4.5-4.5 4.5M19 12H9"/>',
+  teilen: '<path d="M12 14.5v-11M7.8 7.4 12 3.2l4.2 4.2"/><path d="M8.2 10.5H6.6A1.6 1.6 0 0 0 5 12.1v6.8a1.6 1.6 0 0 0 1.6 1.6h10.8a1.6 1.6 0 0 0 1.6-1.6v-6.8a1.6 1.6 0 0 0-1.6-1.6h-1.6"/>',
+  schliessen: '<path d="m6.6 6.6 10.8 10.8M17.4 6.6 6.6 17.4"/>',
 };
 function icon(name) {
   return `<svg viewBox="0 0 24 24" class="ikon" aria-hidden="true" focusable="false">${PFADE[name] || ''}</svg>`;
@@ -331,6 +347,9 @@ async function zeigeLoginKontakt() {
 }
 
 function abgemeldet() {
+  // Laufen mehrere Abrufe gleichzeitig in die abgelaufene Sitzung (z. B. beim Anlagenwechsel), meldet nur
+  // der erste ab – sonst löscht der zweite den Hinweis „Bitte melden Sie sich erneut an.“ gleich wieder.
+  if (z.angemeldet === false && !$('#login').hidden) return;
   const warAngemeldet = z.angemeldet === true;
   z.angemeldet = false;
   leereDaten();
@@ -348,11 +367,20 @@ async function abmelden() {
 
 function leereDaten() {
   stopTimer();
+  schliesseRueckblick();
+  entferneSzene();
   Object.assign(z, {
     ich: null, anlagen: [], anlage: null, kontakt: null, live: null, liveZeit: 0, liveFehler: null,
-    meldungen: null, meldungenZeit: 0, meldungenFehler: null, flussSchluessel: null, monatAuswahl: null,
+    meldungen: null, meldungenZeit: 0, meldungenFehler: null, monatAuswahl: null,
   });
+  setzeEinblickeZurueck();
   z.cache.clear();
+  anlageWahl = null;
+  $('#ios-hinweis').hidden = true;
+  // Ansichten der vorigen Sitzung nicht kurz aufblitzen lassen
+  delete $('#tag-inhalt').dataset.iso;
+  delete $('#monat-inhalt').dataset.monat;
+  z.ansicht = null;
 }
 
 async function pruefeDemo() {
@@ -364,6 +392,7 @@ async function pruefeDemo() {
   }
   $('#demo-hinweis').hidden = !z.demo;
   aktualisiereFuss();
+  zeichneSolarjahr();   // im Demo-Modus gibt es den Rückblick das ganze Jahr
 }
 
 // ======================================================================= Start
@@ -390,7 +419,10 @@ function zeigeStartFehler(e, text, { abmeldenAnbieten = false } = {}) {
   $('#login').hidden = true;
   $('#app').hidden = true;
   $('#startbild').hidden = false;
-  $('#startbild-text').textContent = text || (e && e.status === 0
+  $('#startbild-lader').hidden = true;
+  const textEl = $('#startbild-text');
+  textEl.classList.remove('sr-only');
+  textEl.textContent = text || (e && e.status === 0
     ? 'Keine Verbindung. Bitte prüfen Sie Ihre Internetverbindung.'
     : 'Die App ist gerade nicht erreichbar. Bitte versuchen Sie es gleich noch einmal.');
   $('#startbild-nochmal').hidden = false;
@@ -419,46 +451,113 @@ async function starteApp() {
   const wer = String(z.ich?.benutzer || z.ich?.name || '');
   $('#angemeldet-als').textContent = wer && `Angemeldet als ${wer}`;
   $('#angemeldet-als').hidden = !wer;
+  // Nach einem Neuladen mit offener Story: Merker im Verlauf nicht mehr als „Story offen“ deuten
+  if (history.state?.fixpvRueckblick) history.replaceState(null, '', location.href);
+  baueAnlagenWahl();
   zeichneKopf();
   $('#startbild').hidden = true;
   $('#login').hidden = true;
   $('#app').hidden = false;
   zeigeAnsicht(leseRoute());
   ladeMeldungen();
+  ladeEinblicke();
+  // Kontakt brauchen Einblicke (Beratung) und Story; Einblicke danach mit Kontakt neu zeichnen
+  ladeKontakt().then(() => zeichneEinblickeBereich());
   starteTimer();
+  spaeter(ladeRueckblickCss);
+  pruefeIosHinweis();
+}
+
+/** Nach dem ersten Zeichnen erledigen, wenn der Browser Zeit hat. */
+function spaeter(fn) {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn(), { timeout: 3000 });
+  else setTimeout(fn, 1500);
 }
 
 function waehleAnlage(id) {
   const a = z.anlagen.find((x) => x.id === id);
-  if (!a || a === z.anlage) return;
-  z.anlage = a;
-  schreiben(SCHLUESSEL_ANLAGE, a.id);
-  Object.assign(z, { live: null, liveZeit: 0, liveFehler: null, meldungen: null, meldungenZeit: 0, flussSchluessel: null, monatAuswahl: null });
-  zeichneKopf();
-  location.hash = '#live';
-  zeigeAnsicht(leseRoute());
-  ladeMeldungen();
+  // Mit View Transition wechselt z.anlage erst im nächsten Frame: gegen die ausstehende Wahl prüfen,
+  // sonst geht bei schnellem Hin und Her (A → B → A) die letzte Wahl verloren.
+  if (!a || a === (anlageWahl ?? z.anlage)) return;
+  tippen();
   ansagen(`Anlage ${a.name} gewählt.`);
+  anlageWahl = a;
+  // Weicher Wechsel; die aktuelle Ansicht bleibt (z. B. Monat beider Anlagen vergleichen)
+  mitUebergang(() => {
+    if (anlageWahl !== a) return;   // inzwischen andere Anlage gewählt oder abgemeldet
+    anlageWahl = null;
+    if (a === z.anlage) return;
+    z.anlage = a;
+    schreiben(SCHLUESSEL_ANLAGE, a.id);
+    Object.assign(z, { live: null, liveZeit: 0, liveFehler: null, meldungen: null, meldungenZeit: 0, meldungenFehler: null, monatAuswahl: null });
+    entferneSzene();
+    setzeEinblickeZurueck();
+    delete $('#tag-inhalt').dataset.iso;
+    delete $('#monat-inhalt').dataset.monat;
+    zeichneKopf();
+    aktualisiereZaehler();
+    zeigeAnsicht(leseRoute());
+    ladeMeldungen();
+    ladeEinblicke();
+  });
 }
 
 function zeichneKopf() {
   const a = z.anlage;
   $('#anlage-name').textContent = a.name || 'Ihre Anlage';
-  const teile = [];
-  if (istZahl(a.leistung_kwp)) teile.push(`${zahl(a.leistung_kwp, 1)}${NBSP}kWp`);
-  if (istZahl(a.speicher_kwh) && a.speicher_kwh > 0) teile.push(`Speicher ${zahlKurz(a.speicher_kwh)}${NBSP}kWh`);
-  if (a.hat_wallbox) teile.push('Wallbox');
-  $('#anlage-unter').textContent = teile.join(' · ');
-  const wahl = $('#anlage-wahl');
-  const mehrere = z.anlagen.length > 1;
-  wahl.hidden = !mehrere;
-  $('#anlage-wahl-pfeil').hidden = !mehrere;
-  if (mehrere) {
-    wahl.replaceChildren(...z.anlagen.map((x) => h('option', { value: x.id, text: x.name })));
-    wahl.value = a.id;
-  }
+  $('#anlage-unter').textContent = anlageKurz(a, { speicherGroesse: true }).join(' · ');
+  markiereAnlage();
   zeichneAnlageInfo();
   aktualisiereFuss();
+  zeichneSolarjahr();
+}
+
+/** Kurzbeschreibung einer Anlage: „9,9 kWp“, „Speicher 10 kWh“ bzw. „Speicher“, „Wallbox“. */
+function anlageKurz(a, { speicherGroesse = false, wallbox = true } = {}) {
+  const teile = [];
+  if (istZahl(a.leistung_kwp)) teile.push(`${zahl(a.leistung_kwp, 1)}${NBSP}kWp`);
+  if (istZahl(a.speicher_kwh) && a.speicher_kwh > 0) teile.push(speicherGroesse ? `Speicher ${zahlKurz(a.speicher_kwh)}${NBSP}kWh` : 'Speicher');
+  if (wallbox && a.hat_wallbox) teile.push('Wallbox');
+  return teile;
+}
+
+// ----------------------------------------------------------------------- Anlagenauswahl (Segment)
+/** Baut die Auswahl einmal je Anmeldung (Radiogruppe, Pfeiltasten wie bei Optionsfeldern). */
+function baueAnlagenWahl() {
+  const wahl = $('#anlagen-wahl');
+  const mehrere = z.anlagen.length > 1;
+  wahl.hidden = !mehrere;
+  if (!mehrere) { wahl.replaceChildren(); return; }
+  // Kurzname: Ort, wenn er die Anlagen unterscheidet, sonst der ganze Name
+  const orte = z.anlagen.map((a) => String(a.ort || '').trim());
+  const orteEindeutig = orte.every((o, i) => o && orte.indexOf(o) === i);
+  wahl.replaceChildren(...z.anlagen.map((a, i) => h('button', {
+    type: 'button', class: 'anlage-chip', role: 'radio', 'data-anlage': a.id,
+    onclick: () => waehleAnlage(a.id),
+  },
+  h('span', { class: 'anlage-chip-punkt', 'aria-hidden': 'true' }),
+  h('span', { class: 'anlage-chip-text' },
+    h('span', { class: 'anlage-chip-name', text: orteEindeutig ? orte[i] : (a.name || `Anlage ${i + 1}`) }),
+    h('span', { class: 'anlage-chip-info', text: anlageKurz(a, { wallbox: false }).join(' · ') })))));
+  wahl.onkeydown = (e) => {
+    const richtung = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!richtung) return;
+    e.preventDefault();
+    const knoepfe = $$('.anlage-chip', wahl);
+    const jetzt = knoepfe.indexOf(document.activeElement);
+    const ziel = knoepfe[(Math.max(0, jetzt) + richtung + knoepfe.length) % knoepfe.length];
+    ziel.focus();
+    waehleAnlage(ziel.dataset.anlage);
+  };
+  markiereAnlage();
+}
+
+function markiereAnlage() {
+  for (const knopf of $$('#anlagen-wahl .anlage-chip')) {
+    const aktiv = knopf.dataset.anlage === z.anlage?.id;
+    knopf.setAttribute('aria-checked', String(aktiv));
+    knopf.tabIndex = aktiv ? 0 : -1;
+  }
 }
 
 // ======================================================================= Navigation
@@ -476,6 +575,7 @@ function zeigeAnsicht({ ansicht, param }, { fokus = false } = {}) {
     if (t.dataset.ansicht === ansicht) t.setAttribute('aria-current', 'page');
     else t.removeAttribute('aria-current');
   }
+  setzeTabIndikator(ansicht);
   document.title = `${TITEL[ansicht]} – FIX PV Energie`;
   if (wechsel) window.scrollTo(0, 0);
   if (ansicht === 'live') zeigeLive();
@@ -498,19 +598,59 @@ function setzeRoute(hash) {
   history.replaceState(null, '', hash);
 }
 
+/** Hervorgehobene Fläche unter dem aktiven Tab gleitet zum neuen Tab (CSS-Übergang). */
+function setzeTabIndikator(ansicht) {
+  const innen = $('.tabs-innen');
+  innen.style.setProperty('--tab-index', String(Math.max(0, ANSICHTEN.indexOf(ansicht))));
+  // erst nach der ersten Platzierung gleiten (nicht beim Start von links hereinfahren)
+  if (!innen.classList.contains('tabs-bereit')) requestAnimationFrame(() => requestAnimationFrame(() => innen.classList.add('tabs-bereit')));
+}
+
+// ----------------------------------------------------------------------- Weiche Ansichtswechsel
+// View Transitions API, wo vorhanden (Kopf und Tab-Leiste bleiben stehen, der Inhalt gleitet in
+// Tab-Richtung); sonst blendet CSS die neue Ansicht kurz ein (.ansicht). Reduzierte Bewegung: keins von beidem.
+const MIT_VT = typeof document.startViewTransition === 'function';
+if (MIT_VT) document.documentElement.classList.add('mit-vt');
+let uebergangNr = 0;
+
+function mitUebergang(aendern, { richtung = 0 } = {}) {
+  if (!MIT_VT || reduzierteBewegung() || document.visibilityState !== 'visible' || $('#app').hidden) { aendern(); return; }
+  const wurzel = document.documentElement;
+  const nr = ++uebergangNr;
+  wurzel.dataset.richtung = richtung > 0 ? 'vor' : richtung < 0 ? 'zurueck' : 'gleich';
+  let uebergang;
+  try {
+    uebergang = document.startViewTransition(aendern);
+  } catch {
+    aendern();
+    return;
+  }
+  // Übersprungene Übergänge (z. B. schnelles Weitertippen) sind kein Fehler; Fehler beim Ändern schon
+  uebergang.ready.catch(() => {});
+  uebergang.updateCallbackDone.catch((fehler) => console.error(fehler));
+  uebergang.finished.catch(() => {}).then(() => { if (nr === uebergangNr) delete wurzel.dataset.richtung; });
+}
+
+function richtungZu(ansicht) {
+  const alt = ANSICHTEN.indexOf(z.ansicht);
+  const neu = ANSICHTEN.indexOf(ansicht);
+  return alt < 0 || neu < 0 ? 0 : Math.sign(neu - alt);
+}
+
 // ======================================================================= Live
 function zeigeLive() {
-  baueFluss();
   zeichneLive();
   if (Date.now() - z.liveZeit >= LIVE_MS || !z.live) ladeLive();
   ladeHeuteKurz();
   zeichneLiveStoerung();
+  zeichneEinblickeBereich();
+  if (Date.now() - z.einblickeZeit >= EINBLICKE_MS) ladeEinblicke();
 }
 
 async function ladeLive() {
   const a = z.anlage;
-  if (!a || z.liveLaedt) return;
-  z.liveLaedt = true;
+  if (!a || z.liveLaedt === a.id) return;
+  z.liveLaedt = a.id;
   z.liveZeit = Date.now(); // Takt ab Abrufbeginn: alle 60 s
   try {
     const live = await api(anlagePfad(a, 'live'));
@@ -518,10 +658,10 @@ async function ladeLive() {
     z.live = live;
     z.liveFehler = null;
   } catch (e) {
-    if (e instanceof NichtAngemeldet) return;
+    if (e instanceof NichtAngemeldet || a !== z.anlage) return;
     z.liveFehler = e;
   } finally {
-    z.liveLaedt = false;
+    if (z.liveLaedt === a.id) z.liveLaedt = null;
   }
   if (z.ansicht === 'live') zeichneLive();
 }
@@ -529,22 +669,47 @@ async function ladeLive() {
 async function ladeHeuteKurz() {
   const a = z.anlage;
   const karte = $('#live-heute');
+  // Erstes Laden je Anlage: Karte mit Platzhaltern zeigen, damit darunter nichts springt
+  if (karte.hidden || karte.dataset.anlage !== a.id) {
+    karte.dataset.anlage = '';
+    karte.hidden = false;
+    karte.setAttribute('aria-busy', 'true');
+    for (const sel of ['#live-heute-ertrag', '#live-heute-autarkie']) {
+      const el = $(sel);
+      delete el.dataset.wert;
+      el.replaceChildren(skelett('skelett-wert'));
+    }
+  }
   try {
     const t = await holeTag(a, heuteIso());
     if (a !== z.anlage || z.ansicht !== 'live') return;
     const b = t?.bilanz;
     if (!b || !t.punkte?.length) { karte.hidden = true; return; }
-    $('#live-heute-ertrag').textContent = kwh(b.pv_kwh);
-    $('#live-heute-autarkie').textContent = prozent(b.autarkie_prozent);
-    karte.hidden = false;
+    const neu = karte.dataset.anlage !== a.id;
+    karte.dataset.anlage = a.id;
+    zaehleText($('#live-heute-ertrag'), b.pv_kwh, kwh, { vonNull: neu });
+    zaehleText($('#live-heute-autarkie'), b.autarkie_prozent, prozent, { vonNull: neu });
   } catch {
-    karte.hidden = true;
+    if (a === z.anlage) karte.hidden = true;
+  } finally {
+    if (a === z.anlage) karte.removeAttribute('aria-busy');
   }
 }
 
-function hatSpeicher(a, l) { return (istZahl(a.speicher_kwh) && a.speicher_kwh > 0) || istZahl(l?.speicher_soc); }
-function hatWallbox(a, l) { return !!a.hat_wallbox || istZahl(l?.wallbox_kw); }
+/** Zahl in el hochzählen: vom zuletzt gezeigten Wert (oder von 0) zum neuen; ohne Zahl „–“. */
+function zaehleText(el, ziel, formatieren, { vonNull = false, dauer = 900 } = {}) {
+  const alt = Number(el.dataset.wert);
+  const von = !vonNull && el.dataset.wert !== undefined && Number.isFinite(alt) ? alt : 0;
+  // Ein neues Textziel je Zählung: eine noch laufende Zählung schreibt dann ins Leere
+  const lauf = h('span');
+  el.replaceChildren(lauf);
+  if (!istZahl(ziel)) { delete el.dataset.wert; lauf.textContent = '–'; return; }
+  el.dataset.wert = String(ziel);
+  if (von === ziel) { lauf.textContent = formatieren(ziel); return; }
+  hochzaehlen(lauf, ziel, { von, dauer, formatieren });
+}
 
+/** Satz über der Szene als Teile: Text und hervorgehobene Stelle ({hervor}). */
 function liveSatz(l) {
   const pv = n(l.pv_kw);
   const verbrauch = n(l.haus_kw) + n(l.wallbox_kw);
@@ -553,12 +718,12 @@ function liveSatz(l) {
   const laden = n(l.speicher_laden_kw);
   const entladen = n(l.speicher_entladen_kw);
   let titel;
-  if (verbrauch < AN) titel = 'Ihr Haus braucht gerade kaum Strom.';
+  if (verbrauch < AN) titel = ['Ihr Haus braucht gerade kaum Strom.'];
   else {
     const anteil = Math.min(1, Math.max(0, (verbrauch - bezug) / verbrauch));
-    if (anteil >= 0.995) titel = 'Sie versorgen sich gerade komplett selbst.';
-    else if (anteil >= 0.05) titel = `Sie versorgen sich gerade zu ${prozent(anteil * 100)} selbst.`;
-    else titel = 'Ihr Strom kommt gerade aus dem Netz.';
+    if (anteil >= 0.995) titel = ['Sie versorgen sich gerade ', { hervor: 'komplett' }, ' selbst.'];
+    else if (anteil >= 0.05) titel = ['Sie versorgen sich gerade zu ', { hervor: prozent(anteil * 100) }, ' selbst.'];
+    else titel = ['Ihr Strom kommt gerade aus dem Netz.'];
   }
   const teile = [pv >= AN ? `Ihre Anlage erzeugt ${kw(pv)}.` : 'Ihre Anlage erzeugt gerade keinen Strom.'];
   if (einsp >= AN) teile.push(`Sie speisen ${kw(einsp)} ins Netz ein.`);
@@ -567,10 +732,50 @@ function liveSatz(l) {
   return { titel, unter: teile.join(' ') };
 }
 
+/** Überschrift der Live-Ansicht; null zeigt Platzhalter (Bildschirmleser hören „werden geladen“). */
+function setzeLiveTitel(teile) {
+  const titel = $('#live-titel');
+  titel.classList.toggle('laedt', teile === null);
+  if (teile === null) {
+    titel.replaceChildren(h('span', { class: 'sr-only', text: 'Live-Werte werden geladen …' }),
+      h('span', { class: 'skelett skelett-titel', 'aria-hidden': 'true' }),
+      h('span', { class: 'skelett skelett-titel kurz', 'aria-hidden': 'true' }));
+    return;
+  }
+  titel.replaceChildren(...teile.map((t) => (typeof t === 'string' ? t : h('span', { class: 'hervor', text: t.hervor }))));
+}
+
+/** Szene der gewählten Anlage (einmal je Anlage gebaut, beim Wechsel erst zerstört, dann neu). */
+function sichereSzene() {
+  const a = z.anlage;
+  if (!a) return null;
+  if (szene?.id === a.id) return szene.instanz;
+  entferneSzene();
+  const el = $('#live-szene');
+  let instanz = null;
+  try {
+    instanz = new LiveSzene(el, { anlage: a });
+  } catch (fehler) {
+    console.error('Live-Szene:', fehler);   // ohne Szene bleibt der Satz darunter
+  }
+  el.hidden = !instanz;
+  szene = { id: a.id, instanz };
+  return instanz;
+}
+
+function entferneSzene() {
+  try { szene?.instanz?.zerstoere(); } catch { /* schon weg */ }
+  szene = null;
+  $('#live-szene').classList.add('laedt');
+}
+
 function zeichneLive() {
   const l = z.live;
   const fehler = z.liveFehler;
   const punkt = $('#live-punkt');
+  const bild = sichereSzene();
+  // Platzhalter-Schimmer nur bis zur ersten Antwort
+  $('#live-szene').classList.toggle('laedt', !l && !fehler);
   $('#live-fehler').hidden = !fehler;
   if (fehler) {
     $('#live-fehler-text').textContent = fehler.status === 0
@@ -580,10 +785,10 @@ function zeichneLive() {
   if (!l) {
     punkt.classList.toggle('aus', !!fehler);
     $('#live-stand').textContent = 'Live';
-    $('#live-titel').textContent = fehler ? 'Live-Werte nicht verfügbar' : 'Live-Werte werden geladen …';
+    setzeLiveTitel(fehler ? ['Live-Werte nicht verfügbar'] : null);
     $('#live-unter').textContent = '';
     $('#live-veraltet').hidden = true;
-    aktualisiereFluss(null);
+    bild?.aktualisiere(null);
     return;
   }
   const zp = parseZeit(l.zeitpunkt);
@@ -594,16 +799,17 @@ function zeichneLive() {
   $('#live-stand').textContent = angehalten ? `Stand ${stand}` : `Live · Stand ${stand}`;
   $('#live-fehler').hidden = !fehler || z.offline;
   if (l.veraltet) {
-    $('#live-titel').textContent = 'Keine aktuellen Werte';
+    setzeLiveTitel(['Keine aktuellen Werte']);
     $('#live-unter').textContent = `Angezeigt wird der letzte Stand von ${stand}.`;
     $('#live-veraltet-text').textContent = `Seit ${stand} kommen keine neuen Werte. Oft liegt das an der Internetverbindung der Anlage.`;
   } else {
     const satz = liveSatz(l);
-    $('#live-titel').textContent = satz.titel;
+    setzeLiveTitel(satz.titel);
     $('#live-unter').textContent = satz.unter;
   }
   $('#live-veraltet').hidden = !l.veraltet;
-  aktualisiereFluss(l, angehalten);
+  // Die Szene kennt nur „veraltet“: Abruffehler und offline halten den Fluss ebenso an
+  bild?.aktualisiere(angehalten && !l.veraltet ? { ...l, veraltet: true } : l);
 }
 
 function zeichneLiveStoerung() {
@@ -615,157 +821,164 @@ function zeichneLiveStoerung() {
   }
 }
 
-// ----------------------------------------------------------------------- Energiefluss (SVG)
-const FL = { breite: 340, r: 34, rHaus: 50 };
-const FL_FARBE = { solar: 'solar', netz: 'netz', speicher: 'speicher', wallbox: 'wallbox' };
-const FL_ICON = { solar: 'sonne', netz: 'netz', speicher: 'speicher', wallbox: 'auto' };
-
-function flussLayout(mitSpeicher, mitWallbox) {
-  const unten = [];
-  if (mitSpeicher) unten.push('speicher');
-  if (mitWallbox) unten.push('wallbox');
-  const pos = { solar: [62, 92], netz: [278, 92], haus: [170, 216] };
-  let hoehe = 290;
-  if (unten.length === 2) { pos.speicher = [62, 340]; pos.wallbox = [278, 340]; hoehe = 432; }
-  else if (unten.length === 1) { pos[unten[0]] = [170, 366]; hoehe = 458; }
-  return { pos, hoehe, knoten: ['solar', 'netz', ...unten] };
+// ----------------------------------------------------------------------- Einblicke und Tipps
+async function ladeEinblicke() {
+  const a = z.anlage;
+  if (!a || z.einblickeLaedt === a.id) return;
+  z.einblickeLaedt = a.id;
+  z.einblickeZeit = Date.now();
+  try {
+    const daten = await api(anlagePfad(a, 'einblicke'));
+    if (a !== z.anlage) return;
+    z.einblicke = daten && typeof daten === 'object' ? daten : null;
+    z.einblickeFehler = null;
+  } catch (e) {
+    if (e instanceof NichtAngemeldet || a !== z.anlage) return;
+    z.einblickeFehler = e;   // leise: Bereich bleibt mit alten Werten oder verschwindet
+  } finally {
+    if (z.einblickeLaedt === a.id) z.einblickeLaedt = null;
+  }
+  zeichneEinblickeBereich();
 }
 
-function baueFluss() {
+/** Einblicke und Tipps zeichnen, wenn sich Daten, Kontakt oder Anlage geändert haben. */
+function zeichneEinblickeBereich() {
   const a = z.anlage;
-  const mitSpeicher = hatSpeicher(a, z.live);
-  const mitWallbox = hatWallbox(a, z.live);
-  const schluessel = `${a.id}|${mitSpeicher}|${mitWallbox}`;
-  if (z.flussSchluessel === schluessel) return;
-  z.flussSchluessel = schluessel;
-  const L = flussLayout(mitSpeicher, mitWallbox);
-  const svg = $('#fluss');
-  svg.setAttribute('viewBox', `0 0 ${FL.breite} ${L.hoehe}`);
-  svg.replaceChildren();
-  const hub = L.pos.haus;
-
-  // Stränge (Linien zwischen Knoten und Haus)
-  const straenge = s('g');
-  for (const k of L.knoten) {
-    const p = L.pos[k];
-    const dx = hub[0] - p[0];
-    const dy = hub[1] - p[1];
-    const laenge = Math.hypot(dx, dy);
-    const ux = dx / laenge;
-    const uy = dy / laenge;
-    const a1 = [p[0] + ux * (FL.r + 5), p[1] + uy * (FL.r + 5)];
-    const a2 = [hub[0] - ux * (FL.rHaus + 5), hub[1] - uy * (FL.rHaus + 5)];
-    const d = `M${a1[0].toFixed(1)} ${a1[1].toFixed(1)}L${a2[0].toFixed(1)} ${a2[1].toFixed(1)}`;
-    const mitte = [(a1[0] + a2[0]) / 2, (a1[1] + a2[1]) / 2];
-    const winkel = (Math.atan2(dy, dx) * 180) / Math.PI;
-    straenge.append(s('g', { class: 'f-strang', 'data-k': k, style: `--farbe: var(--${FL_FARBE[k]})` },
-      s('path', { class: 'f-linie', d }),
-      s('path', { class: 'f-punkte', d }),
-      s('path', {
-        class: 'f-pfeil', d: 'M-5 -6.5 6 0-5 6.5Z',
-        'data-mitte': `${mitte[0].toFixed(1)} ${mitte[1].toFixed(1)}`, 'data-winkel': winkel.toFixed(1),
-      })));
-  }
-  svg.append(straenge);
-
-  // Äußere Knoten
-  for (const k of L.knoten) {
-    const [x, y] = L.pos[k];
-    const oben = y < hub[1];
-    const g = s('g', { class: `f-knoten f-${k}`, 'data-k': k, transform: `translate(${x} ${y})`, style: `--farbe: var(--${FL_FARBE[k]})` });
-    g.append(s('circle', { class: 'f-knoten-grund', r: FL.r }), s('circle', { class: 'f-knoten-tint', r: FL.r }));
-    if (k === 'speicher') {
-      const umfang = 2 * Math.PI * FL.r;
-      g.append(
-        s('circle', { class: 'f-soc-spur', r: FL.r }),
-        s('circle', { class: 'f-soc-wert', r: FL.r, transform: 'rotate(-90)', 'stroke-dasharray': `0 ${umfang.toFixed(1)}`, 'data-umfang': umfang.toFixed(2) }),
-        s('g', { transform: 'translate(-9 -25) scale(.75)', html: `<g class="ikon">${PFADE.speicher}</g>` }),
-        s('text', { class: 'f-soc', y: 15 }, '–'),
-      );
-    } else {
-      g.append(
-        s('circle', { class: 'f-knoten-ring', r: FL.r }),
-        s('g', { transform: 'translate(-15 -15) scale(1.25)', html: `<g class="ikon">${PFADE[FL_ICON[k]]}</g>` }),
-      );
-    }
-    const yLabel = oben ? -FL.r - 33 : FL.r + 23;
-    const yWert = oben ? -FL.r - 11 : FL.r + 47;
-    g.append(s('text', { class: 'f-label', y: yLabel }, ''), s('text', { class: 'f-wert', y: yWert }, '–'));
-    svg.append(g);
-  }
-
-  // Haus in der Mitte
-  svg.append(s('g', { class: 'f-knoten f-haus f-an', transform: `translate(${hub[0]} ${hub[1]})`, style: '--farbe: var(--haus)' },
-    s('circle', { class: 'f-knoten-grund', r: FL.rHaus }),
-    s('circle', { class: 'f-knoten-tint', r: FL.rHaus }),
-    s('circle', { class: 'f-knoten-ring', r: FL.rHaus }),
-    s('g', { transform: 'translate(-14 -36) scale(1.1667)', html: `<g class="ikon">${PFADE.haus}</g>` }),
-    s('text', { class: 'f-innen', y: 15 }, '–'),
-    s('text', { class: 'f-innen-klein', y: 32 }, 'Haus')));
-}
-
-function aktualisiereFluss(l, angehalten = false) {
-  const svg = $('#fluss');
-  const a = z.anlage;
+  const bereich = $('#einblicke-bereich');
+  const ziel = $('#einblicke');
+  const e = z.einblicke;
   if (!a) return;
-  baueFluss();
-  // Ohne aktuelle Werte: Fluss anhalten und abdunkeln, Richtung zeigen Pfeile
-  svg.classList.toggle('veraltet', !!(l && (l.veraltet || angehalten)));
-  const leer = !l;
-  const bezug = n(l?.netz_bezug_kw);
-  const einsp = n(l?.netz_einspeisung_kw);
-  const laden = n(l?.speicher_laden_kw);
-  const entladen = n(l?.speicher_entladen_kw);
-  const wb = n(l?.wallbox_kw);
-  const pv = n(l?.pv_kw);
-  const werte = {
-    solar: { kw: pv, rein: true, label: 'Solar' },
-    netz: bezug >= AN ? { kw: bezug, rein: true, label: 'Netzbezug' }
-      : einsp >= AN ? { kw: einsp, rein: false, label: 'Einspeisung' } : { kw: 0, rein: true, label: 'Netz' },
-    speicher: laden >= AN ? { kw: laden, rein: false, label: 'Speicher lädt' }
-      : entladen >= AN ? { kw: entladen, rein: true, label: 'Speicher entlädt' } : { kw: 0, rein: true, label: 'Speicher' },
-    wallbox: { kw: wb, rein: false, label: wb >= AN ? 'Wallbox lädt' : 'Wallbox' },
-  };
-  const beschreibung = [];
-  for (const g of svg.querySelectorAll('.f-strang')) {
-    const w = werte[g.dataset.k];
-    const an = !leer && w.kw >= AN;
-    g.classList.toggle('f-an', an);
-    g.classList.toggle('f-raus', !w.rein);
-    // Geschwindigkeit: mehr Leistung, schnellerer Fluss (ruhig begrenzt)
-    const geschw = Math.min(46, 12 + 7 * w.kw);
-    g.style.setProperty('--dauer', `${(16 / geschw).toFixed(2)}s`);
-    const pfeil = g.querySelector('.f-pfeil');
-    const winkel = Number(pfeil.dataset.winkel) + (w.rein ? 0 : 180);
-    pfeil.setAttribute('transform', `translate(${pfeil.dataset.mitte}) rotate(${winkel})`);
-  }
-  for (const g of svg.querySelectorAll('.f-knoten[data-k]')) {
-    const k = g.dataset.k;
-    const w = werte[k];
-    const an = !leer && w.kw >= AN;
-    g.classList.toggle('f-an', an);
-    g.querySelector('.f-label').textContent = w.label;
-    const wert = g.querySelector('.f-wert');
-    wert.textContent = leer ? '–' : kw(w.kw);
-    wert.classList.toggle('f-null', !an);
-    if (k === 'speicher') {
-      const soc = l?.speicher_soc;
-      const umfang = Number(g.querySelector('.f-soc-wert').dataset.umfang);
-      const anteil = istZahl(soc) ? Math.min(100, Math.max(0, soc)) / 100 : 0;
-      g.querySelector('.f-soc-wert').setAttribute('stroke-dasharray', `${(umfang * anteil).toFixed(1)} ${umfang.toFixed(1)}`);
-      g.querySelector('.f-soc-wert').setAttribute('visibility', anteil > 0.005 ? 'visible' : 'hidden');
-      g.querySelector('.f-soc').textContent = istZahl(soc) ? prozent(soc) : '–';
-      beschreibung.push(`Speicher ${istZahl(soc) ? prozent(soc) : 'unbekannt'}${an ? (w.rein ? `, entlädt ${kw(w.kw)}` : `, lädt ${kw(w.kw)}`) : ''}.`);
-    } else if (k === 'netz') {
-      beschreibung.push(an ? `${w.label} ${kw(w.kw)}.` : 'Netz 0 kW.');
-    } else {
-      beschreibung.push(`${k === 'solar' ? 'Solar' : 'Wallbox'} ${leer ? 'unbekannt' : kw(w.kw)}.`);
+  if (!e) {
+    if (z.einblickeFehler) {
+      // Fehler leise: ohne Einblicke keine Lücke, kein roter Hinweis
+      bereich.hidden = true;
+      bereich.removeAttribute('aria-busy');
+      if (z.einblickeGezeichnet) setzeEinblickeZurueck({ fehler: z.einblickeFehler });
+      return;
     }
+    // Erstes Laden: Platzhalter in Kartenform
+    bereich.hidden = false;
+    bereich.setAttribute('aria-busy', 'true');
+    if (!ziel.querySelector('.skelett-einblicke')) ziel.replaceChildren(skelettEinblicke());
+    return;
   }
-  const haus = svg.querySelector('.f-haus .f-innen');
-  if (haus) haus.textContent = leer ? '–' : kw(n(l.haus_kw));
-  beschreibung.splice(1, 0, `Haus ${leer ? 'unbekannt' : kw(n(l?.haus_kw))}.`);
-  $('#fluss-text').textContent = leer ? 'Werte werden geladen.' : beschreibung.join(' ');
+  bereich.hidden = false;
+  bereich.removeAttribute('aria-busy');
+  const g = z.einblickeGezeichnet;
+  if (g && g.daten === e && g.kontakt === z.kontakt && g.anlage === a) return;
+  z.einblickeGezeichnet = { daten: e, kontakt: z.kontakt, anlage: a };
+  const optionen = { anlage: a, kontakt: z.kontakt };
+  zeichneEinblicke(ziel, e, optionen);
+  zeichneTipps($('#tipps'), e.tipps, optionen);
+}
+
+/** Einblicke der vorigen Anlage/Sitzung wegräumen (Beobachter der Module inklusive). */
+function setzeEinblickeZurueck({ fehler = null } = {}) {
+  zeichneEinblicke($('#einblicke'), null);
+  zeichneTipps($('#tipps'), []);
+  Object.assign(z, { einblicke: null, einblickeZeit: 0, einblickeFehler: fehler, einblickeGezeichnet: null });
+  $('#einblicke-bereich').hidden = true;
+}
+
+function skelettEinblicke() {
+  const zeile = (klasse) => h('span', { class: `skelett ${klasse}`, 'aria-hidden': 'true' });
+  return h('div', { class: 'skelett-einblicke', 'aria-hidden': 'true' },
+    h('div', { class: 'skelett-karte gross' }, zeile('skelett-text kurz'), zeile('skelett-held'), zeile('skelett-text')),
+    h('div', { class: 'skelett-paar' },
+      h('div', { class: 'skelett-karte' }, zeile('skelett-rund'), zeile('skelett-text kurz'), zeile('skelett-zahl')),
+      h('div', { class: 'skelett-karte' }, zeile('skelett-rund'), zeile('skelett-text kurz'), zeile('skelett-zahl'))));
+}
+
+// ----------------------------------------------------------------------- Jahresrückblick („Ihr Solarjahr“)
+function zeichneSolarjahr() {
+  const knopf = $('#solarjahr');
+  const a = z.anlage;
+  const jetzt = new Date();
+  const zeigen = !!a && rueckblickAnbieten(jetzt, { demo: z.demo, anlage: a });
+  knopf.hidden = !zeigen;
+  if (zeigen) $('#solarjahr-jahr').textContent = String(rueckblickJahr(jetzt));
+  beobachteSolarjahr(knopf);
+}
+
+/** Sonnenstrahlen im Einstieg drehen sich nur, solange er zu sehen ist. */
+let solarjahrBeobachter = null;
+function beobachteSolarjahr(knopf) {
+  if (solarjahrBeobachter || typeof IntersectionObserver !== 'function') return;
+  solarjahrBeobachter = new IntersectionObserver((eintraege) => {
+    for (const e of eintraege) knopf.classList.toggle('laeuft', e.isIntersecting);
+  });
+  solarjahrBeobachter.observe(knopf);
+}
+
+/** Stil der Story schon vor dem ersten Öffnen holen (nicht blockierend, Modul fände ihn sonst selbst). */
+function ladeRueckblickCss() {
+  if ($('#solarjahr').hidden) return;
+  const da = $$('link[rel="stylesheet"]').some((l) => new URL(l.href, location.href).pathname === RUECKBLICK_CSS);
+  if (!da) document.head.append(h('link', { rel: 'stylesheet', href: RUECKBLICK_CSS }));
+}
+
+async function oeffneSolarjahr() {
+  const a = z.anlage;
+  if (!a || rueckblick) return;
+  tippen();
+  const eintrag = { steuerung: null, abbrechen: false };
+  rueckblick = eintrag;
+  // Eigener Verlaufseintrag: Die Zurück-Taste (Android, Browser) schließt die Story statt die App zu verlassen
+  history.pushState({ fixpvRueckblick: true }, '', location.href);
+  const zu = () => {
+    if (rueckblick === eintrag) rueckblick = null;
+    if (history.state?.fixpvRueckblick) history.back();
+  };
+  try {
+    eintrag.steuerung = await oeffneRueckblick({
+      anlage: a,
+      jahr: rueckblickJahr(new Date()),
+      holeJson: (pfad) => api(pfad),     // Fehler mit .status (0, 401, 404/422, 503) wie ApiFehler
+      kontakt: z.kontakt,
+      beimSchliessen: zu,
+    });
+    if (eintrag.abbrechen) eintrag.steuerung.schliessen();
+  } catch (fehler) {
+    console.error('Rückblick:', fehler);
+    zu();
+  }
+}
+
+function schliesseRueckblick() {
+  const offen = rueckblick;
+  if (!offen) return;
+  if (offen.steuerung) offen.steuerung.schliessen();
+  else offen.abbrechen = true;
+}
+
+// ----------------------------------------------------------------------- Hinweis „Zum Home-Bildschirm“ (iOS)
+function istIosSafari() {
+  const ua = navigator.userAgent || '';
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  // Andere Browser und In-App-Browser auf iOS können „Zum Home-Bildschirm“ nicht oder anders
+  const safari = /Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|YaBrowser|DuckDuckGo|GSA\/|FBAN|FBAV|Instagram|Line\/|Snapchat|Pinterest/.test(ua);
+  return ios && safari;
+}
+function istInstalliert() {
+  return navigator.standalone === true || !!window.matchMedia?.('(display-mode: standalone)').matches;
+}
+
+function pruefeIosHinweis() {
+  if (lesen(SCHLUESSEL_IOS) || !istIosSafari() || istInstalliert()) return;
+  setTimeout(() => {
+    if (z.angemeldet !== true || document.hidden || $('#app').hidden || rueckblick || lesen(SCHLUESSEL_IOS)) return;
+    schreiben(SCHLUESSEL_IOS, 'gezeigt');   // einmalig, auch wenn er nicht weggeklickt wird
+    $('#ios-hinweis').hidden = false;
+  }, 2500);
+}
+
+function schliesseIosHinweis() {
+  const el = $('#ios-hinweis');
+  schreiben(SCHLUESSEL_IOS, 'weg');
+  const weg = () => { el.hidden = true; el.classList.remove('geht'); };
+  if (reduzierteBewegung()) { weg(); return; }
+  el.classList.add('geht');
+  setTimeout(weg, 220);
 }
 
 // ======================================================================= Heute / Tag
@@ -789,7 +1002,8 @@ async function zeigeTag({ still = false } = {}) {
   const rahmen = $('#tag-inhalt');
   const fehlerEl = $('#tag-fehler');
   const schluessel = `${a.id}|tag|${iso}`;
-  if (!still && !z.cache.has(schluessel)) rahmen.classList.add('laedt');
+  const skelettUhr = !still && !z.cache.has(schluessel)
+    ? zeigeLaden(rahmen, fehlerEl, rahmen.dataset.iso, () => iso === z.tag && a === z.anlage, zeigeTagSkelett) : 0;
   try {
     const t = await holeTag(a, iso);
     if (a !== z.anlage || iso !== z.tag || z.ansicht !== 'heute') return;
@@ -805,16 +1019,100 @@ async function zeigeTag({ still = false } = {}) {
     fehlerEl.hidden = false;
     rahmen.hidden = true;
   } finally {
-    if (iso === z.tag) rahmen.classList.remove('laedt');
+    clearTimeout(skelettUhr);
+    if (iso === z.tag) fertigGeladen(rahmen);
   }
 }
 
-function kpiKachel(label, wert, einheit, meter) {
-  return h('div', { class: 'kpi' },
-    h('p', { class: 'kpi-label', text: label }),
-    h('p', { class: 'kpi-wert' }, h('span', { class: 'zahl', text: wert }), einheit && wert !== '–' ? h('span', { class: 'einheit', text: einheit }) : null),
-    meter === undefined ? null : h('div', { class: 'meter', 'aria-hidden': 'true' },
-      h('span', { style: `width: ${istZahl(meter) ? Math.min(100, Math.max(0, meter)) : 0}%` })));
+/** Ladeanzeige ohne „wird geladen …“: Ohne gezeigte Werte sofort Platzhalter in Form der Inhalte;
+    mit Werten (anderer Tag/Monat) erst abdunkeln und nur bei längerem Laden Platzhalter (kein Flackern). */
+function zeigeLaden(rahmen, fehlerEl, gezeigt, nochAktuell, skelett) {
+  rahmen.setAttribute('aria-busy', 'true');
+  if (gezeigt && !rahmen.hidden) {
+    rahmen.classList.add('laedt');
+    return setTimeout(() => { if (nochAktuell() && rahmen.classList.contains('laedt')) skelett(); }, SKELETT_NACH_MS);
+  }
+  fehlerEl.hidden = true;
+  rahmen.hidden = false;
+  skelett();
+  return 0;
+}
+function fertigGeladen(rahmen) {
+  rahmen.classList.remove('laedt', 'mit-skelett');
+  rahmen.removeAttribute('aria-busy');
+}
+
+function zeigeTagSkelett() {
+  const rahmen = $('#tag-inhalt');
+  delete rahmen.dataset.iso;
+  rahmen.classList.remove('laedt', 'leer');
+  rahmen.classList.add('mit-skelett');
+  skelettKpis($('#tag-kpis'));
+  for (const sel of ['#tag-legende', '#tag-wallbox-hinweis', '#tag-leer', '#tag-tabelle', '#soc-karte']) $(sel).hidden = true;
+  skelettDiagramm($('#tag-diagramm'), 230, 'kurve');
+  skelettBilanz($('#tag-bilanz'));
+}
+
+// ----------------------------------------------------------------------- Platzhalter (Skelett)
+const skelett = (klasse) => h('span', { class: `skelett ${klasse}`, 'aria-hidden': 'true' });
+
+function skelettKpis(ziel, anzahl = 3) {
+  ziel.replaceChildren(...Array.from({ length: anzahl }, () => h('div', { class: 'kpi skelett-kachel', 'aria-hidden': 'true' },
+    skelett('skelett-text kurz'), skelett('skelett-zahl'))));
+}
+
+function skelettDiagramm(ziel, hoehe, art) {
+  // alte Grafik nicht bei Größenänderung wieder hervorholen, keine Bedienung ohne Werte
+  ziel._zeichne = null;
+  for (const name of ['role', 'aria-label', 'tabindex']) ziel.removeAttribute(name);
+  ziel.onkeydown = null;
+  ziel.onblur = null;
+  ziel.hidden = false;
+  const flaeche = h('div', { class: 'skelett-diagramm', 'aria-hidden': 'true', style: `height: ${hoehe}px` });
+  if (art === 'kurve') flaeche.append(h('span', { class: 'skelett skelett-huegel' }));
+  else {
+    // Balken in ruhiger, fester Folge (kein Zufall: gleiches Bild bei jedem Laden)
+    const hoehen = [46, 62, 38, 71, 55, 30, 66, 80, 52, 44, 74, 58, 35, 69, 83, 61, 49, 72, 40, 64, 77, 53, 45, 68];
+    flaeche.append(h('span', { class: 'skelett-balken' }, ...hoehen.map((p) => h('span', { class: 'skelett', style: `height: ${p}%` }))));
+  }
+  ziel.replaceChildren(flaeche);
+}
+
+function skelettBilanz(dl, anzahl = 6) {
+  dl.replaceChildren(...Array.from({ length: anzahl }, (_, i) => h('div', { class: `bilanz-zeile skelett-zeile${i % 3 ? ' unter' : ''}`, 'aria-hidden': 'true' },
+    h('dt', {}, skelett(i % 3 ? 'skelett-text' : 'skelett-text lang')), h('dd', {}, skelett('skelett-text kurz')))));
+}
+
+/** Kennzahl-Kacheln setzen. Gleiche Kacheln wie zuvor werden nur aktualisiert: Die Zahl zählt vom alten
+    zum neuen Wert (format.js hochzaehlen), der Balken gleitet. Neue Kacheln zählen von 0 hoch.
+    kacheln: [{ label, wert: Zahl|null, format: (x) => Text, einheit, meter? }] */
+function setzeKpis(ziel, kacheln) {
+  const alt = [...ziel.children];
+  const gleich = alt.length === kacheln.length && alt.every((el, i) => el.dataset.kpi === kacheln[i].label);
+  if (!gleich) ziel.replaceChildren(...kacheln.map(baueKpi));
+  [...ziel.children].forEach((el, i) => fuelleKpi(el, kacheln[i]));
+}
+
+function baueKpi(k) {
+  return h('div', { class: 'kpi', 'data-kpi': k.label },
+    h('p', { class: 'kpi-label', text: k.label }),
+    h('p', { class: 'kpi-wert' }, h('span', { class: 'zahl', text: '–' }), k.einheit ? h('span', { class: 'einheit', text: k.einheit }) : null),
+    // ohne Balken ein unsichtbarer Platzhalter, damit die Zahlen aller Kacheln auf einer Linie stehen
+    k.meter === undefined ? h('div', { class: 'meter meter-platz', 'aria-hidden': 'true' })
+      : h('div', { class: 'meter', 'aria-hidden': 'true' }, h('span')));
+}
+
+function fuelleKpi(el, k) {
+  const hat = istZahl(k.wert);
+  const einheit = $('.einheit', el);
+  if (einheit) einheit.hidden = !hat;
+  zaehleText($('.zahl', el), hat ? k.wert : null, k.format);
+  const balken = $('.meter > span', el);
+  if (balken) {
+    const breite = hat && istZahl(k.meter) ? Math.min(100, Math.max(0, k.meter)) : 0;
+    balken.getBoundingClientRect();   // Ausgangsbreite festhalten, damit neue Balken von 0 aus gleiten
+    balken.style.width = `${breite}%`;
+  }
 }
 
 function bilanzZeilen(b) {
@@ -855,11 +1153,11 @@ function zeichneTag(t) {
   rahmen.dataset.iso = z.tag;
   rahmen.classList.toggle('leer', leer);
 
-  $('#tag-kpis').replaceChildren(
-    kpiKachel('Ertrag', leer ? '–' : kwhZahl(b.pv_kwh), 'kWh'),
-    kpiKachel('Autarkie', leer ? '–' : prozentZahl(b.autarkie_prozent), '%', leer ? null : b.autarkie_prozent),
-    kpiKachel('Eigen\u00ADverbrauch', leer ? '–' : prozentZahl(b.eigenverbrauch_prozent), '%', leer ? null : b.eigenverbrauch_prozent),
-  );
+  setzeKpis($('#tag-kpis'), [
+    { label: 'Ertrag', wert: leer ? null : b.pv_kwh, format: kwhZahl, einheit: 'kWh' },
+    { label: 'Autarkie', wert: leer ? null : b.autarkie_prozent, format: prozentZahl, einheit: '%', meter: b.autarkie_prozent },
+    { label: 'Eigen\u00ADverbrauch', wert: leer ? null : b.eigenverbrauch_prozent, format: prozentZahl, einheit: '%', meter: b.eigenverbrauch_prozent },
+  ]);
   $('#tag-bilanz').replaceChildren(...bilanzZeilen(b));
 
   const serien = [
@@ -972,7 +1270,9 @@ async function zeigeMonat({ still = false } = {}) {
   $('#monat-vor').disabled = kennung >= heute.slice(0, 7);
   const rahmen = $('#monat-inhalt');
   const fehlerEl = $('#monat-fehler');
-  if (!still && !z.cache.has(`${a.id}|monat|${kennung}`)) rahmen.classList.add('laedt');
+  const aktuell = () => a === z.anlage && kennung === monatIso(z.monat.jahr, z.monat.monat);
+  const skelettUhr = !still && !z.cache.has(`${a.id}|monat|${kennung}`)
+    ? zeigeLaden(rahmen, fehlerEl, rahmen.dataset.monat, aktuell, () => zeigeMonatSkelett(datum)) : 0;
   try {
     const m = await holeMonat(a, jahr, monat);
     if (a !== z.anlage || z.ansicht !== 'monat' || kennung !== monatIso(z.monat.jahr, z.monat.monat)) return;
@@ -988,8 +1288,26 @@ async function zeigeMonat({ still = false } = {}) {
     fehlerEl.hidden = false;
     rahmen.hidden = true;
   } finally {
-    if (kennung === monatIso(z.monat.jahr, z.monat.monat)) rahmen.classList.remove('laedt');
+    clearTimeout(skelettUhr);
+    if (kennung === monatIso(z.monat.jahr, z.monat.monat)) fertigGeladen(rahmen);
   }
+}
+
+function zeigeMonatSkelett(datum) {
+  const rahmen = $('#monat-inhalt');
+  delete rahmen.dataset.monat;
+  rahmen.classList.remove('laedt', 'leer');
+  rahmen.classList.add('mit-skelett');
+  $('#monat-summe-titel').textContent = `Ertrag im ${fMonat.format(datum)}`;
+  const ertrag = $('#monat-ertrag');
+  delete ertrag.dataset.wert;
+  ertrag.replaceChildren(skelett('skelett-held'));
+  $('#monat-schnitt').replaceChildren(skelett('skelett-text'));
+  skelettKpis($('#monat-kpis'));
+  for (const sel of ['#monat-leer', '#monat-tabelle']) $(sel).hidden = true;
+  $('#monat-auswahl').replaceChildren();
+  skelettDiagramm($('#monat-diagramm'), 200, 'balken');
+  skelettBilanz($('#monat-bilanz'));
 }
 
 function zeichneMonat(m, datum) {
@@ -1001,17 +1319,22 @@ function zeichneMonat(m, datum) {
   rahmen.classList.toggle('leer', leer);
   const monatsname = fMonat.format(datum);
   $('#monat-summe-titel').textContent = `Ertrag im ${monatsname}`;
+  // Großer Ertrag: zählt hoch (vom zuletzt gezeigten Monat aus, sonst von 0)
   const ertrag = $('#monat-ertrag');
-  ertrag.replaceChildren(leer ? '–' : kwhZahl(summe.pv_kwh), leer ? '' : h('span', { class: 'einheit', text: 'kWh' }));
+  const ertragZahl = ertrag.querySelector('.held-zahl') || h('span', { class: 'held-zahl' });
+  const ertragEinheit = ertrag.querySelector('.einheit') || h('span', { class: 'einheit', text: 'kWh' });
+  if (ertragZahl.parentNode !== ertrag || ertragEinheit.parentNode !== ertrag) ertrag.replaceChildren(ertragZahl, ertragEinheit);
+  ertragEinheit.hidden = leer;
+  zaehleText(ertragZahl, leer ? null : summe.pv_kwh, kwhZahl, { dauer: 1100 });
   const mitWerten = tage.filter((t) => istZahl(t.pv_kwh));
   const schnitt = mitWerten.length ? mitWerten.reduce((acc, t) => acc + t.pv_kwh, 0) / mitWerten.length : null;
   $('#monat-schnitt').textContent = leer ? 'Keine Messwerte' : `Ø ${kwh(schnitt)} pro Tag · ${mitWerten.length} ${mitWerten.length === 1 ? 'Tag' : 'Tage'}`;
 
-  $('#monat-kpis').replaceChildren(
-    kpiKachel('Verbrauch', leer ? '–' : kwhZahl(summe.verbrauch_kwh), 'kWh'),
-    kpiKachel('Autarkie', leer ? '–' : prozentZahl(summe.autarkie_prozent), '%', leer ? null : summe.autarkie_prozent),
-    kpiKachel('Eigen\u00ADverbrauch', leer ? '–' : prozentZahl(summe.eigenverbrauch_prozent), '%', leer ? null : summe.eigenverbrauch_prozent),
-  );
+  setzeKpis($('#monat-kpis'), [
+    { label: 'Verbrauch', wert: leer ? null : summe.verbrauch_kwh, format: kwhZahl, einheit: 'kWh' },
+    { label: 'Autarkie', wert: leer ? null : summe.autarkie_prozent, format: prozentZahl, einheit: '%', meter: summe.autarkie_prozent },
+    { label: 'Eigen\u00ADverbrauch', wert: leer ? null : summe.eigenverbrauch_prozent, format: prozentZahl, einheit: '%', meter: summe.eigenverbrauch_prozent },
+  ]);
   $('#monat-bilanz').replaceChildren(...bilanzZeilen(summe));
 
   const ziel = $('#monat-diagramm');
@@ -1334,19 +1657,20 @@ const STUFE_ICON = { stoerung: 'stoerung', warnung: 'warnung', info: 'info' };
 
 async function ladeMeldungen() {
   const a = z.anlage;
-  if (!a || z.meldungenLaedt) return;
-  z.meldungenLaedt = true;
+  if (!a || z.meldungenLaedt === a.id) return;
+  z.meldungenLaedt = a.id;
   try {
     const liste = await api(anlagePfad(a, 'meldungen'));
     if (a !== z.anlage) return;
     z.meldungen = Array.isArray(liste) ? liste : [];
     z.meldungenFehler = null;
   } catch (e) {
-    if (e instanceof NichtAngemeldet) return;
+    if (e instanceof NichtAngemeldet || a !== z.anlage) return;
     z.meldungenFehler = e;
   } finally {
-    z.meldungenLaedt = false;
-    z.meldungenZeit = Date.now();
+    // Antwort für eine inzwischen abgewählte Anlage zählt nicht
+    if (z.meldungenLaedt === a.id) z.meldungenLaedt = null;
+    if (a === z.anlage) z.meldungenZeit = Date.now();
   }
   aktualisiereZaehler();
   if (z.ansicht === 'meldungen') zeichneMeldungen();
@@ -1382,6 +1706,12 @@ function sortiereMeldungen(liste) {
   });
 }
 
+function skelettMeldung() {
+  return h('li', { class: 'meldung skelett-meldung', 'aria-hidden': 'true' },
+    skelett('skelett-rund'),
+    h('div', {}, skelett('skelett-text lang'), skelett('skelett-text kurz'), skelett('skelett-text')));
+}
+
 function meldungElement(m) {
   const stufe = STUFE_NAME[m.stufe] ? m.stufe : 'info';
   const zeit = parseZeit(m.zeit);
@@ -1401,9 +1731,13 @@ function zeichneMeldungen() {
   const listeOffen = $('#meldungen-offen');
   const listeErledigt = $('#meldungen-erledigt');
   fehler.hidden = !(z.meldungenFehler && !z.meldungen);
+  const laedt = !z.meldungen && !z.meldungenFehler;
+  // Beim Laden: Platzhalter-Karten; „Wird geladen …“ nur für Bildschirmleser
+  status.classList.toggle('sr-only', laedt);
+  listeOffen.setAttribute('aria-busy', String(laedt));
   if (!z.meldungen) {
-    status.textContent = z.meldungenFehler ? '' : 'Wird geladen …';
-    listeOffen.replaceChildren();
+    status.textContent = laedt ? 'Wird geladen …' : '';
+    listeOffen.replaceChildren(...(laedt ? [skelettMeldung(), skelettMeldung()] : []));
     listeErledigt.replaceChildren();
     $('#meldungen-erledigt-titel').hidden = true;
     return;
@@ -1537,10 +1871,12 @@ function tick() {
     const alt = z.heute;
     z.heute = heute;
     if (z.ansicht === 'heute' && z.tag === alt && !leseRoute().param) { z.tag = heute; zeigeTag({ still: true }); }
+    zeichneSolarjahr();   // Rückblick-Zeitraum (Dezember/Jänner) und Jahr können wechseln
   }
   if (z.ansicht === 'live') {
     if (jetzt - z.liveZeit >= LIVE_MS - TICK_MS / 2) ladeLive();
     if (gemerktAlter(`${z.anlage.id}|tag|${heute}`) >= TAG_HEUTE_MS) ladeHeuteKurz();
+    if (jetzt - z.einblickeZeit >= EINBLICKE_MS) ladeEinblicke();
   }
   if (jetzt - z.meldungenZeit >= MELDUNGEN_MS) ladeMeldungen();
   if (z.ansicht === 'heute' && z.tag === heute && gemerktAlter(`${z.anlage.id}|tag|${heute}`) >= TAG_HEUTE_MS) zeigeTag({ still: true });
@@ -1584,6 +1920,8 @@ function bindeEreignisse() {
   $('#startbild-nochmal').addEventListener('click', () => {
     $('#startbild-nochmal').hidden = true;
     $('#startbild-abmelden').hidden = true;
+    $('#startbild-lader').hidden = false;
+    $('#startbild-text').classList.add('sr-only');
     $('#startbild-text').textContent = 'Wird geladen …';
     pruefeSitzung();
   });
@@ -1592,8 +1930,20 @@ function bindeEreignisse() {
     abmelden();
   });
 
-  window.addEventListener('hashchange', () => zeigeAnsicht(leseRoute(), { fokus: true }));
-  $('#anlage-wahl').addEventListener('change', (e) => waehleAnlage(e.target.value));
+  window.addEventListener('hashchange', () => {
+    const ziel = leseRoute();
+    mitUebergang(() => zeigeAnsicht(ziel, { fokus: true }), { richtung: richtungZu(ziel.ansicht) });
+  });
+  // Zurück-Taste bei offener Story: Story schließen (Verlaufseintrag aus oeffneSolarjahr)
+  window.addEventListener('popstate', () => {
+    if (rueckblick && !history.state?.fixpvRueckblick) schliesseRueckblick();
+  });
+  // Kurzes haptisches Feedback beim Tab-Wechsel (Android)
+  for (const tab of $$('.tab')) {
+    tab.addEventListener('click', () => { if (tab.dataset.ansicht !== z.ansicht) tippen(); });
+  }
+  $('#solarjahr').addEventListener('click', oeffneSolarjahr);
+  $('#ios-hinweis-zu').addEventListener('click', schliesseIosHinweis);
 
   $('#tag-zurueck').addEventListener('click', () => tagBlaettern(-1));
   $('#tag-vor').addEventListener('click', () => tagBlaettern(1));

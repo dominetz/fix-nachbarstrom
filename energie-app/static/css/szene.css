@@ -1,0 +1,315 @@
+/* Live-Szene der FIX PV Energie-App (static/js/szene.js).
+   Ebenen von hinten nach vorne: Himmel (CSS-Verlauf), Sterne, Sonne/Mond, Berge (SVG), Wolken,
+   Vordergrund mit Haus (SVG), Energiefluss (Canvas), Werte (HTML).
+   Farben des Bildes kommen als --sz-*-Variablen aus szene.js (Tageszeit × Hell/Dunkel).
+   Dauerhafte Bewegung nur über transform/opacity (vom Compositor erledigt) oder im Canvas;
+   pausiert, sobald die Szene nicht sichtbar ist. */
+
+.szene {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 400 / 500;
+  overflow: hidden;
+  border-radius: var(--radius, 20px);
+  isolation: isolate;
+  container-type: inline-size;
+  background: #0B1226;
+  color: #17211B;
+  font-family: var(--schrift, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  line-height: 1.2;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  contain: layout paint style;
+}
+.sz-bild, .sz-bild > *, .sz-werte {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.sz-bild { transition: filter .8s ease; }
+.sz-bild svg { display: block; overflow: hidden; }
+.sz-bild canvas { display: block; pointer-events: none; }
+
+/* ------------------------------------------------------------ Himmel, Sterne, Sonne, Mond */
+.sz-himmel { background-color: #2A78D3; }
+
+.sz-vignette { pointer-events: none; background: radial-gradient(125% 95% at 50% 40%, transparent 60%, rgb(6 12 28 / .18) 100%); }
+.szene.ist-dunkel .sz-vignette { background: radial-gradient(125% 95% at 50% 40%, transparent 55%, rgb(0 0 0 / .3) 100%); }
+.sz-sterne { opacity: 0; transition: opacity 2.5s ease; will-change: opacity; }
+.sz-sterne circle { fill: #F4F6FF; }
+.sz-sterne .sz-stern-warm { fill: #FFE9C7; }
+.sz-sterne .sz-stern-kalt { fill: #D8E6FF; }
+.sz-sterne.aus { animation: none !important; }
+.szene:not(.ist-ruhig) .sz-sterne-b { animation: sz-funkeln 3.7s ease-in-out infinite alternate; }
+.szene:not(.ist-ruhig) .sz-sterne-c { animation: sz-funkeln 5.3s ease-in-out -2s infinite alternate; }
+@keyframes sz-funkeln { from { opacity: var(--sz-sterne-max, 1); } to { opacity: calc(var(--sz-sterne-max, 1) * .35); } }
+
+.sz-gestirn {
+  width: auto; height: auto;
+  inset: auto;
+  left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  transition: opacity 1.5s ease;
+  pointer-events: none;
+}
+.sz-sonne { width: 50%; aspect-ratio: 1; }
+/* Sonnenstrahlen: ein großer, weich ausgeblendeter Strahlenkranz, der sich sehr langsam dreht */
+.sz-strahlen {
+  position: absolute; inset: -55%; border-radius: 50%;
+  background: repeating-conic-gradient(from 0deg, transparent 0deg 6deg, var(--sz-strahl-farbe, #FFF6D8) 11deg 13deg, transparent 18deg 26deg);
+  -webkit-mask-image: radial-gradient(closest-side, rgb(0 0 0 / .34) 6%, rgb(0 0 0 / .1) 38%, transparent 82%);
+  mask-image: radial-gradient(closest-side, rgb(0 0 0 / .34) 6%, rgb(0 0 0 / .1) 38%, transparent 82%);
+  opacity: var(--sz-strahlen, 0);
+  will-change: transform;
+}
+.szene:not(.ist-ruhig) .sz-strahlen { animation: sz-drehen 160s linear infinite; }
+@keyframes sz-drehen { to { transform: rotate(360deg); } }
+.sz-sonne-hof, .sz-sonne-kern {
+  position: absolute; inset: 0; margin: auto; border-radius: 50%;
+}
+.sz-sonne-hof {
+  width: 100%; height: 100%;
+  background: radial-gradient(closest-side, var(--sz-sonne-hof, rgb(255 236 170 / .55)), rgb(255 236 170 / 0));
+  will-change: transform, opacity;
+}
+.szene:not(.ist-ruhig) .sz-sonne-hof { animation: sz-atmen 6s ease-in-out infinite alternate; }
+.sz-sonne.ist-weg .sz-strahlen, .sz-sonne.ist-weg .sz-sonne-hof, .sz-sonne.ohne-strahlen .sz-strahlen { animation: none; }
+@keyframes sz-atmen { from { transform: scale(.92); opacity: .85; } to { transform: scale(1.06); opacity: 1; } }
+.sz-sonne-kern {
+  width: 13%; height: 13%;
+  background: radial-gradient(circle at 42% 40%, #FFFDF4 0 30%, var(--sz-sonne-kern, #FFE27A) 62%, var(--sz-sonne-rand, #FFC94D) 100%);
+  box-shadow: 0 0 1.4cqw .5cqw var(--sz-sonne-schein, rgb(255 226 140 / .9));
+}
+.sz-mond { width: 7%; aspect-ratio: 1; }
+.sz-mond svg { width: 100%; height: 100%; overflow: visible; }
+.sz-mond-dunkel { fill: #6E7BA3; opacity: .18; }
+.sz-mond-hell { fill: #F3F1E6; }
+.sz-mond-krater { fill: #D9D5C3; opacity: .55; }
+
+/* ------------------------------------------------------------ Berge und Wolken */
+.sz-berg-fern { fill: var(--sz-berg-fern); }
+.sz-berg-fern-licht { fill: var(--sz-berg-fern-licht); }
+.sz-schnee { fill: var(--sz-schnee); }
+.sz-schnee-schatten { fill: var(--sz-schnee-schatten); }
+.sz-berg-mitte { fill: var(--sz-berg-mitte); }
+.sz-berg-nah { fill: var(--sz-berg-nah); }
+.sz-wald { fill: var(--sz-wald); }
+.sz-dunst { fill: var(--sz-dunst); }
+
+.sz-wolken { pointer-events: none; }
+.sz-wolke {
+  position: absolute; left: 0; width: 100%; height: 30%;
+  opacity: 0;
+  transition: opacity 2s ease;
+  will-change: transform;
+}
+.sz-wolke svg { position: absolute; top: 0; left: -42%; width: 40%; height: auto; overflow: visible; }
+.st-wolke-a { stop-color: var(--sz-wolke-hell); }
+.st-wolke-b { stop-color: color-mix(in srgb, var(--sz-wolke-hell) 55%, var(--sz-wolke-schatten)); }
+.sz-wolke-licht { fill: var(--sz-wolke-hell); opacity: .9; }
+.sz-wolke-unten { fill: var(--sz-wolke-schatten); }
+.szene:not(.ist-ruhig) .sz-wolke {
+  animation: sz-ziehen var(--sz-dauer, 120s) linear var(--sz-start, 0s) infinite;
+}
+@keyframes sz-ziehen { from { transform: translateX(0); } to { transform: translateX(142%); } }
+/* ohne Bewegung (ruhig/reduziert): Wolken bleiben an ihrem festen Platz */
+.szene.ist-ruhig .sz-wolke, .szene.ist-reduziert .sz-wolke { animation: none; transform: translateX(var(--sz-fest, 60%)); }
+.szene .sz-wolke.aus { animation: none; }
+
+/* ------------------------------------------------------------ Vordergrund (Farben aus szene.js) */
+.sz-vorne .st-wiese-a { stop-color: var(--sz-wiese-hinten); }
+.sz-vorne .st-wiese-b { stop-color: var(--sz-wiese-vorne); }
+.sz-wiese-kante { fill: var(--sz-wiese-kante); }
+.sz-wiese-hell { fill: var(--sz-wiese-hell); }
+.sz-wiese-dunkel { fill: var(--sz-wiese-dunkel); }
+.sz-blume-a { fill: #FFFFFF; opacity: .85; }
+.sz-blume-b { fill: #FFE066; opacity: .9; }
+.sz-blume-c { fill: #F4A3C8; opacity: .85; }
+.sz-vorne .st-schatten-a { stop-color: var(--sz-schatten); stop-opacity: .42; }
+.sz-vorne .st-schatten-b { stop-color: var(--sz-schatten); stop-opacity: .2; }
+.sz-vorne .st-schatten-c { stop-color: var(--sz-schatten); stop-opacity: 0; }
+.sz-vorne .st-traufe-a { stop-color: var(--sz-traufschatten); stop-opacity: .42; }
+.sz-vorne .st-traufe-b { stop-color: var(--sz-traufschatten); stop-opacity: 0; }
+.sz-untersicht { fill: var(--sz-untersicht); }
+.sz-dach-first { fill: var(--sz-dach-kante); }
+.sz-fensterbank { fill: var(--sz-geraet-seite); }
+.sz-gruendach { fill: var(--sz-gruendach); }
+.sz-gruendach-hell { fill: var(--sz-gruendach-hell); }
+.sz-kies { fill: var(--sz-sockel); }
+.sz-modul-fuge { fill: var(--sz-dach-kante); }
+.sz-dorf-huegel { fill: var(--sz-berg-nah); }
+.sz-dorf-haus { fill: var(--sz-dorf-wand); }
+.sz-dorf-dach { fill: var(--sz-dorf-dach); }
+.sz-dorf-licht { fill: #FFD27A; opacity: 0; transition: opacity 2s ease; }
+.szene.ist-nacht .sz-dorf-licht { opacity: .95; }
+.sz-weg { fill: var(--sz-weg); }
+.sz-weg-kante { fill: var(--sz-weg-kante); }
+.sz-schatten { fill: var(--sz-schatten); }
+.sz-fassade { fill: var(--sz-fassade); }
+.sz-fassade-latten { stroke: var(--sz-latte); stroke-width: .7; opacity: .55; }
+.sz-seite { fill: var(--sz-seite); }
+.sz-seite-latten { stroke: var(--sz-seite-latte); stroke-width: .7; opacity: .6; }
+.sz-giebel { fill: var(--sz-giebel); }
+.sz-sockel { fill: var(--sz-sockel); }
+.sz-sockel-seite { fill: var(--sz-sockel-seite); }
+.sz-dach { fill: var(--sz-dach); }
+.sz-dach-kante { fill: var(--sz-dach-kante); }
+.sz-dach-ort { fill: var(--sz-dach-ort); }
+.sz-rahmen { fill: var(--sz-rahmen); }
+.sz-glas { fill: var(--sz-glas); }
+.sz-glas-glanz { fill: var(--sz-glas-hell); opacity: .55; }
+.sz-tuer { fill: var(--sz-tuer); }
+.sz-griff { fill: var(--sz-griff); }
+.sz-modul { fill: var(--sz-modul); }
+.sz-modul-zelle { stroke: color-mix(in srgb, var(--sz-modul-linie), #E6FFD9 calc(var(--sz-zellen, 0) * 70%)); stroke-width: .35; opacity: calc(.6 + var(--sz-zellen, 0) * .35); fill: none; transition: opacity 1.2s ease; }
+.sz-modul-rahmen { fill: none; stroke: var(--sz-modul-rahmen); stroke-width: .7; stroke-linejoin: round; }
+.sz-modul-himmel { opacity: .45; }
+.sz-vorne .st-modul-a { stop-color: var(--sz-modul-spiegel); stop-opacity: .55; }
+.sz-vorne .st-modul-b { stop-color: var(--sz-modul-spiegel); stop-opacity: 0; }
+.sz-modul-leuchten { opacity: 0; transition: opacity 1.2s ease; }
+.sz-vorne .st-leucht-a { stop-color: #F2FFF0; stop-opacity: .5; }
+.sz-vorne .st-leucht-b { stop-color: var(--solar, #4A9E33); stop-opacity: .28; }
+.sz-vorne .st-leucht-c { stop-color: var(--solar, #4A9E33); stop-opacity: 0; }
+.sz-holz { fill: var(--sz-holz); }
+.sz-holz-dunkel { fill: var(--sz-holz-dunkel); }
+.sz-carport-dach { fill: var(--sz-carport-dach); }
+.sz-auto { fill: var(--sz-auto); }
+.sz-auto-schatten { fill: var(--sz-auto-schatten); }
+.sz-auto-scheibe { fill: var(--sz-auto-scheibe); }
+.sz-reifen { fill: var(--sz-reifen); }
+.sz-felge { fill: var(--sz-felge); }
+.sz-auto-licht { fill: #FFF6D8; }
+.sz-auto-ruecklicht { fill: #E0473A; }
+.sz-auto-streifen { fill: var(--wallbox, #E07A1F); opacity: 0; transition: opacity .8s ease; }
+.sz-ladekabel { fill: none; stroke: var(--sz-kabel); stroke-width: 1.4; stroke-linecap: round; }
+.sz-wallbox { fill: var(--sz-geraet); }
+.sz-wallbox-front { fill: var(--sz-geraet-seite); }
+.sz-led { fill: var(--sz-led-aus); transition: fill .6s ease; }
+.sz-led.an { fill: var(--solar, #4A9E33); }
+.sz-wallbox .sz-led.an, .sz-led-wallbox.an { fill: var(--wallbox, #E07A1F); }
+.sz-geraet { fill: var(--sz-geraet); }
+.sz-geraet-seite { fill: var(--sz-geraet-seite); }
+.sz-geraet-dunkel { fill: var(--sz-geraet-dunkel); }
+.sz-speicher-fuellung { fill: var(--speicher, #0B97A0); transform-box: fill-box; transform-origin: 50% 100%; transition: transform 1s cubic-bezier(.2, .7, .2, 1); }
+.sz-speicher-glanz { fill: #FFFFFF; opacity: .22; }
+.sz-mast { fill: var(--sz-mast); }
+.sz-mast-dunkel { fill: var(--sz-mast-dunkel); }
+.sz-isolator { fill: var(--sz-isolator); }
+.sz-draht { fill: none; stroke: var(--sz-draht); stroke-width: .9; }
+.sz-baum-krone { fill: var(--sz-baum); }
+.sz-baum-licht { fill: var(--sz-baum-hell); }
+.sz-stamm { fill: var(--sz-stamm); }
+.sz-tanne { fill: var(--sz-tanne); }
+.sz-hecke { fill: var(--sz-hecke); }
+
+/* Licht: Fenster am Abend, Lichtschein auf der Wiese */
+.sz-licht { fill: var(--sz-fensterlicht, #FFC46B); opacity: 0; transition: opacity 1.5s ease; }
+.sz-licht.an { opacity: var(--sz-licht, 0); }
+.sz-licht-hof { opacity: 0; transition: opacity 1.5s ease; }
+.sz-licht-hof.an { opacity: calc(var(--sz-licht, 0) * .8); }
+.sz-lichtschein { opacity: 0; transition: opacity 1.5s ease; }
+.sz-vorne .st-schein-a { stop-color: #FFC46B; stop-opacity: .55; }
+.sz-vorne .st-schein-b { stop-color: #FFC46B; stop-opacity: 0; }
+.sz-seite-licht { fill: var(--sz-seite-licht); }
+
+/* Leitungen: leuchten, wenn Energie fließt; Pfeile nur ohne Bewegung */
+.sz-leitung, .sz-leitung-hof { fill: none; stroke: var(--sz-farbe, #888); stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity .9s ease, stroke .9s ease; }
+.sz-leitung { stroke-width: 2.6; }
+.sz-leitung-hof { stroke-width: 8; }
+.sz-leitung.an { opacity: .5; }
+.sz-leitung-hof.an { opacity: .12; }
+.szene.ist-dunkel .sz-leitung.an { opacity: .7; }
+.szene.ist-dunkel .sz-leitung-hof.an { opacity: .22; }
+/* reduzierte Bewegung: ohne Partikel tragen Linie + Pfeil die Information, daher kräftig und mit Kontrastrand */
+.szene.ist-reduziert:not(.ist-ruhig) .sz-leitung.an { opacity: .95; stroke-width: 3; }
+.szene.ist-reduziert:not(.ist-ruhig) .sz-leitung-hof.an { stroke: var(--sz-pfeil-rand, #FFFFFF); stroke-width: 6; opacity: .6; }
+.sz-leitung-grund { fill: none; stroke: var(--sz-rinne); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .55; }
+.sz-pfeil { fill: var(--sz-farbe, #888); stroke: var(--sz-pfeil-rand, #FFFFFF); stroke-width: 1; stroke-linejoin: round; opacity: 0; transition: opacity .6s ease; }
+.szene.ist-reduziert .sz-pfeil.an, .szene.ist-ruhig .sz-pfeil.an { opacity: 1; }
+
+/* ------------------------------------------------------------ Werte in der Szene */
+.sz-werte { pointer-events: none; }
+.sz-wert {
+  position: absolute;
+  display: flex; flex-direction: column; gap: .2cqw;
+  max-width: 31%;
+  padding: 1.6cqw 2.6cqw 1.9cqw 2.4cqw;
+  border-radius: 3.6cqw;
+  background: rgb(255 255 255 / .86);
+  box-shadow: 0 .4cqw 2.4cqw rgb(16 32 24 / .16), inset 0 0 0 1px rgb(255 255 255 / .55);
+  color: #17211B;
+  transition: opacity .5s ease, background-color .8s ease, color .8s ease;
+}
+.sz-wert[hidden] { display: none; }
+.sz-wert-kopf {
+  display: flex; align-items: center; gap: 1.3cqw;
+  font-size: 12px; font-size: clamp(10.5px, 3.15cqw, 14px);
+  font-weight: 650; letter-spacing: .01em;
+  color: #4E5A53;
+  white-space: nowrap;
+}
+.sz-punkt { flex: none; width: 2cqw; height: 2cqw; min-width: 7px; min-height: 7px; border-radius: 50%; background: var(--sz-farbe, #888); box-shadow: 0 0 0 .5cqw color-mix(in srgb, var(--sz-farbe, #888) 22%, transparent); }
+.sz-wert-zahl { display: flex; align-items: baseline; gap: 1cqw; white-space: nowrap; }
+.sz-zahl {
+  font-size: 21px; font-size: clamp(17px, 5.9cqw, 27px);
+  font-weight: 750; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+.sz-einheit { font-size: 12px; font-size: clamp(11px, 3.3cqw, 15px); font-weight: 650; color: #4E5A53; }
+.sz-wert-unter { font-size: 11px; font-size: clamp(10px, 2.95cqw, 13px); font-weight: 600; color: #4E5A53; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sz-wert-unter:empty { display: none; }
+.sz-wert-gross .sz-zahl { font-size: 27px; font-size: clamp(22px, 8.2cqw, 36px); }
+.sz-wert-gross .sz-einheit { font-size: 14px; font-size: clamp(12px, 3.9cqw, 17px); }
+.sz-wert.ist-null .sz-zahl { color: #555F59; }
+
+.szene.ist-dunkel .sz-wert {
+  background: rgb(10 16 24 / .8);
+  box-shadow: 0 .4cqw 2.4cqw rgb(0 0 0 / .28), inset 0 0 0 1px rgb(255 255 255 / .1);
+  color: #F2F5F3;
+}
+.szene.ist-dunkel .sz-wert-kopf, .szene.ist-dunkel .sz-einheit, .szene.ist-dunkel .sz-wert-unter { color: #BCC7C1; }
+.szene.ist-dunkel .sz-wert.ist-null .sz-zahl { color: #AEB9B3; }
+
+.sz-stand {
+  position: absolute; left: 50%; top: 3%;
+  transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 1.4cqw;
+  padding: 1.3cqw 3cqw 1.3cqw 2.4cqw;
+  border-radius: 99px;
+  background: rgb(255 255 255 / .9);
+  color: #17211B;
+  font-size: 13px; font-size: clamp(11px, 3.4cqw, 15px);
+  font-weight: 650;
+  white-space: nowrap;
+  box-shadow: 0 .4cqw 2cqw rgb(16 32 24 / .18);
+}
+.sz-stand[hidden] { display: none; }
+/* sehr schmal (z. B. 320-px-Handys): zwischen den oberen Chips ist kein Platz, Hinweis darunter */
+@container (max-width: 330px) { .sz-stand { top: 18%; } }
+.sz-stand svg { width: 1.15em; height: 1.15em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.szene.ist-dunkel .sz-stand { background: rgb(10 16 24 / .78); color: #F2F5F3; }
+
+/* ------------------------------------------------------------ Zustände */
+/* ohne aktuelle Werte: ruhig und entsättigt */
+.szene.ist-ruhig .sz-bild { filter: saturate(.3) brightness(.97); }
+.szene.ist-ruhig .sz-wert .sz-zahl { color: #555F59; }
+.szene.ist-ruhig.ist-dunkel .sz-wert .sz-zahl { color: #AEB9B3; }
+.szene.ist-ruhig .sz-punkt { box-shadow: none; }
+
+/* nicht sichtbar: alle Dauer-Animationen anhalten */
+.szene.ist-pausiert *, .szene.ist-pausiert *::before, .szene.ist-pausiert *::after { animation-play-state: paused !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .szene *, .szene *::before, .szene *::after { animation: none !important; }
+  .szene .sz-wolke { transform: translateX(var(--sz-fest, 60%)); }
+  .szene .sz-sterne { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .sz-wert { border: 1px solid CanvasText; }
+  .sz-leitung.an { stroke: CanvasText; }
+}

@@ -70,13 +70,15 @@ def _untersuchte_tage(tage):
 
 # ------------------------------------------------------------------ Grundlagen
 
-async def test_eine_demo_anlage_nach_vertrag():
+async def test_zwei_demo_anlagen_nach_vertrag():
     q, _ = quelle()
     assert isinstance(q, Datenquelle)
     anlagen = await q.anlagen()
-    assert [a.id for a in anlagen] == [ID]
-    vertrag.anlage(json_daten(anlagen[0]))
+    assert [a.id for a in anlagen] == [ID, "demo-2"]   # VERTRAG-WOW: zweite Anlage ohne Speicher und Wallbox
+    for anlage in anlagen:
+        vertrag.anlage(json_daten(anlage))
     assert anlagen[0].hat_wallbox and anlagen[0].speicher_kwh
+    assert not anlagen[1].hat_wallbox and anlagen[1].speicher_kwh is None
 
 
 async def test_unbekannte_anlage_wirft_key_error():

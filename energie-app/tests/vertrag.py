@@ -1,4 +1,5 @@
-"""Datenmodell und Formeln laut VERTRAG.md, für die Tests unabhängig von energie/modelle.py nachgebaut.
+"""Datenmodell und Formeln laut VERTRAG.md und VERTRAG-WOW.md, für die Tests unabhängig von
+energie/modelle.py nachgebaut.
 
 Geprüft wird das JSON, wie es die App bekommt (für Modell-Objekte: `model_dump(mode="json")`):
 genau die Felder aus dem Vertrag, Einheiten und Wertebereiche (Leistungen und Energien nie negativ,
@@ -68,9 +69,32 @@ def stufe(wert, pfad):
     assert wert in ("info", "warnung", "stoerung"), f"{pfad}: unbekannte Stufe {wert!r}"
 
 
+def koordinate(grenze: float):
+    """Breiten- bzw. Längengrad: None oder eine Zahl zwischen -grenze und grenze."""
+    def pruefen(wert, pfad):
+        if wert is not None:
+            assert _zahl(wert) and -grenze <= wert <= grenze, f"{pfad}: keine Koordinate ({wert!r})"
+    return pruefen
+
+
+def text_oder_none(wert, pfad):
+    if wert is not None:
+        text(wert, pfad)
+
+
+def datum_oder_none(wert, pfad):
+    if wert is not None:
+        datum(wert, pfad)
+
+
+def anteil(wert, pfad):
+    assert _zahl(wert) and 0 <= wert <= 1, f"{pfad}: Anteil 0..1 erwartet, nicht {wert!r}"
+
+
 ANLAGE = {
     "id": text, "name": text, "ort": text, "leistung_kwp": nicht_negativ,
     "speicher_kwh": nicht_negativ_oder_none, "hat_wallbox": wahrheitswert, "inbetriebnahme": datum,
+    "breitengrad": koordinate(90), "laengengrad": koordinate(180),     # VERTRAG-WOW, optional
 }
 LIVEWERTE = {
     "zeitpunkt": zeit, "pv_kw": nicht_negativ, "haus_kw": nicht_negativ, "netz_bezug_kw": nicht_negativ,
@@ -190,3 +214,147 @@ def meldungen(liste, pfad="meldungen"):
         meldung(eintrag, f"{pfad}[{i}]")
     ids = [m["id"] for m in liste]
     assert len(ids) == len(set(ids)), f"{pfad}: doppelte IDs {ids}"
+
+
+# ------------------------------------------------------------------ VERTRAG-WOW.md
+
+ICONS = {"sonne", "blitz", "haus", "batterie", "auto", "krone", "flamme", "blatt", "stern", "schneeflocke"}
+TIPP_ARTEN = {"jetzt_verbrauchen", "speicher_voll", "speicher_abends", "speicher_nachruesten", "nachbarstrom", "info"}
+
+
+def icon(wert, pfad):
+    assert wert in ICONS, f"{pfad}: unbekanntes Icon {wert!r}"
+
+
+def tipp_art(wert, pfad):
+    assert wert in TIPP_ARTEN, f"{pfad}: unbekannte Art {wert!r}"
+
+
+ANNAHMEN = {
+    "bezugspreis_eur_kwh": nicht_negativ, "einspeiseverguetung_eur_kwh": nicht_negativ,
+    "co2_kg_kwh": nicht_negativ_oder_none, "co2_quelle": text_oder_none, "hinweis": text,
+}
+ABZEICHEN = {
+    "id": text, "titel": text, "text": text, "icon": icon, "erreicht": wahrheitswert,
+    "erreicht_am": datum_oder_none, "fortschritt": anteil,
+}
+TIPP = {"id": text, "art": tipp_art, "titel": text, "text": text, "link": text_oder_none, "link_text": text_oder_none}
+SPEICHER_POTENZIAL = {
+    "groesse_kwh": nicht_negativ, "zeitraum_tage": ganzzahl, "mehr_eigenverbrauch_kwh_jahr": nicht_negativ,
+    "ersparnis_eur_jahr": nicht_negativ, "autarkie_vorher_prozent": prozent, "autarkie_nachher_prozent": prozent,
+}
+
+
+def _liste(pruefen):
+    def liste(wert, pfad):
+        assert isinstance(wert, list), f"{pfad}: Liste erwartet"
+        for i, eintrag in enumerate(wert):
+            pruefen(eintrag, f"{pfad}[{i}]")
+    return liste
+
+
+def _oder_none(pruefen):
+    def oder_none(wert, pfad):
+        if wert is not None:
+            pruefen(wert, pfad)
+    return oder_none
+
+
+def annahmen(objekt, pfad="annahmen"):
+    """CO2-Faktor nur zusammen mit einer Quelle; der Hinweis ist ein Satz für die UI."""
+    felder(objekt, ANNAHMEN, pfad)
+    assert (objekt["co2_kg_kwh"] is None) == (objekt["co2_quelle"] is None), \
+        f"{pfad}: CO2-Faktor und Quelle nur zusammen"
+    assert objekt["co2_kg_kwh"] is None or objekt["co2_kg_kwh"] > 0, f"{pfad}.co2_kg_kwh: 0 statt None"
+    assert objekt["hinweis"].strip(), f"{pfad}.hinweis: leer"
+
+
+def abzeichen(objekt, pfad="abzeichen"):
+    felder(objekt, ABZEICHEN, pfad)
+    if objekt["erreicht"]:
+        assert objekt["fortschritt"] == 1, f"{pfad}: erreicht, aber Fortschritt {objekt['fortschritt']}"
+    else:
+        assert objekt["fortschritt"] < 1, f"{pfad}: Fortschritt 1 ohne erreicht"
+        assert objekt["erreicht_am"] is None, f"{pfad}: Datum ohne erreicht"
+
+
+def tipp(objekt, pfad="tipp"):
+    felder(objekt, TIPP, pfad)
+    if objekt["link"] is not None:
+        assert objekt["link"].startswith("https://"), f"{pfad}.link: nur https ({objekt['link']!r})"
+        assert objekt["link_text"], f"{pfad}: Link ohne Text"
+
+
+def speicher_potenzial(objekt, pfad="speicher_potenzial"):
+    felder(objekt, SPEICHER_POTENZIAL, pfad)
+    assert objekt["zeitraum_tage"] > 0, f"{pfad}.zeitraum_tage: {objekt['zeitraum_tage']}"
+    assert objekt["autarkie_nachher_prozent"] >= objekt["autarkie_vorher_prozent"], \
+        f"{pfad}: Autarkie sinkt mit Speicher"
+
+
+EINBLICKE = {
+    "datum": datum, "vorteil_heute_eur": nicht_negativ, "vorteil_monat_eur": nicht_negativ,
+    "vorteil_jahr_eur": nicht_negativ, "co2_heute_kg": nicht_negativ_oder_none,
+    "co2_jahr_kg": nicht_negativ_oder_none, "rekord_tag": _oder_none(tagesbilanz),
+    "heute_ist_rekord": wahrheitswert, "serie_tage": ganzzahl, "abzeichen": _liste(abzeichen),
+    "tipps": _liste(tipp), "speicher_potenzial": _oder_none(speicher_potenzial), "annahmen": annahmen,
+}
+JAHRESRUECKBLICK = {
+    "jahr": ganzzahl, "bis": datum, "tage_mit_daten": ganzzahl, "summe": tagesbilanz,
+    "monate": _liste(tagesbilanz), "bester_tag": _oder_none(tagesbilanz), "bester_monat": _oder_none(tagesbilanz),
+    "autarkster_tag": _oder_none(tagesbilanz), "vorteil_eur": nicht_negativ, "co2_kg": nicht_negativ_oder_none,
+    "vorjahr_pv_kwh": nicht_negativ_oder_none, "annahmen": annahmen,
+}
+
+
+def einblicke(objekt, pfad="einblicke"):
+    """Felder und Regeln aus VERTRAG-WOW.md: 0–3 Tipps, Abzeichen mit eindeutigen IDs, CO2 nur mit
+    Faktor, Speicher-Potenzial-Ersparnis = mehr × (Bezugspreis − Vergütung), Vorteil heute ≤ Monat ≤ Jahr."""
+    felder(objekt, EINBLICKE, pfad)
+    tag = datum(objekt["datum"], f"{pfad}.datum")
+    assert objekt["serie_tage"] >= 0, f"{pfad}.serie_tage negativ"
+    assert len(objekt["tipps"]) <= 3, f"{pfad}.tipps: mehr als 3"
+    for name in ("abzeichen", "tipps"):
+        ids = [e["id"] for e in objekt[name]]
+        assert len(ids) == len(set(ids)), f"{pfad}.{name}: doppelte IDs {ids}"
+    ohne_co2 = objekt["annahmen"]["co2_kg_kwh"] is None
+    for feld in ("co2_heute_kg", "co2_jahr_kg"):
+        assert (objekt[feld] is None) == ohne_co2, f"{pfad}.{feld}: passt nicht zum CO2-Faktor"
+    if objekt["rekord_tag"] is not None:
+        assert date.fromisoformat(objekt["rekord_tag"]["datum"]) <= tag, f"{pfad}.rekord_tag in der Zukunft"
+    if objekt["heute_ist_rekord"]:
+        assert objekt["rekord_tag"] is not None and objekt["rekord_tag"]["datum"] == objekt["datum"], \
+            f"{pfad}: heute_ist_rekord, aber der Rekordtag ist nicht heute"
+    if objekt["speicher_potenzial"] is not None:
+        potenzial, annahme = objekt["speicher_potenzial"], objekt["annahmen"]
+        differenz = max(annahme["bezugspreis_eur_kwh"] - annahme["einspeiseverguetung_eur_kwh"], 0.0)
+        _ungefaehr(potenzial["ersparnis_eur_jahr"], potenzial["mehr_eigenverbrauch_kwh_jahr"] * differenz,
+                   f"{pfad}.speicher_potenzial.ersparnis_eur_jahr (mehr × (bezugspreis − vergütung))", 0.006)
+    assert objekt["vorteil_heute_eur"] <= objekt["vorteil_monat_eur"] + 0.011, f"{pfad}: heute > Monat"
+    assert objekt["vorteil_monat_eur"] <= objekt["vorteil_jahr_eur"] + 0.011, f"{pfad}: Monat > Jahr"
+
+
+def jahresrueckblick(objekt, pfad="jahr"):
+    """Felder, Monate aufsteigend im Jahr (datum = 1. des Monats), Summe = Summe der Monate,
+    beste Werte stammen aus dem Jahr bis `bis`."""
+    felder(objekt, JAHRESRUECKBLICK, pfad)
+    jahr = objekt["jahr"]
+    bis = datum(objekt["bis"], f"{pfad}.bis")
+    assert bis.year == jahr, f"{pfad}.bis liegt nicht im Jahr"
+    assert objekt["summe"]["datum"] == f"{jahr}-01-01", f"{pfad}.summe.datum muss der 1.1. sein"
+    monate = [date.fromisoformat(m["datum"]) for m in objekt["monate"]]
+    assert all(m.year == jahr and m.day == 1 for m in monate), f"{pfad}.monate: {monate}"
+    assert monate == sorted(set(monate)), f"{pfad}.monate nicht aufsteigend oder doppelt"
+    assert 0 <= objekt["tage_mit_daten"] <= (bis - date(jahr, 1, 1)).days + 1, f"{pfad}.tage_mit_daten"
+    for feld in ("pv_kwh", "verbrauch_kwh", "netz_bezug_kwh", "einspeisung_kwh"):
+        _ungefaehr(objekt["summe"][feld], sum(m[feld] for m in objekt["monate"]),
+                   f"{pfad}.summe.{feld} (Summe der Monate)", 1e-6)
+    for feld in ("bester_tag", "autarkster_tag"):
+        if objekt[feld] is not None:
+            tag = date.fromisoformat(objekt[feld]["datum"])
+            assert tag.year == jahr and tag <= bis, f"{pfad}.{feld}: {tag} nicht im Jahr bis {bis}"
+    if objekt["bester_monat"] is not None:
+        assert objekt["bester_monat"] in objekt["monate"], f"{pfad}.bester_monat nicht unter den Monaten"
+        assert objekt["bester_monat"]["pv_kwh"] == max(m["pv_kwh"] for m in objekt["monate"])
+    if objekt["bester_tag"] is not None:
+        assert objekt["bester_tag"]["pv_kwh"] <= objekt["summe"]["pv_kwh"] + 1e-9

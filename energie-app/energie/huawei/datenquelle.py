@@ -11,6 +11,9 @@ Anlage        <- stations: plantCode -> id, plantName -> name, plantAddress -> o
                  [H2], ANNAHME: kWh), sonst aus der Modellbezeichnung "LUNA2000-<kWh>-…" (ANNAHME),
                  sonst None, ebenso ohne Speicher.
                  hat_wallbox = False: Die API kennt laut [H1] keinen Gerätetyp für Ladestationen.
+                 latitude/longitude -> breitengrad/laengengrad, auf zwei Nachkommastellen gerundet
+                 (Ortsebene, rund 1 km; mehr braucht die App für den Sonnenstand nicht). Leer ("" laut
+                 [IO]), ungültig, nur eines der beiden oder 0/0 (ANNAHME: nicht gepflegt) -> beide None.
 LiveWerte     <- getDevRealKpi je Gerätetyp:
                  Wechselrichter, Typ 38 "Residential inverter" oder Typ 1 "String inverter" (ein
                  Hybrid-Wechselrichter SUN2000-10KTL-M1 meldet sich laut [IO] als Typ 1):
@@ -49,6 +52,7 @@ sich ein Northbound-Konto. Deshalb wird, wo die API es zulässt, für alle Anlag
 - getKpiStationDay für alle Anlagen (bis 100 je Aufruf [H1]). Huawei erlaubt nur
   Roundup(Anlagen/100) + 24 Aufrufe am Tag [HA]: laufender Monat höchstens alle
   TAGESWERTE_GUELTIG (12 Aufrufe am Tag), der Rest bleibt für Vormonate (je einmal am Tag).
+  Vormonate bleiben höchstens TAGESWERTE_BEHALTEN im Speicher (Größe, Datenminimierung).
 - getAlarmList für alle Anlagen, höchstens alle ALARME_FRISCH; stations und getDevList täglich.
 - getDevHistoryKpi (tag()) je Anlage und Gerätetyp, also bis zu drei Aufrufe: Ein Tag, der noch
   nicht im Zwischenspeicher des Backends liegt, braucht bis zu zwei Minuten.
@@ -93,6 +97,11 @@ ECHTZEIT_FRISCH = timedelta(minutes=4)    # Vertrag: live wird 5 min zwischenges
 STAMMDATEN_GUELTIG = timedelta(hours=24)  # Anlagen- und Geräteliste
 TAGESWERTE_GUELTIG = timedelta(hours=2)   # laufender Monat: 12 der ~24 Aufrufe am Tag [HA]
 TAGESWERTE_ABGESCHLOSSEN = timedelta(hours=24)
+# Rohdaten vergangener Monate danach verwerfen (der laufende Monat bleibt als letzter Stand). Ein Abruf
+# liefert einen Monat für alle Anlagen, rund 30 KB je Anlage; ohne Aufräumen wüchse der Speicher mit
+# jedem je gefragten Monat (Einblicke holen 24, Rückblicke und Monatsansicht beliebig alte) und hielte
+# Verbrauchsdaten aller Kunden bis zum Neustart. Abgeschlossene Monate hält cache.py gepackt im Archiv.
+TAGESWERTE_BEHALTEN = timedelta(hours=48)
 ALARME_FRISCH = timedelta(minutes=5)      # Vertrag: Meldungen werden 10 min zwischengespeichert
 ALARME_ZEITRAUM = timedelta(days=30)      # ANNAHME: zulässige Spanne von getAlarmList unbekannt
 STUNDEN_JE_PUNKT = 5 / 60
@@ -114,6 +123,17 @@ def _zahl(wert: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return zahl if math.isfinite(zahl) else None
+
+
+def _koordinaten(station: dict) -> tuple[float | None, float | None]:
+    """(breitengrad, laengengrad) aus der Anlagenliste, gerundet auf Ortsebene; sonst (None, None)."""
+    breite, laenge = _zahl(station.get("latitude")), _zahl(station.get("longitude"))
+    if breite is None or laenge is None or not (-90 <= breite <= 90 and -180 <= laenge <= 180):
+        return None, None
+    breite, laenge = round(breite, 2), round(laenge, 2)
+    if breite == 0 and laenge == 0:
+        return None, None
+    return breite, laenge
 
 
 def _summe(werte: Iterable[Any]) -> float | None:
@@ -318,6 +338,7 @@ class HuaweiDatenquelle:
             leistung = _zahl(station.get("capacity")) or 0.0
             if 0 < leistung < 1:
                 leistung *= 1000   # ANNAHME: Werte unter 1 sind MW (alte getStationList lieferte MW [IO])
+            breite, laenge = _koordinaten(station)
             anlagen.append(Anlage(
                 id=code,
                 name=str(station.get("plantName") or code),
@@ -326,6 +347,8 @@ class HuaweiDatenquelle:
                 speicher_kwh=await self._speicher_kwh(code),
                 hat_wallbox=False,
                 inbetriebnahme=_datum(station.get("gridConnectionDate")) or self._jetzt().date(),
+                breitengrad=breite,
+                laengengrad=laenge,
             ))
         return anlagen
 
@@ -573,7 +596,18 @@ class HuaweiDatenquelle:
                 if schluessel not in self._tageswerte:
                     raise
                 log.warning("Huawei-Abrufgrenze: Tageswerte %d-%02d vom letzten Stand", jahr, monat)
+            else:
+                self._alte_tageswerte_verwerfen()
             return self._tageswerte[schluessel].wert
+
+    def _alte_tageswerte_verwerfen(self) -> None:
+        """Tageswerte vergangener Monate nach TAGESWERTE_BEHALTEN verwerfen (nach jedem Abruf, also
+        selten; danach holt sie ein neuer Abruf, wenn jemand sie braucht)."""
+        jetzt = self._jetzt()
+        laufend = (jetzt.year, jetzt.month)
+        for schluessel in [s for s, stand in self._tageswerte.items()
+                           if s[1:] != laufend and _abstand(stand.zeit, jetzt) > TAGESWERTE_BEHALTEN]:
+            del self._tageswerte[schluessel]
 
     async def _tageswerte_fuer_bilanz(self, code: str, datum: date) -> dict[date, dict]:
         """Wie _tageswerte_laden, aber ohne Fehler: Dann rechnet tag() die Bilanz aus den Punkten."""

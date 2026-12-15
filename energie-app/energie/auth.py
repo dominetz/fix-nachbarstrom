@@ -99,7 +99,7 @@ def _hash_fuer_unbekannte() -> str:
 # ------------------------------------------------------------------ Kunden
 
 # Demo-Zugang, nur bei DATENQUELLE=demo. Das Passwort ist öffentlich, ein schneller Hash genügt.
-DEMO_KUNDE = Kunde(benutzer="demo", name="Familie Muster", anlagen=frozenset({"demo-1"}),
+DEMO_KUNDE = Kunde(benutzer="demo", name="Familie Muster", anlagen=frozenset({"demo-1", "demo-2"}),
                    passwort_hash=passwort_hash_erzeugen("demo", iterationen=1_000))
 
 

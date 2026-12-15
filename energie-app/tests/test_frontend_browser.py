@@ -1,9 +1,12 @@
 """Rauchtest der PWA im echten Browser (Chromium über Playwright).
 
 Startet uvicorn im Demo-Modus (DATENQUELLE=demo, COOKIE_SECURE=0, also http) auf einem freien Port,
-meldet sich mit demo/demo an, öffnet alle vier Ansichten (Live, Heute, Monat, Meldungen) und meldet
-sich ab. Erwartet: keine Konsolenfehler, keine Skriptfehler, keine Antworten >= 400, außer der 401
-von GET /api/ich beim Start (so prüft die App, ob schon eine Sitzung besteht).
+meldet sich mit demo/demo an und prüft die Live-Ansicht (Szene als Bild mit Beschreibung, Einblicke),
+den Jahresrückblick (öffnen, weiterblättern, schließen, Zurück-Taste schließt), den Wechsel zur Anlage
+demo-2 (ohne Speicher: Karte „Speicher-Potenzial“) und zurück, öffnet alle vier Ansichten (Live, Heute,
+Monat, Meldungen) und meldet sich ab. Erwartet: keine Konsolenfehler, keine Skriptfehler, keine
+Antworten >= 400, außer der 401 von GET /api/ich beim Start (so prüft die App, ob schon eine Sitzung
+besteht).
 
 Playwright: das Python-Paket, falls importierbar, sonst Node mit require('playwright') und
 browser_rauchtest.js. Fehlt beides oder startet Chromium nicht, wird der Test übersprungen; die CI
@@ -36,13 +39,36 @@ FEHLER_BANNER = ("#live-fehler", "#tag-fehler", "#monat-fehler", "#meldungen-feh
 BEREIT = """(ansicht) => {
   const text = (sel) => (document.querySelector(sel)?.textContent || '').trim();
   const sichtbar = (sel) => { const e = document.querySelector(sel); return !!e && !e.hidden; };
-  const grafik = (name) => document.querySelectorAll(`#${name}-kpis .kpi`).length > 0
+  const grafik = (name) => document.querySelectorAll(`#${name}-kpis .kpi:not(.skelett-kachel)`).length > 0
     && (!!document.querySelector(`#${name}-diagramm svg`) || sichtbar(`#${name}-leer`) || sichtbar(`#${name}-fehler`));
-  if (ansicht === 'live') return !/werden geladen/.test(text('#live-titel'));
+  if (ansicht === 'live') return !/werden geladen/.test(text('#live-titel')) && !document.querySelector('#live-szene.laedt');
   if (ansicht === 'heute') return grafik('tag');
   if (ansicht === 'monat') return grafik('monat');
   return !/geladen/.test(text('#meldungen-status')) || sichtbar('#meldungen-fehler');
 }"""
+
+# Szene und Einblicke der Live-Ansicht (gleiche Abfrage wie liveInfo() in browser_rauchtest.js)
+LIVE_INFO = """() => {
+  const c = document.querySelector('#live-szene');
+  const bereich = document.querySelector('#einblicke-bereich');
+  return {
+    szene: {
+      role: c?.getAttribute('role') || '',
+      label: c?.getAttribute('aria-label') || '',
+      gebaut: !!c?.querySelector('.szene'),
+      hoehe: Math.round(c?.getBoundingClientRect().height || 0),
+    },
+    einblicke: {
+      sichtbar: !!bereich && !bereich.hidden,
+      titel: (document.querySelector('#einblicke-titel')?.textContent || '').trim(),
+      karten: document.querySelectorAll('#einblicke .eb-karte, #einblicke .eb-kachel').length,
+      speicher_potenzial: !!document.querySelector('#einblicke .eb-speicher'),
+    },
+    anlage: (document.querySelector('#anlage-name')?.textContent || '').trim(),
+    solarjahr: !!document.querySelector('#solarjahr') && !document.querySelector('#solarjahr').hidden,
+  };
+}"""
+FOLIE_GEWECHSELT = "(v) => document.querySelector('.rb-rahmen')?.dataset.folie !== v"
 
 
 def _playwright() -> tuple[str, str]:
@@ -139,6 +165,55 @@ def _ablauf_python(basis: str) -> dict:
             zustand["phase"] = "angemeldet"
             seite.click("#login-knopf")
             seite.wait_for_selector("#app:not([hidden])")
+
+            # Live: Szene als Held, Einblicke darunter
+            seite.wait_for_function(BEREIT, arg="live")
+            seite.wait_for_selector("#einblicke-bereich:not([hidden]) .eb-karte")
+            live = seite.evaluate(LIVE_INFO)
+            ergebnis["szene"] = live["szene"]
+            ergebnis["einblicke"] = {**live["einblicke"], "anlage": live["anlage"]}
+
+            # Jahresrückblick: öffnen, weiterblättern, schließen; dann Zurück-Taste
+            rueckblick: dict = {"angeboten": live["solarjahr"], "folien": []}
+            ergebnis["rueckblick"] = rueckblick
+            if live["solarjahr"]:
+                zustand["phase"] = "rueckblick"
+                seite.click("#solarjahr")
+                seite.wait_for_selector('.rb[role="dialog"] .rb-rahmen[data-folie]')
+                rueckblick["folien"].append(seite.get_attribute(".rb-rahmen", "data-folie"))
+                for _ in range(3):
+                    vorher = seite.get_attribute(".rb-rahmen", "data-folie")
+                    seite.click(".rb-zone--weiter")
+                    seite.wait_for_function(FOLIE_GEWECHSELT, arg=vorher)
+                    rueckblick["folien"].append(seite.get_attribute(".rb-rahmen", "data-folie"))
+                seite.click('button[aria-label="Rückblick schließen"]')
+                seite.wait_for_selector(".rb", state="detached")
+                rueckblick["geschlossen"] = True
+                rueckblick["fokus"] = seite.evaluate("() => document.activeElement?.id || ''")
+                seite.click("#solarjahr")
+                seite.wait_for_selector('.rb[role="dialog"] .rb-rahmen[data-folie]')
+                seite.go_back()
+                seite.wait_for_selector(".rb", state="detached")
+                rueckblick["zurueck_schliesst"] = seite.evaluate(
+                    "() => !document.querySelector('#ansicht-live').hidden")
+                zustand["phase"] = "angemeldet"
+
+            # Anlagenwechsel: demo-2 hat weder Speicher noch Wallbox → Karte „Speicher-Potenzial“
+            seite.click('.anlage-chip[data-anlage="demo-2"]')
+            seite.wait_for_selector('.anlage-chip[data-anlage="demo-2"][aria-checked="true"]')
+            seite.wait_for_function(BEREIT, arg="live")
+            seite.wait_for_selector("#einblicke .eb-speicher")
+            zwei = seite.evaluate(LIVE_INFO)
+            seite.click('.anlage-chip[data-anlage="demo-1"]')
+            seite.wait_for_selector('.anlage-chip[data-anlage="demo-1"][aria-checked="true"]')
+            seite.wait_for_function(BEREIT, arg="live")
+            seite.wait_for_selector("#einblicke-bereich:not([hidden]) .eb-karte")
+            eins = seite.evaluate(LIVE_INFO)
+            ergebnis["anlagenwechsel"] = {
+                name: {"anlage": info["anlage"], "speicher_potenzial": info["einblicke"]["speicher_potenzial"],
+                       "szene": info["szene"]["gebaut"]}
+                for name, info in (("demo2", zwei), ("demo1", eins))}
+
             for ansicht in ANSICHTEN:
                 seite.click(f'.tab[data-ansicht="{ansicht}"]')
                 seite.wait_for_selector(f"#ansicht-{ansicht}:not([hidden])")
@@ -178,5 +253,31 @@ def test_login_alle_ansichten_abmelden_ohne_konsolenfehler(playwright_art, serve
     assert list(ergebnis["ansichten"]) == list(ANSICHTEN)
     assert "nicht verfügbar" not in ergebnis["ansichten"]["live"]
     assert ergebnis["sichtbare_fehler"] == []
+
+    # Live-Szene: gebaut, als Bild mit Beschreibung der aktuellen Werte, mit Höhe (Seitenverhältnis 4:5)
+    szene = ergebnis["szene"]
+    assert szene["gebaut"] and szene["role"] == "img", szene
+    assert szene["label"].startswith("Ihre Anlage erzeugt"), szene
+    assert szene["hoehe"] > 300, szene
+
+    # Einblicke mit Bereichsüberschrift; demo-1 hat einen Speicher, also keine Speicher-Werbung
+    einblicke = ergebnis["einblicke"]
+    assert einblicke["sichtbar"] and einblicke["titel"] == "Ihre Einblicke", einblicke
+    assert einblicke["karten"] >= 3, einblicke
+    assert not einblicke["speicher_potenzial"], einblicke
+
+    # Jahresrückblick: im Demo-Modus immer angeboten; Folien wechseln, Schließen und Zurück-Taste schließen
+    rueckblick = ergebnis["rueckblick"]
+    assert rueckblick["angeboten"], rueckblick
+    assert rueckblick["folien"][0] == "intro" and len(set(rueckblick["folien"])) == 4, rueckblick
+    assert rueckblick["geschlossen"] and rueckblick["fokus"] == "solarjahr", rueckblick
+    assert rueckblick["zurueck_schliesst"], rueckblick
+
+    # Anlagenwechsel: demo-2 ohne Speicher zeigt das Speicher-Potenzial, zurück bei demo-1 nicht mehr
+    wechsel = ergebnis["anlagenwechsel"]
+    assert wechsel["demo2"]["speicher_potenzial"] and wechsel["demo2"]["szene"], wechsel
+    assert not wechsel["demo1"]["speicher_potenzial"] and wechsel["demo1"]["szene"], wechsel
+    assert wechsel["demo1"]["anlage"] == einblicke["anlage"] != wechsel["demo2"]["anlage"], wechsel
+
     unerwartet = [e for e in ergebnis["ereignisse"] if not _erwartet(e)]
     assert unerwartet == [], json.dumps(unerwartet, ensure_ascii=False, indent=1)

@@ -1,7 +1,8 @@
-"""Datenmodell der Energie-App (verbindlich laut VERTRAG.md).
+"""Datenmodell der Energie-App (verbindlich laut VERTRAG.md und VERTRAG-WOW.md).
 
 Einheiten: Leistung in kW, Energie in kWh, Prozent 0–100, Zeit als zeitzonenbewusstes
 datetime (Europe/Vienna). Alle Leistungen positiv, die Richtung steckt im Feldnamen.
+Geldbeträge in Euro, CO2 in kg (Einblicke, Jahresrückblick: alles Schätzungen, siehe Annahmen).
 """
 from datetime import date, datetime, timedelta
 from typing import Literal
@@ -20,6 +21,9 @@ class Anlage(BaseModel):
     speicher_kwh: float | None
     hat_wallbox: bool
     inbetriebnahme: date
+    # VERTRAG-WOW: Standort nur auf Ortsebene (für Sonnenstand und Szene), None = unbekannt
+    breitengrad: float | None = None
+    laengengrad: float | None = None
 
 
 class LiveWerte(BaseModel):
@@ -76,6 +80,75 @@ class Meldung(BaseModel):
     titel: str
     text: str
     erledigt: bool
+
+
+# ------------------------------------------------- Einblicke und Jahresrückblick (VERTRAG-WOW.md)
+
+class Annahmen(BaseModel):
+    bezugspreis_eur_kwh: float          # z. B. 0.30
+    einspeiseverguetung_eur_kwh: float  # z. B. 0.08
+    co2_kg_kwh: float | None            # None: kein belegter Faktor → CO2 wird nicht gezeigt
+    co2_quelle: str | None              # Kurzquelle mit Jahr, z. B. "Umweltbundesamt 2025"
+    hinweis: str                        # ein Satz für die UI
+
+
+class Abzeichen(BaseModel):
+    id: str
+    titel: str                  # "Erste Megawattstunde"
+    text: str                   # was man dafür tut / getan hat
+    icon: Literal["sonne", "blitz", "haus", "batterie", "auto", "krone", "flamme", "blatt", "stern", "schneeflocke"]
+    erreicht: bool
+    erreicht_am: date | None
+    fortschritt: float          # 0..1
+
+
+class Tipp(BaseModel):
+    id: str
+    art: Literal["jetzt_verbrauchen", "speicher_voll", "speicher_abends", "speicher_nachruesten", "nachbarstrom", "info"]
+    titel: str
+    text: str
+    link: str | None = None     # z. B. Nachbarstrom-Anmeldung
+    link_text: str | None = None
+
+
+class SpeicherPotenzial(BaseModel):     # nur für Anlagen ohne Speicher
+    groesse_kwh: float                  # vorgeschlagene Größe
+    zeitraum_tage: int                  # ausgewertete Tage
+    mehr_eigenverbrauch_kwh_jahr: float  # hochgerechnet
+    ersparnis_eur_jahr: float           # mehr_eigenverbrauch × (bezugspreis − einspeisevergütung)
+    autarkie_vorher_prozent: float
+    autarkie_nachher_prozent: float
+
+
+class Einblicke(BaseModel):
+    datum: date
+    vorteil_heute_eur: float            # eigenverbrauch × bezugspreis + einspeisung × vergütung
+    vorteil_monat_eur: float
+    vorteil_jahr_eur: float             # laufendes Kalenderjahr
+    co2_heute_kg: float | None          # pv × co2_kg_kwh
+    co2_jahr_kg: float | None
+    rekord_tag: Tagesbilanz | None      # bester PV-Tag (seit Inbetriebnahme, höchstens 24 Monate zurück)
+    heute_ist_rekord: bool
+    serie_tage: int                     # Tage in Folge bis gestern mit Autarkie ≥ 50 %
+    abzeichen: list[Abzeichen]
+    tipps: list[Tipp]                   # 0–3, wichtigster zuerst
+    speicher_potenzial: SpeicherPotenzial | None
+    annahmen: Annahmen
+
+
+class Jahresrueckblick(BaseModel):
+    jahr: int
+    bis: date                           # letzter berücksichtigter Tag
+    tage_mit_daten: int
+    summe: Tagesbilanz                  # datum = 1.1.
+    monate: list[Tagesbilanz]           # je Monat mit Daten, datum = 1. des Monats
+    bester_tag: Tagesbilanz | None      # höchster PV-Ertrag
+    bester_monat: Tagesbilanz | None
+    autarkster_tag: Tagesbilanz | None
+    vorteil_eur: float
+    co2_kg: float | None
+    vorjahr_pv_kwh: float | None        # nur wenn das Vorjahr vollständig vorliegt
+    annahmen: Annahmen
 
 
 # ------------------------------------------------- Hilfen für die Datenquellen (optional)

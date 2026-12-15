@@ -2,7 +2,7 @@
   "id": "/",
   "name": "FIX PV Energie",
   "short_name": "FIX PV",
-  "description": "Ihre PV-Anlage von FIX PV: Live-Werte, Ertrag und Meldungen.",
+  "description": "Ihre PV-Anlage von FIX PV: Live-Bild, Ertrag, Einblicke und Meldungen.",
   "lang": "de-AT",
   "dir": "ltr",
   "start_url": "/",
@@ -16,5 +16,21 @@
     { "src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "/static/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
     { "src": "/static/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Live",
+      "short_name": "Live",
+      "description": "Ihre Anlage jetzt: Sonne, Haus, Speicher und Netz",
+      "url": "/#live",
+      "icons": [{ "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Heute",
+      "short_name": "Heute",
+      "description": "Tagesverlauf von heute",
+      "url": "/#heute",
+      "icons": [{ "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
   ]
 }

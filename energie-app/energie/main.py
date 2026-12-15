@@ -2,8 +2,9 @@
 
 Start im Ordner energie-app:  uvicorn energie.main:app
 Alle /api/anlagen…-Endpunkte brauchen eine Anmeldung (auth.py), sonst 401.
-Fremde oder unbekannte Anlage → 404, Datum oder Monat in der Zukunft → 422,
+Fremde oder unbekannte Anlage → 404, Datum, Monat oder Jahr in der Zukunft → 422,
 Datenquelle gestört → 503. Die Datenquelle wird nur über den Zwischenspeicher gefragt.
+Einblicke und Jahresrückblick (VERTRAG-WOW.md) rechnet energie/einblicke.py.
 
 Schutz (Abschnitt "Sicherheit" unten): Sicherheits-Header mit CSP für alle Antworten,
 ändernde Anfragen fremder Seiten → 403, Anfrage-Körper über 16 KiB → 413, 422 ohne Echo der
@@ -29,7 +30,8 @@ from starlette.datastructures import Headers, MutableHeaders
 from . import auth, config
 from .cache import DatenquelleMitCache
 from .datenquelle import Datenquelle, datenquelle_aus_config
-from .modelle import Anlage, LiveWerte, Meldung, Monatsverlauf, Tagesverlauf
+from .einblicke import VerlaufUnvollstaendig
+from .modelle import Anlage, Einblicke, Jahresrueckblick, LiveWerte, Meldung, Monatsverlauf, Tagesverlauf
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
@@ -50,11 +52,16 @@ T = TypeVar("T")
 
 # ------------------------------------------------------------------ Abhängigkeiten
 
+def _mit_cache(datenquelle: Datenquelle) -> DatenquelleMitCache:
+    """Zwischenspeicher vor der Datenquelle; im Huawei-Modus holt er Vormonate sparsam nach."""
+    return DatenquelleMitCache(datenquelle, monate_je_tag=config.VERLAUF_MONATE_JE_TAG)
+
+
 async def _quelle(request: Request) -> DatenquelleMitCache:
     """Datenquelle samt Zwischenspeicher. Entsteht beim Start, ohne Lifespan (Tests) beim ersten Aufruf."""
     quelle = request.app.state.quelle
     if quelle is None:
-        quelle = request.app.state.quelle = DatenquelleMitCache(datenquelle_aus_config())
+        quelle = request.app.state.quelle = _mit_cache(datenquelle_aus_config())
     return quelle
 
 
@@ -81,6 +88,9 @@ async def _abrufen(aufruf: Awaitable[T], anlage_id: str | None = None) -> T:
         raise HTTPException(404, NICHT_GEFUNDEN) from None
     except HTTPException:
         raise
+    except VerlaufUnvollstaendig as fehler:   # erwartet (Monate laden noch im Hintergrund): ohne Stacktrace
+        log.warning("Verlauf noch unvollständig (Anlage %r): %s", anlage_id, fehler)
+        raise HTTPException(503, NICHT_ERREICHBAR) from None
     except Exception:
         log.exception("Datenquelle gestört (Anlage %r)", anlage_id)
         raise HTTPException(503, NICHT_ERREICHBAR) from None
@@ -143,6 +153,26 @@ async def monatsverlauf(anlage_id: EigeneAnlage, quelle: Quelle,
 @api.get("/anlagen/{anlage_id}/meldungen")
 async def meldungen(anlage_id: EigeneAnlage, quelle: Quelle) -> list[Meldung]:
     return await _abrufen(quelle.meldungen(anlage_id), anlage_id)
+
+
+@api.get("/anlagen/{anlage_id}/einblicke")
+async def einblicke(anlage_id: EigeneAnlage, quelle: Quelle) -> Einblicke:
+    """Ersparnis, CO2, Rekord, Serie, Abzeichen, Tipps, Speicher-Potenzial (alles geschätzt, mit Annahmen)."""
+    return await _abrufen(quelle.einblicke(anlage_id), anlage_id)
+
+
+@api.get("/anlagen/{anlage_id}/jahr")
+async def jahresrueckblick(anlage_id: EigeneAnlage, quelle: Quelle,
+                           jahr: Annotated[int | None, Query(ge=2000, le=2100)] = None) -> Jahresrueckblick:
+    """Jahresrückblick, Standard laufendes Jahr. Zukunft oder vor dem Jahr der Inbetriebnahme → 422."""
+    heute = quelle.jetzt().date()
+    jahr = heute.year if jahr is None else jahr
+    if jahr > heute.year:
+        raise HTTPException(422, "Das Jahr liegt in der Zukunft.")
+    if jahr < (await _inbetriebnahme(quelle, anlage_id)).year:
+        # Schützt wie bei Tag und Monat das Huawei-Abrufkontingent vor beliebig alten Jahren.
+        raise HTTPException(422, "Für dieses Jahr gibt es noch keine Daten.")
+    return await _abrufen(quelle.jahresrueckblick(anlage_id, jahr), anlage_id)
 
 
 @api.get("/kontakt")
@@ -355,7 +385,7 @@ def erstelle_app(datenquelle: Datenquelle | None = None, static_verzeichnis: Pat
     async def lebenszyklus(app: FastAPI):
         auth.einstellungen_pruefen()
         if app.state.quelle is None:   # Fehler in der Konfiguration zeigen sich so schon beim Start
-            app.state.quelle = DatenquelleMitCache(datenquelle_aus_config())
+            app.state.quelle = _mit_cache(datenquelle_aus_config())
         vorwaermen = asyncio.create_task(_vorwaermen(app.state.quelle))
         yield
         vorwaermen.cancel()
@@ -370,7 +400,7 @@ def erstelle_app(datenquelle: Datenquelle | None = None, static_verzeichnis: Pat
                   openapi_url="/openapi.json" if doku else None,
                   # Standard, hier ausdrücklich: Körper ohne Content-Type nie als JSON lesen (CSRF, siehe auth.login)
                   strict_content_type=True)
-    app.state.quelle = DatenquelleMitCache(datenquelle) if datenquelle is not None else None
+    app.state.quelle = _mit_cache(datenquelle) if datenquelle is not None else None
     app.state.static = Path(static_verzeichnis)
     app.state.login_bremse = auth.LoginBremse()
     app.add_exception_handler(RequestValidationError, _eingabefehler)

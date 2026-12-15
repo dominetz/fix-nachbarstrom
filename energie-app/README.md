@@ -6,8 +6,9 @@ Schnittstellen und Zuständigkeiten: [VERTRAG.md](VERTRAG.md).
 
 ## Stand
 
-- **Prototyp mit Beispieldaten** (`DATENQUELLE=demo`): eine erfundene Anlage, Demo-Login
-  Benutzer `demo`, Passwort `demo` (nur in diesem Modus).
+- **Prototyp mit Beispieldaten** (`DATENQUELLE=demo`): zwei erfundene Anlagen (`demo-1` mit
+  Speicher und Wallbox, `demo-2` ohne beides), Demo-Login Benutzer `demo`, Passwort `demo`
+  (nur in diesem Modus).
 - Die Anbindung an die FusionSolar Northbound API (`DATENQUELLE=huawei`) ist vorbereitet,
   aber noch nicht mit einem echten API-Konto getestet. Frontend und API ändern sich beim
   Umstellen nicht.
@@ -122,11 +123,53 @@ Abfragen, und die Zugangsdaten bleiben auf dem Server. Der Zwischenspeicher
 | Monat | 1 h |
 | Meldungen | 10 min |
 | Anlagen | 24 h |
+| Einblicke | 10 min (vorläufige 1 min, siehe unten) |
+| Jahresrückblick | laufendes Jahr 1 h, vergangene 24 h |
+| abgeschlossene Monate für Einblicke und Jahresrückblick | 90 Tage |
 
 Gleichzeitige Anfragen nach demselben Wert lösen nur einen Abruf aus; zusätzlich bremst
 `energie/huawei/drossel.py` die Abrufe. Zwischenspeicher und Bremse liegen im Arbeitsspeicher
 eines Prozesses: **genau einen Prozess starten** (kein `--workers`, ein Container). Nach
 einem Neustart wird neu abgerufen.
+
+## Einblicke und Annahmen
+
+`GET /api/anlagen/{id}/einblicke` und `GET /api/anlagen/{id}/jahr?jahr=YYYY` (Modelle in
+[VERTRAG-WOW.md](VERTRAG-WOW.md)) rechnet `energie/einblicke.py` nur aus den vorhandenen Daten
+(Monatswerte, heute, Live-Werte für Tipps), im Demo- und im Huawei-Betrieb gleich. Alles sind
+Schätzungen. Jede Antwort nennt ihre Annahmen im Feld `annahmen`, mit einem Satz für die App:
+
+| Annahme | Standard | Einstellung |
+|---|---|---|
+| Bezugspreis | 0,30 €/kWh, **Beispielwert** | `BEZUGSPREIS_EUR_KWH` |
+| Einspeisevergütung | 0,08 €/kWh, **Beispielwert** | `EINSPEISEVERGUETUNG_EUR_KWH` |
+| CO2 je kWh Netzstrom | 0,123 kg, Umweltbundesamt 2025 [4] | `CO2_KG_KWH` (leer: kein CO2), `CO2_QUELLE` |
+| Link zu Nachbarstrom | keiner, dann kein Tipp | `NACHBARSTROM_URL` (nur https) |
+
+- Vorteil = Eigenverbrauch × Bezugspreis + Einspeisung × Vergütung, je Tag. Solange nicht beide
+  Preise gesetzt sind, steht „Beispielwerte“ im Hinweis.
+- CO2 = PV-Ertrag × Faktor. Verwendet sind die direkten Emissionen der Stromaufbringung in
+  Österreich (Inlandserzeugung und Importe), 123 g/kWh, nicht der Wert mit Vorketten (152 g):
+  Auch PV hat eine Vorkette (40 g, gleiche Tabelle). Die Stromkennzeichnung der E-Control bildet
+  nur Herkunftsnachweise ab und ist deshalb nicht verwendet. Ein eigener Faktor gilt nur mit
+  `CO2_QUELLE`; ohne belegten Faktor zeigt die App kein CO2.
+- Rekord, Serie und Abzeichen: höchstens 24 Monate zurück, nie vor der Inbetriebnahme. Ist die
+  Anlage älter als dieser Zeitraum, bleibt das Datum eines Abzeichens leer (wann es das erste Mal
+  war, ist dann unbekannt).
+- Speicher-Potenzial (nur ohne Speicher): je Tag zusätzlich min(Einspeisung × 90 %, Netzbezug,
+  90 % der Kapazität), über die letzten bis zu 365 Tage, aufs Jahr hochgerechnet; Größe etwa
+  1 kWh je kWp (5 bis 15 kWh). Grobe Schätzung aus Tageswerten, kein Angebot.
+
+Huawei-Abrufe: Ein kalter Einblicke-Aufruf kostet selbst einen `getKpiStationDay` (laufender
+Monat, derselbe wie in der Monatsansicht) und, falls noch nicht im Zwischenspeicher, bis zu drei
+`getDevHistoryKpi` (heute) und drei `getDevRealKpi` (live, nur für Tipps). Die bis zu 23 Vormonate
+holt der Server im Hintergrund, einen nach dem anderen und höchstens `VERLAUF_MONATE_JE_TAG`
+(Standard 10) verschiedene in 24 Stunden. Ein Abruf liefert einen Monat für bis zu 100 Anlagen,
+der Server übernimmt ihn gleich für alle. Bis alles da ist, sind die Einblicke vorläufig (Satz im
+Hinweis, nur 1 min gespeichert), und der Jahresrückblick antwortet mit 503, solange Monate des
+Jahres fehlen. Nach einem Neustart ist der Verlauf so nach etwa drei Tagen vollständig, danach
+kostet er im Mittel weniger als einen Abruf am Tag. Bei mehr als 100 Anlagen kostet ein Monat
+mehrere Aufrufe, dann `VERLAUF_MONATE_JE_TAG` senken.
 
 ## Offene Punkte für Huawei
 
@@ -168,3 +211,7 @@ Gelesen am 14.12.2026.
    <https://support.huawei.com/enterprise/en/doc/EDOC1100492747>
 3. Solytic Knowledge Base: Set up API key Huawei FusionSolar.
    <https://kb.solytic.com/en/knowledge/set-up-api-key-huawei-fusionsolar>
+4. Umweltbundesamt (2025): Harmonisierte österreichische direkte und vorgelagerte
+   THG-Emissionsfaktoren für relevante Energieträger & Technologien, Report REP-0989, Tabelle 4,
+   Zeile „Stromaufbringung Österreich“. Gelesen am 15.12.2026.
+   <https://www.umweltbundesamt.at/fileadmin/site/publikationen/rep0989.pdf>

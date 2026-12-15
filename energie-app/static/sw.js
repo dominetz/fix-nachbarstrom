@@ -3,13 +3,22 @@
    Das Backend liefert diese Datei als /sw.js aus (Scope „/“).
    Bei Änderungen an den Shell-Dateien VERSION erhöhen. */
 
-const VERSION = 'fixpv-shell-v3';
+const VERSION = 'fixpv-shell-v5';
 // Seiten der App; andere Seiten (z. B. /docs des Backends) bleiben unberührt
 const SEITEN = new Set(['/', '/static/index.html']);
 const SHELL = [
   '/static/index.html',
   '/static/app.css',
   '/static/app.js',
+  // Module der WOW-Runde (app.js importiert sie; ohne sie startet die App offline nicht)
+  '/static/js/format.js',
+  '/static/js/sonne.js',
+  '/static/js/szene.js',
+  '/static/js/einblicke.js',
+  '/static/js/rueckblick.js',
+  '/static/css/szene.css',
+  '/static/css/einblicke.css',
+  '/static/css/rueckblick.css',
   '/static/logo.png',
   '/static/icons/logo-dunkel.png',
   '/static/icons/icon-192.png',

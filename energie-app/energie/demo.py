@@ -1,18 +1,25 @@
 """Beispieldaten für die Kunden-App (DATENQUELLE=demo). Keine echten Kunden.
 
-Eine erfundene Anlage "demo-1" (Familie Muster, Rankweil): 9,9 kWp, Speicher 10 kWh, Wallbox.
+Zwei erfundene Anlagen, beide sieht der Demo-Kunde (demo/demo):
+- "demo-1" (Familie Muster, Rankweil): 9,9 kWp nach Süden, Speicher 10 kWh, Wallbox.
+- "demo-2" (Familie Beispiel, Feldkirch): 7,2 kWp nach Südwesten, ohne Speicher und ohne
+  Wallbox, damit sich "Speicher nachrüsten" vorführen lässt. Andere Lastkurve: Familie mit
+  Homeoffice (tagsüber mehr Grundlast, Kochen zu Mittag, mehr Wäsche).
+Koordinaten der Anlagen nur auf Ortsebene. Beide Orte liegen im Rheintal, 5 km auseinander,
+und teilen sich deshalb das Wetter des Tages (gleicher Zufallsgenerator).
+
 Die Werte sind ausgedacht, aber plausibel und reproduzierbar: Jeder Tag kommt aus einem
 Zufallsgenerator, dessen Startwert aus Anlage und Datum gebildet wird. Derselbe Tag liefert
 also immer dieselben Werte, auch nach einem Neustart.
 
 Modell je 5-Minuten-Schritt:
-- PV: Sonnenstand für Rankweil (47,3° N, 9,6° O), Module 30° nach Süden, Einstrahlung bei
+- PV: Sonnenstand am Ort der Anlage, Modulneigung und -ausrichtung je Anlage, Einstrahlung bei
   klarem Himmel, dazu das Wetter des Tages (klar, heiter, wechselhaft, bedeckt, Nebel,
   Regen/Schnee) mit ziehenden Wolken. Im Winter wenig, im Sommer viel.
 - Haus: Grundlast, Spitzen am Morgen, zu Mittag und am Abend, Geräte (Waschmaschine,
-  Geschirrspüler, Trockner, Backofen, Wasserkocher), im Winter mehr Licht.
-- Wallbox: an manchen Abenden lädt das Auto mit 11 kW.
-- Speicher: lädt mit Überschuss, entlädt für das Haus, SoC zwischen 10 und 100 %.
+  Geschirrspüler, Trockner, Backofen, Wasserkocher …), im Winter mehr Licht.
+- Wallbox (nur demo-1): an manchen Abenden lädt das Auto mit 11 kW.
+- Speicher (nur demo-1): lädt mit Überschuss, entlädt für das Haus, SoC zwischen 10 und 100 %.
   Annahme: Die Wallbox wird nicht aus dem Speicher versorgt (übliche Einstellung, sonst
   wäre der Speicher nach einer halben Stunde Autoladen leer).
 - Netz: was fehlt, kommt aus dem Netz; was übrig bleibt, wird eingespeist.
@@ -21,6 +28,10 @@ In jedem Schritt gilt pv + entladen + bezug = haus + wallbox + laden + einspeisu
 (Werte auf W gerundet). Die Tagesbilanz ist die Summe der 5-Minuten-Werte × 5/60 h,
 ausgewertet mit modelle.bilanz_berechnen (Formeln in VERTRAG.md). Den Verbrauch kann man aus
 den Punkten nachrechnen, wenn man wallbox_kw mitzählt (verbrauch = haus + wallbox).
+
+Rechenzeit: Ein Tag kostet einige Millisekunden. Einblicke und Jahresrückblick brauchen bis zu
+24 Monate; deshalb merkt sich die Datenquelle die Bilanz jedes vergangenen Tages (die ändert
+sich nicht mehr), und die Speicher-Rechenkette übernimmt den eben gerechneten Tag.
 """
 import math
 import random
@@ -44,9 +55,23 @@ ANLAGE = Anlage(
     speicher_kwh=10.0,
     hat_wallbox=True,
     inbetriebnahme=date(2025, 4, 23),
+    breitengrad=47.27,
+    laengengrad=9.64,
+)
+ANLAGE_2 = Anlage(
+    id="demo-2",
+    name="Familie Beispiel, Feldkirch",
+    ort="Feldkirch",
+    leistung_kwp=7.2,
+    speicher_kwh=None,
+    hat_wallbox=False,
+    inbetriebnahme=date(2024, 9, 3),
+    breitengrad=47.24,
+    laengengrad=9.60,
 )
 
-# Standort und Dach
+# Standort und Dach von demo-1 (die Simulation rechnet seit jeher mit 47,3° N; die Anlage zeigt
+# die Koordinaten des Ortes). demo-2 siehe _PROFIL_2.
 BREITE = 47.3          # Grad Nord
 LAENGE = 9.64          # Grad Ost
 NEIGUNG = 30.0         # Dachneigung in Grad
@@ -57,11 +82,11 @@ ALBEDO = 0.2           # Rückstrahlung des Bodens
 WIRKUNGSGRAD = 0.88
 WECHSELRICHTER_KW = 10.0
 
-# Speicher (z. B. LUNA2000-10) und Wallbox
+# Speicher (z. B. LUNA2000-10) und Wallbox von demo-1
 SPEICHER_KW = 5.0      # höchste Lade- und Entladeleistung
 SOC_MIN = 10.0
 SOC_MAX = 100.0
-SOC_ANFANG = 30.0      # Startwert der Rechenkette, siehe DemoDatenquelle._soc_beginn
+SOC_ANFANG = 30.0      # Startwert der Rechenkette, siehe DemoDatenquelle._kette
 WIRKUNGSGRAD_LADEN = 0.95
 WIRKUNGSGRAD_ENTLADEN = 0.95
 WALLBOX_KW = 11.0
@@ -138,12 +163,13 @@ def _durchlass(wetter: _Wetter, wolke: float, ortsstunde: float) -> float:
     return 1 - bedeckung * (1 - wolken_durchlass)
 
 
-def _sonne(zeit_utc: datetime, deklination: float, zeitgleichung_min: float) -> tuple[float, float]:
-    """Sonnenhöhe (Sinus) und Azimut (Bogenmaß, von Nord über Ost) für Rankweil."""
+def _sonne(profil: "_Profil", zeit_utc: datetime, deklination: float,
+           zeitgleichung_min: float) -> tuple[float, float]:
+    """Sonnenhöhe (Sinus) und Azimut (Bogenmaß, von Nord über Ost) am Ort der Anlage."""
     stunden = zeit_utc.hour + zeit_utc.minute / 60 + zeit_utc.second / 3600
-    sonnenzeit = stunden + LAENGE / 15 + zeitgleichung_min / 60
+    sonnenzeit = stunden + profil.laenge / 15 + zeitgleichung_min / 60
     stundenwinkel = math.radians(15 * (sonnenzeit - 12))
-    breite = math.radians(BREITE)
+    breite = math.radians(profil.breite)
     sin_hoehe = (math.sin(breite) * math.sin(deklination)
                  + math.cos(breite) * math.cos(deklination) * math.cos(stundenwinkel))
     nord = math.sin(deklination) * math.cos(breite) - math.cos(deklination) * math.sin(breite) * math.cos(stundenwinkel)
@@ -151,7 +177,7 @@ def _sonne(zeit_utc: datetime, deklination: float, zeitgleichung_min: float) -> 
     return sin_hoehe, math.atan2(ost, nord)
 
 
-def _einstrahlung_klar(sin_hoehe: float, azimut: float) -> tuple[float, float]:
+def _einstrahlung_klar(profil: "_Profil", sin_hoehe: float, azimut: float) -> tuple[float, float]:
     """Einstrahlung bei klarem Himmel in W/m²: (auf die Modulebene, waagrecht).
     Direktstrahlung nach Meinel, Luftmasse nach Kasten/Young, Diffuslicht pauschal 10 %."""
     hoehe = math.degrees(math.asin(sin_hoehe))
@@ -159,13 +185,47 @@ def _einstrahlung_klar(sin_hoehe: float, azimut: float) -> tuple[float, float]:
     direkt = 1361 * 0.7 ** (luftmasse ** 0.678)
     diffus = 0.1 * direkt
     waagrecht = direkt * sin_hoehe + diffus
-    neigung = math.radians(NEIGUNG)
+    neigung = math.radians(profil.neigung)
     cos_einfall = (sin_hoehe * math.cos(neigung)
-                   + math.cos(math.asin(sin_hoehe)) * math.sin(neigung) * math.cos(azimut - math.radians(AUSRICHTUNG)))
+                   + math.cos(math.asin(sin_hoehe)) * math.sin(neigung) * math.cos(azimut - math.radians(profil.ausrichtung)))
     modul = (direkt * max(cos_einfall, 0.0)
              + diffus * (1 + math.cos(neigung)) / 2
              + waagrecht * ALBEDO * (1 - math.cos(neigung)) / 2)
     return modul, waagrecht
+
+
+@dataclass(frozen=True)
+class _Sonnentag:
+    """Was für alle Schritte eines Tages gleich ist."""
+    deklination: float
+    zeitgleichung: float     # Minuten
+    temperatur: float        # Monatsmittel der Luft, °C
+
+    @classmethod
+    def fuer(cls, datum: date) -> "_Sonnentag":
+        tag_im_jahr = datum.timetuple().tm_yday
+        deklination = math.radians(23.44 * math.sin(2 * math.pi * (284 + tag_im_jahr) / 365))
+        b = 2 * math.pi * (tag_im_jahr - 81) / 364
+        zeitgleichung = 9.87 * math.sin(2 * b) - 7.53 * math.cos(b) - 1.5 * math.sin(b)
+        return cls(deklination, zeitgleichung, TEMPERATUR[datum.month])
+
+
+def _pv_kw(profil: "_Profil", sonnentag: _Sonnentag, wetter: _Wetter, zeit_utc: datetime,
+           ortsstunde: float, wolke: float) -> float:
+    """PV-Leistung (kW) im Schritt ab `zeit_utc`, Sonnenstand in der Mitte des Schritts."""
+    sin_hoehe, azimut = _sonne(profil, zeit_utc + SCHRITT / 2, sonnentag.deklination, sonnentag.zeitgleichung)
+    if sin_hoehe <= 0.01:
+        return 0.0
+    modul_klar, waagrecht_klar = _einstrahlung_klar(profil, sin_hoehe, azimut)
+    durchlass = _durchlass(wetter, wolke, ortsstunde)
+    # Bei Wolken fehlt die Direktstrahlung, dann bringt die Dachneigung keinen Gewinn mehr
+    direktanteil = min(max((durchlass - 0.3) / 0.7, 0.0), 1.0)
+    modul = wetter.klarheit * durchlass * (direktanteil * modul_klar
+                                           + (1 - direktanteil) * 0.95 * waagrecht_klar)
+    luft = sonnentag.temperatur + 4 * math.sin(math.pi * (ortsstunde - 9) / 12)
+    zelle = luft + 0.03 * modul
+    pv = profil.anlage.leistung_kwp * modul / 1000 * profil.wirkungsgrad * (1 - 0.0037 * (zelle - 25))
+    return min(max(pv, 0.0), profil.wechselrichter_kw)
 
 
 # ---------------------------------------------------------------------------
@@ -185,7 +245,20 @@ def _winteranteil(datum: date) -> float:
     return (1 + math.cos(2 * math.pi * (datum.timetuple().tm_yday - 15) / 365.25)) / 2
 
 
+class _Geraete:
+    """Sammelt Geräteläufe als (Beginn, Ende, kW), Phasen nacheinander."""
+
+    def __init__(self) -> None:
+        self.liste: list[tuple[float, float, float]] = []
+
+    def __call__(self, beginn: float, phasen: list[tuple[float, float]]) -> None:
+        for minuten, kw in phasen:
+            self.liste.append((beginn, beginn + minuten / 60, kw))
+            beginn += minuten / 60
+
+
 def _haushalt(rng: random.Random, datum: date) -> _Haushalt:
+    """demo-1: Paar mit E-Auto, unter der Woche tagsüber außer Haus."""
     winter = _winteranteil(datum)
     wochenende = datum.weekday() >= 5
     if wochenende:
@@ -194,30 +267,56 @@ def _haushalt(rng: random.Random, datum: date) -> _Haushalt:
         spitzen = [(rng.uniform(6.4, 6.9), 0.55, 0.9), (12.3, 0.6, 0.35)]
     spitzen.append((rng.uniform(18.4, 19.2), 1.3, 0.9 + 0.35 * winter))
 
-    geraete: list[tuple[float, float, float]] = []
-
-    def gerät(beginn: float, phasen: list[tuple[float, float]]) -> None:
-        for minuten, kw in phasen:
-            geraete.append((beginn, beginn + minuten / 60, kw))
-            beginn += minuten / 60
-
+    geraet = _Geraete()
     if rng.random() < 0.55:  # Waschmaschine, danach manchmal Trockner
         start = rng.uniform(9.0, 15.0) if wochenende else rng.uniform(8.0, 18.0)
-        gerät(start, [(20, 2.0), (70, 0.25), (10, 0.5)])
+        geraet(start, [(20, 2.0), (70, 0.25), (10, 0.5)])
         if rng.random() < 0.15 + 0.4 * winter:
-            gerät(start + 1.8, [(90, 2.1)])
+            geraet(start + 1.8, [(90, 2.1)])
     if rng.random() < 0.8:   # Geschirrspüler am Abend
-        gerät(rng.uniform(19.5, 21.5), [(25, 1.9), (65, 0.08), (20, 1.9)])
+        geraet(rng.uniform(19.5, 21.5), [(25, 1.9), (65, 0.08), (20, 1.9)])
     if wochenende and rng.random() < 0.5:  # Backofen
-        gerät(rng.choice([11.0, 17.5]), [(15, 2.5), (45, 0.9)])
+        geraet(rng.choice([11.0, 17.5]), [(15, 2.5), (45, 0.9)])
     for _ in range(rng.randint(1, 3)):     # Wasserkocher
-        gerät(rng.uniform(6.5, 21.0), [(5, 2.0)])
+        geraet(rng.uniform(6.5, 21.0), [(5, 2.0)])
 
     wallbox = None
     if rng.random() < (0.15 if wochenende else 0.35):
         beginn = round(rng.uniform(17.25, 19.75) * 12) / 12   # auf 5 Minuten
         wallbox = (beginn, rng.uniform(8.0, 22.0))
-    return _Haushalt(0.18 + 0.05 * winter, tuple(spitzen), tuple(geraete), wallbox)
+    return _Haushalt(0.18 + 0.05 * winter, tuple(spitzen), tuple(geraet.liste), wallbox)
+
+
+def _haushalt_2(rng: random.Random, datum: date) -> _Haushalt:
+    """demo-2: Familie mit zwei Kindern, ein Elternteil im Homeoffice, kein E-Auto, etwa
+    4.500 kWh im Jahr. Unter der Woche Computer und ein kleines Mittagessen, der Großteil fällt
+    aber am Abend an (Kochen, Licht, Fernsehen, Geschirrspüler, oft auch die Wäsche)."""
+    winter = _winteranteil(datum)
+    wochenende = datum.weekday() >= 5
+    if wochenende:
+        spitzen = [(rng.uniform(8.3, 9.3), 0.9, 1.0), (rng.uniform(12.0, 12.6), 0.7, 1.2)]
+    else:
+        spitzen = [(rng.uniform(6.2, 6.6), 0.5, 0.8), (rng.uniform(12.0, 12.4), 0.4, 0.6)]
+    spitzen.append((rng.uniform(18.8, 19.4), 1.5, 0.9 + 0.35 * winter))   # Kochen, Licht, Fernsehen
+
+    geraet = _Geraete()
+    if not wochenende:                      # Homeoffice: Computer und Bildschirme
+        geraet(rng.uniform(7.8, 8.4), [(rng.uniform(480, 540), 0.1)])
+    if rng.random() < 0.55:                 # Waschmaschine, danach manchmal Trockner
+        start = rng.uniform(8.5, 11.5) if rng.random() < 0.4 else rng.uniform(17.0, 20.5)
+        geraet(start, [(20, 2.0), (80, 0.2), (10, 0.5)])
+        if rng.random() < 0.15 + 0.4 * winter:
+            geraet(start + 1.9, [(100, 2.0)])
+    if rng.random() < 0.85:                 # Geschirrspüler, meist nach dem Abendessen
+        start = rng.uniform(13.0, 14.0) if rng.random() < 0.2 else rng.uniform(19.8, 21.5)
+        geraet(start, [(25, 1.9), (70, 0.08), (20, 1.9)])
+    if rng.random() < (0.5 if wochenende else 0.15):   # Backofen
+        geraet(rng.choice([11.2, 17.6]), [(15, 2.5), (45, 0.9)])
+    if rng.random() < 0.25:                 # Staubsauger
+        geraet(rng.uniform(9.0, 17.0), [(25, 1.4)])
+    for _ in range(rng.randint(1, 3)):      # Wasserkocher
+        geraet(rng.uniform(6.2, 21.5), [(5, 2.0)])
+    return _Haushalt(0.15 + 0.05 * winter, tuple(spitzen), tuple(geraet.liste), None)
 
 
 def _hauslast(haushalt: _Haushalt, ortsstunde: float, rauschen: float) -> float:
@@ -229,6 +328,33 @@ def _hauslast(haushalt: _Haushalt, ortsstunde: float, rauschen: float) -> float:
         if beginn <= ortsstunde < ende:
             last += kw
     return max(last, 0.05)
+
+
+# ---------------------------------------------------------------------------
+# Anlagenprofile
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class _Profil:
+    """Alles, was eine Demo-Anlage für die Simulation ausmacht."""
+    anlage: Anlage
+    breite: float                 # Grad Nord (Sonnenstand)
+    laenge: float                 # Grad Ost
+    neigung: float                # Dachneigung in Grad
+    ausrichtung: float            # Azimut der Module in Grad (180 = Süd)
+    wirkungsgrad: float           # Verluste von Modul bis Netzanschluss
+    wechselrichter_kw: float
+    haushalt: Callable[[random.Random, date], _Haushalt]
+    wetter_saat: str              # Startwert-Teil des Wetters: gleicher Wert = gleiches Wetter
+    meldung_praefix: str          # Anfang der Meldungs-IDs
+
+
+_PROFIL_1 = _Profil(ANLAGE, BREITE, LAENGE, NEIGUNG, AUSRICHTUNG, WIRKUNGSGRAD, WECHSELRICHTER_KW,
+                    _haushalt, wetter_saat="demo-1", meldung_praefix="demo")
+# Südwestdach mit 25°, Wechselrichter 6 kW (bei 7,2 kWp kappt er an klaren Sommermittagen etwas).
+_PROFIL_2 = _Profil(ANLAGE_2, 47.24, 9.60, 25.0, 215.0, 0.87, 6.0,
+                    _haushalt_2, wetter_saat="demo-1", meldung_praefix="demo-2")
+PROFILE = {p.anlage.id: p for p in (_PROFIL_1, _PROFIL_2)}
 
 
 # ---------------------------------------------------------------------------
@@ -245,7 +371,7 @@ class _Schritt:
     entladen: float
     bezug: float
     einspeisung: float
-    soc: float              # am Ende des Schritts
+    soc: float | None       # am Ende des Schritts; None ohne Speicher
 
 
 def _schrittzeiten(datum: date) -> list[datetime]:
@@ -259,20 +385,16 @@ def _schrittzeiten(datum: date) -> list[datetime]:
     return zeiten
 
 
-def _simulieren(datum: date, soc: float) -> list[_Schritt]:
-    """Ganzer Tag in 5-Minuten-Schritten, beginnend mit Speicherstand `soc` um Mitternacht.
-    Rein vom Datum abhängig: gleiche Eingaben ergeben gleiche Werte."""
-    rng_wetter = random.Random(f"{ANLAGE.id}|{datum.isoformat()}|wetter")
-    rng_haus = random.Random(f"{ANLAGE.id}|{datum.isoformat()}|haus")
+def _simulieren(profil: _Profil, datum: date, soc: float) -> list[_Schritt]:
+    """Ganzer Tag einer Anlage mit Speicher (und Wallbox) in 5-Minuten-Schritten, beginnend mit
+    Speicherstand `soc` um Mitternacht. Rein vom Datum abhängig: gleiche Eingaben, gleiche Werte."""
+    anlage = profil.anlage
+    rng_wetter = random.Random(f"{profil.wetter_saat}|{datum.isoformat()}|wetter")
+    rng_haus = random.Random(f"{anlage.id}|{datum.isoformat()}|haus")
     wetter = _wetter(rng_wetter, datum)
-    haushalt = _haushalt(rng_haus, datum)
-
-    tag_im_jahr = datum.timetuple().tm_yday
-    deklination = math.radians(23.44 * math.sin(2 * math.pi * (284 + tag_im_jahr) / 365))
-    b = 2 * math.pi * (tag_im_jahr - 81) / 364
-    zeitgleichung = 9.87 * math.sin(2 * b) - 7.53 * math.cos(b) - 1.5 * math.sin(b)
-    temperatur = TEMPERATUR[datum.month]
-    kapazitaet = ANLAGE.speicher_kwh or 0.0
+    haushalt = profil.haushalt(rng_haus, datum)
+    sonnentag = _Sonnentag.fuer(datum)
+    kapazitaet = anlage.speicher_kwh or 0.0
 
     wolke = rng_wetter.gauss(0, 1)
     wallbox_rest = haushalt.wallbox[1] if haushalt.wallbox else 0.0
@@ -283,21 +405,7 @@ def _simulieren(datum: date, soc: float) -> list[_Schritt]:
         ortsstunde = zeit.hour + zeit.minute / 60
         wolke = WOLKEN_ERINNERUNG * wolke + math.sqrt(1 - WOLKEN_ERINNERUNG ** 2) * rng_wetter.gauss(0, 1)
         rauschen = rng_haus.uniform(-0.03, 0.03)
-
-        # PV: Sonnenstand in der Mitte des Schritts
-        pv = 0.0
-        sin_hoehe, azimut = _sonne(zeit_utc + SCHRITT / 2, deklination, zeitgleichung)
-        if sin_hoehe > 0.01:
-            modul_klar, waagrecht_klar = _einstrahlung_klar(sin_hoehe, azimut)
-            durchlass = _durchlass(wetter, wolke, ortsstunde)
-            # Bei Wolken fehlt die Direktstrahlung, dann bringt die Dachneigung keinen Gewinn mehr
-            direktanteil = min(max((durchlass - 0.3) / 0.7, 0.0), 1.0)
-            modul = wetter.klarheit * durchlass * (direktanteil * modul_klar
-                                                   + (1 - direktanteil) * 0.95 * waagrecht_klar)
-            luft = temperatur + 4 * math.sin(math.pi * (ortsstunde - 9) / 12)
-            zelle = luft + 0.03 * modul
-            pv = ANLAGE.leistung_kwp * modul / 1000 * WIRKUNGSGRAD * (1 - 0.0037 * (zelle - 25))
-            pv = min(max(pv, 0.0), WECHSELRICHTER_KW)
+        pv = _pv_kw(profil, sonnentag, wetter, zeit_utc, ortsstunde, wolke)
 
         haus = _hauslast(haushalt, ortsstunde, rauschen)
         wallbox = 0.0
@@ -336,6 +444,35 @@ def _simulieren(datum: date, soc: float) -> list[_Schritt]:
     return schritte
 
 
+def _simulieren_ohne_speicher(profil: _Profil, datum: date) -> list[_Schritt]:
+    """Ganzer Tag einer Anlage ohne Speicher und ohne Wallbox: Jeder Tag steht für sich (keine
+    Rechenkette). Was die Sonne mehr liefert, als das Haus braucht, geht ins Netz, der Rest kommt
+    aus dem Netz. Bezug und Einspeisung aus den gerundeten Werten, damit die Bilanz je Schritt aufgeht."""
+    anlage = profil.anlage
+    rng_wetter = random.Random(f"{profil.wetter_saat}|{datum.isoformat()}|wetter")
+    rng_haus = random.Random(f"{anlage.id}|{datum.isoformat()}|haus")
+    wetter = _wetter(rng_wetter, datum)
+    haushalt = profil.haushalt(rng_haus, datum)
+    sonnentag = _Sonnentag.fuer(datum)
+
+    wolke = rng_wetter.gauss(0, 1)
+    schritte = []
+    for zeit_utc in _schrittzeiten(datum):
+        zeit = zeit_utc.astimezone(ZEITZONE)
+        ortsstunde = zeit.hour + zeit.minute / 60
+        wolke = WOLKEN_ERINNERUNG * wolke + math.sqrt(1 - WOLKEN_ERINNERUNG ** 2) * rng_wetter.gauss(0, 1)
+        rauschen = rng_haus.uniform(-0.04, 0.04)
+        pv = round(_pv_kw(profil, sonnentag, wetter, zeit_utc, ortsstunde, wolke), 3)
+        haus = round(_hauslast(haushalt, ortsstunde, rauschen), 3)
+        schritte.append(_Schritt(
+            zeit=zeit, pv=pv, haus=haus, wallbox=0.0, laden=0.0, entladen=0.0,
+            bezug=round(max(haus - pv, 0.0), 3),
+            einspeisung=round(max(pv - haus, 0.0), 3),
+            soc=None,
+        ))
+    return schritte
+
+
 def _bilanz(datum: date, schritte: list[_Schritt]) -> Tagesbilanz:
     dt = STUNDEN_JE_SCHRITT
     return bilanz_berechnen(
@@ -365,25 +502,27 @@ def _folgemonat(jahr: int, monat: int) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 class DemoDatenquelle:
-    """Datenquelle mit erfundenen, reproduzierbaren Werten für die Anlage "demo-1".
+    """Datenquelle mit erfundenen, reproduzierbaren Werten für die Anlagen "demo-1" und "demo-2".
 
     `jetzt` liefert die aktuelle Zeit (für Tests einstellbar), Standard: config.jetzt().
     """
 
     def __init__(self, jetzt: Callable[[], datetime] | None = None) -> None:
         self._jetzt_quelle = jetzt or (lambda: config.jetzt())
-        # SoC um Mitternacht je Tag, getrennt nach Rechenkette (siehe _soc_beginn)
-        self._ketten: dict[date, dict[date, float]] = {}
+        # SoC um Mitternacht je Tag, getrennt nach Anlage und Rechenkette (siehe _kette)
+        self._ketten: dict[tuple[str, date], dict[date, float]] = {}
+        # Bilanz vergangener Tage (ändert sich nicht mehr): (Anlage, Datum) -> Tagesbilanz
+        self._bilanzen: dict[tuple[str, date], Tagesbilanz] = {}
 
     # --- Protokoll Datenquelle -------------------------------------------------
 
     async def anlagen(self) -> list[Anlage]:
-        return [ANLAGE]
+        return [p.anlage for p in PROFILE.values()]
 
     async def live(self, anlage_id: str) -> LiveWerte:
-        self._pruefen(anlage_id)
+        profil = self._profil(anlage_id)
         jetzt = self._jetzt()
-        schritte = self._tag_bis_jetzt(jetzt.date(), jetzt)
+        schritte = self._tag_bis_jetzt(profil, jetzt.date(), jetzt)
         if not schritte:  # nur vor der Inbetriebnahme
             return LiveWerte(zeitpunkt=jetzt, pv_kw=0, haus_kw=0, netz_bezug_kw=0, netz_einspeisung_kw=0,
                              speicher_laden_kw=0, speicher_entladen_kw=0, speicher_soc=None,
@@ -398,43 +537,47 @@ class DemoDatenquelle:
             speicher_laden_kw=s.laden,
             speicher_entladen_kw=s.entladen,
             speicher_soc=s.soc,
-            wallbox_kw=s.wallbox,
+            wallbox_kw=s.wallbox if profil.anlage.hat_wallbox else None,
             veraltet=False,
         )
 
     async def tag(self, anlage_id: str, datum: date) -> Tagesverlauf:
-        self._pruefen(anlage_id)
+        profil = self._profil(anlage_id)
         jetzt = self._jetzt()
         if datum > jetzt.date():
             raise ValueError(f"Datum {datum} liegt in der Zukunft")
-        schritte = self._tag_bis_jetzt(datum, jetzt)
+        schritte = self._tag_bis_jetzt(profil, datum, jetzt)
+        wallbox = profil.anlage.hat_wallbox
         punkte = [
             Zeitpunkt(zeit=s.zeit, pv_kw=s.pv, haus_kw=s.haus, netz_bezug_kw=s.bezug,
                       netz_einspeisung_kw=s.einspeisung, speicher_soc=s.soc,
-                      wallbox_kw=s.wallbox)
+                      wallbox_kw=s.wallbox if wallbox else None)
             for s in schritte
         ]
-        return Tagesverlauf(datum=datum, punkte=punkte, bilanz=_bilanz(datum, schritte))
+        bilanz = _bilanz(datum, schritte)
+        if schritte and datum < jetzt.date():
+            self._bilanzen[(anlage_id, datum)] = bilanz
+        return Tagesverlauf(datum=datum, punkte=punkte, bilanz=bilanz)
 
     async def monat(self, anlage_id: str, jahr: int, monat: int) -> Monatsverlauf:
-        self._pruefen(anlage_id)
+        profil = self._profil(anlage_id)
         jetzt = self._jetzt()
         erster = date(jahr, monat, 1)  # ValueError bei ungültigem Monat
         if erster > jetzt.date():
             raise ValueError(f"Monat {jahr}-{monat:02d} liegt in der Zukunft")
         letzter = min(date(*_folgemonat(jahr, monat), 1) - timedelta(days=1), jetzt.date())
         tage = []
-        tag = max(erster, ANLAGE.inbetriebnahme)
+        tag = max(erster, profil.anlage.inbetriebnahme)
         while tag <= letzter:
-            tage.append(_bilanz(tag, self._tag_bis_jetzt(tag, jetzt)))
+            tage.append(self._tagesbilanz(profil, tag, jetzt))
             tag += timedelta(days=1)
         return Monatsverlauf(jahr=jahr, monat=monat, tage=tage, summe=bilanz_summe(erster, tage))
 
     async def meldungen(self, anlage_id: str) -> list[Meldung]:
-        self._pruefen(anlage_id)
+        profil = self._profil(anlage_id)
         jetzt = self._jetzt()
-        meldungen = [self._meldung_update(jetzt), self._meldung_verbindung(jetzt)]
-        warnung = self._meldung_warnung(jetzt)
+        meldungen = [self._meldung_update(profil, jetzt), self._meldung_verbindung(profil, jetzt)]
+        warnung = self._meldung_warnung(profil, jetzt)
         if warnung:
             meldungen.append(warnung)
         return sorted(meldungen, key=lambda m: m.zeit, reverse=True)
@@ -445,21 +588,42 @@ class DemoDatenquelle:
         return self._jetzt_quelle().astimezone(ZEITZONE)
 
     @staticmethod
-    def _pruefen(anlage_id: str) -> None:
-        if anlage_id != ANLAGE.id:
-            raise KeyError(anlage_id)
+    def _profil(anlage_id: str) -> _Profil:
+        try:
+            return PROFILE[anlage_id]
+        except KeyError:
+            raise KeyError(anlage_id) from None
 
-    def _tag_bis_jetzt(self, datum: date, jetzt: datetime) -> list[_Schritt]:
+    def _tagesbilanz(self, profil: _Profil, datum: date, jetzt: datetime) -> Tagesbilanz:
+        """Bilanz eines Tages; vergangene Tage aus dem Gedächtnis, heute bis jetzt."""
+        schluessel = (profil.anlage.id, datum)
+        if datum < jetzt.date() and schluessel in self._bilanzen:
+            return self._bilanzen[schluessel]
+        bilanz = _bilanz(datum, self._tag_bis_jetzt(profil, datum, jetzt))
+        if datum < jetzt.date() and datum >= profil.anlage.inbetriebnahme:
+            self._bilanzen[schluessel] = bilanz
+        return bilanz
+
+    def _tag_bis_jetzt(self, profil: _Profil, datum: date, jetzt: datetime) -> list[_Schritt]:
         """Schritte des Tages; heute nur bis jetzt, vor der Inbetriebnahme keine."""
-        if datum < ANLAGE.inbetriebnahme or datum > jetzt.date():
+        if datum < profil.anlage.inbetriebnahme or datum > jetzt.date():
             return []
-        schritte = _simulieren(datum, self._soc_beginn(datum))
+        schritte = self._ganzer_tag(profil, datum)
         if datum == jetzt.date():
             schritte = [s for s in schritte if _utc(s.zeit) <= _utc(jetzt)]
         return schritte
 
-    def _soc_beginn(self, datum: date) -> float:
-        """Speicherstand um Mitternacht vor `datum`.
+    def _ganzer_tag(self, profil: _Profil, datum: date) -> list[_Schritt]:
+        if not profil.anlage.speicher_kwh:
+            return _simulieren_ohne_speicher(profil, datum)
+        kette = self._kette(profil, datum)
+        schritte = _simulieren(profil, datum, kette[datum])
+        # Derselbe Tag mit demselben Anfangswert: Die Kette muss ihn nicht noch einmal rechnen.
+        kette.setdefault(datum + timedelta(days=1), schritte[-1].soc)
+        return schritte
+
+    def _kette(self, profil: _Profil, datum: date) -> dict[date, float]:
+        """Rechenkette mit dem Speicherstand um Mitternacht, mindestens bis `datum`.
 
         Damit der SoC über Mitternacht stetig ist, wird Tag für Tag vorwärts gerechnet,
         beginnend am 1. des Vormonats mit SOC_ANFANG. Alle Tage eines Monats hängen so an
@@ -468,15 +632,15 @@ class DemoDatenquelle:
         vergessen), passen die Ketten am Übergang zusammen.
         """
         anker = date(*_vormonat(datum.year, datum.month), 1)
-        anker = max(anker, ANLAGE.inbetriebnahme)
-        kette = self._ketten.setdefault(anker, {anker: SOC_ANFANG})
+        anker = max(anker, profil.anlage.inbetriebnahme)
+        kette = self._ketten.setdefault((profil.anlage.id, anker), {anker: SOC_ANFANG})
         tag = max(kette)
         while tag < datum:
-            kette[tag + timedelta(days=1)] = _simulieren(tag, kette[tag])[-1].soc
+            kette[tag + timedelta(days=1)] = _simulieren(profil, tag, kette[tag])[-1].soc
             tag += timedelta(days=1)
-        return kette[datum]
+        return kette
 
-    def _meldung_update(self, jetzt: datetime) -> Meldung:
+    def _meldung_update(self, profil: _Profil, jetzt: datetime) -> Meldung:
         """Erledigte Info: Software-Update, jeweils am ersten Mittwoch des Quartals um 2:14 Uhr."""
         jahr, monat = jetzt.year, jetzt.month - (jetzt.month - 1) % 3
         zeit = datetime.combine(_erster_mittwoch(jahr, monat), time(2, 14), tzinfo=ZEITZONE)
@@ -484,7 +648,7 @@ class DemoDatenquelle:
             jahr, monat = (jahr - 1, 10) if monat == 1 else (jahr, monat - 3)
             zeit = datetime.combine(_erster_mittwoch(jahr, monat), time(2, 14), tzinfo=ZEITZONE)
         return Meldung(
-            id=f"demo-update-{zeit.date().isoformat()}",
+            id=f"{profil.meldung_praefix}-update-{zeit.date().isoformat()}",
             zeit=zeit,
             stufe="info",
             titel="Software-Update installiert",
@@ -493,11 +657,11 @@ class DemoDatenquelle:
             erledigt=True,
         )
 
-    def _meldung_verbindung(self, jetzt: datetime) -> Meldung:
+    def _meldung_verbindung(self, profil: _Profil, jetzt: datetime) -> Meldung:
         """Erledigte Störung: Verbindung kurz unterbrochen, einmal im Monat."""
         jahr, monat = jetzt.year, jetzt.month
         for _ in range(2):
-            rng = random.Random(f"{ANLAGE.id}|{jahr}-{monat:02d}|verbindung")
+            rng = random.Random(f"{profil.anlage.id}|{jahr}-{monat:02d}|verbindung")
             beginn = datetime.combine(date(jahr, monat, rng.randint(3, 25)),
                                       time(rng.randint(8, 19), rng.choice((5, 20, 35, 50))), tzinfo=ZEITZONE)
             ende = beginn + timedelta(minutes=rng.choice((25, 40, 55, 70)))
@@ -505,7 +669,7 @@ class DemoDatenquelle:
                 break
             jahr, monat = _vormonat(jahr, monat)
         return Meldung(
-            id=f"demo-verbindung-{beginn.date().isoformat()}",
+            id=f"{profil.meldung_praefix}-verbindung-{beginn.date().isoformat()}",
             zeit=beginn,
             stufe="stoerung",
             titel="Verbindung kurz unterbrochen",
@@ -515,12 +679,12 @@ class DemoDatenquelle:
             erledigt=True,
         )
 
-    def _meldung_warnung(self, jetzt: datetime) -> Meldung | None:
+    def _meldung_warnung(self, profil: _Profil, jetzt: datetime) -> Meldung | None:
         """Offene Warnung, nur an manchen Tagen (abhängig vom Wetter des Tages)."""
         heute = jetzt.date()
-        if heute < ANLAGE.inbetriebnahme:
+        if heute < profil.anlage.inbetriebnahme:
             return None
-        wetter = _wetter(random.Random(f"{ANLAGE.id}|{heute.isoformat()}|wetter"), heute)
+        wetter = _wetter(random.Random(f"{profil.wetter_saat}|{heute.isoformat()}|wetter"), heute)
         sommer = 4 <= heute.month <= 9
         if sommer and wetter.art == "klar":
             zeit = datetime.combine(heute, time(12, 40), tzinfo=ZEITZONE)
@@ -538,5 +702,5 @@ class DemoDatenquelle:
             return None
         if zeit > jetzt:
             return None
-        return Meldung(id=f"demo-warnung-{heute.isoformat()}", zeit=zeit, stufe="warnung",
+        return Meldung(id=f"{profil.meldung_praefix}-warnung-{heute.isoformat()}", zeit=zeit, stufe="warnung",
                        titel=titel, text=text, erledigt=False)

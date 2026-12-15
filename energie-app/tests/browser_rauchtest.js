@@ -1,7 +1,10 @@
 // Rauchtest der PWA im Browser, aufgerufen von test_frontend_browser.py (Node-Weg, wenn das Python-Paket
 // playwright fehlt):  node tests/browser_rauchtest.js http://127.0.0.1:<port>
-// Ablauf wie dort: Login demo/demo, alle vier Ansichten, Abmelden. Ausgabe JSON auf stdout:
-//   {ereignisse: [{art, phase, text, url, status}], ansichten: {name: Überschrift}, sichtbare_fehler: [...]}
+// Ablauf wie dort: Login demo/demo, Live-Szene und Einblicke, Jahresrückblick (weiterblättern, schließen,
+// Zurück-Taste), Wechsel zur Anlage demo-2 (Speicher-Potenzial) und zurück, alle vier Ansichten, Abmelden.
+// Ausgabe JSON auf stdout:
+//   {ereignisse: [{art, phase, text, url, status}], ansichten: {name: Überschrift}, sichtbare_fehler: [...],
+//    szene: {...}, einblicke: {...}, rueckblick: {...}, anlagenwechsel: {...}}
 // Exit 0: durchgelaufen (bewertet wird in Python), 2: Chromium startet nicht (Test wird übersprungen).
 'use strict';
 const { chromium } = require('playwright');
@@ -13,13 +16,37 @@ const FEHLER_BANNER = ['#live-fehler', '#tag-fehler', '#monat-fehler', '#meldung
 function bereit(ansicht) {
   const text = (sel) => (document.querySelector(sel)?.textContent || '').trim();
   const sichtbar = (sel) => { const e = document.querySelector(sel); return !!e && !e.hidden; };
-  const grafik = (name) => document.querySelectorAll(`#${name}-kpis .kpi`).length > 0
+  const grafik = (name) => document.querySelectorAll(`#${name}-kpis .kpi:not(.skelett-kachel)`).length > 0
     && (!!document.querySelector(`#${name}-diagramm svg`) || sichtbar(`#${name}-leer`) || sichtbar(`#${name}-fehler`));
-  if (ansicht === 'live') return !/werden geladen/.test(text('#live-titel'));
+  if (ansicht === 'live') return !/werden geladen/.test(text('#live-titel')) && !document.querySelector('#live-szene.laedt');
   if (ansicht === 'heute') return grafik('tag');
   if (ansicht === 'monat') return grafik('monat');
   return !/geladen/.test(text('#meldungen-status')) || sichtbar('#meldungen-fehler');
 }
+
+// Szene und Einblicke der Live-Ansicht (gleiche Abfrage wie LIVE_INFO in test_frontend_browser.py)
+function liveInfo() {
+  const c = document.querySelector('#live-szene');
+  const bereich = document.querySelector('#einblicke-bereich');
+  return {
+    szene: {
+      role: c?.getAttribute('role') || '',
+      label: c?.getAttribute('aria-label') || '',
+      gebaut: !!c?.querySelector('.szene'),
+      hoehe: Math.round(c?.getBoundingClientRect().height || 0),
+    },
+    einblicke: {
+      sichtbar: !!bereich && !bereich.hidden,
+      titel: (document.querySelector('#einblicke-titel')?.textContent || '').trim(),
+      karten: document.querySelectorAll('#einblicke .eb-karte, #einblicke .eb-kachel').length,
+      speicher_potenzial: !!document.querySelector('#einblicke .eb-speicher'),
+    },
+    anlage: (document.querySelector('#anlage-name')?.textContent || '').trim(),
+    solarjahr: !!document.querySelector('#solarjahr') && !document.querySelector('#solarjahr').hidden,
+  };
+}
+
+const folie = (seite) => seite.getAttribute('.rb-rahmen', 'data-folie');
 
 async function main(basis) {
   let browser;
@@ -50,6 +77,55 @@ async function main(basis) {
     phase = 'angemeldet';
     await seite.click('#login-knopf');
     await seite.waitForSelector('#app:not([hidden])');
+
+    // Live: Szene als Held, Einblicke darunter
+    await seite.waitForFunction(bereit, 'live');
+    await seite.waitForSelector('#einblicke-bereich:not([hidden]) .eb-karte');
+    const live = await seite.evaluate(liveInfo);
+    ergebnis.szene = live.szene;
+    ergebnis.einblicke = { ...live.einblicke, anlage: live.anlage };
+
+    // Jahresrückblick: öffnen, weiterblättern, schließen; dann Zurück-Taste
+    ergebnis.rueckblick = { angeboten: live.solarjahr, folien: [] };
+    if (live.solarjahr) {
+      phase = 'rueckblick';
+      await seite.click('#solarjahr');
+      await seite.waitForSelector('.rb[role="dialog"] .rb-rahmen[data-folie]');
+      ergebnis.rueckblick.folien.push(await folie(seite));
+      for (let i = 0; i < 3; i++) {
+        const vorher = await folie(seite);
+        await seite.click('.rb-zone--weiter');
+        await seite.waitForFunction((v) => document.querySelector('.rb-rahmen')?.dataset.folie !== v, vorher);
+        ergebnis.rueckblick.folien.push(await folie(seite));
+      }
+      await seite.click('button[aria-label="Rückblick schließen"]');
+      await seite.waitForSelector('.rb', { state: 'detached' });
+      ergebnis.rueckblick.geschlossen = true;
+      ergebnis.rueckblick.fokus = await seite.evaluate(() => document.activeElement?.id || '');
+      await seite.click('#solarjahr');
+      await seite.waitForSelector('.rb[role="dialog"] .rb-rahmen[data-folie]');
+      await seite.goBack();
+      await seite.waitForSelector('.rb', { state: 'detached' });
+      ergebnis.rueckblick.zurueck_schliesst = await seite.evaluate(() => !document.querySelector('#ansicht-live').hidden);
+      phase = 'angemeldet';
+    }
+
+    // Anlagenwechsel: demo-2 hat weder Speicher noch Wallbox → Karte „Speicher-Potenzial“
+    await seite.click('.anlage-chip[data-anlage="demo-2"]');
+    await seite.waitForSelector('.anlage-chip[data-anlage="demo-2"][aria-checked="true"]');
+    await seite.waitForFunction(bereit, 'live');
+    await seite.waitForSelector('#einblicke .eb-speicher');
+    const zwei = await seite.evaluate(liveInfo);
+    await seite.click('.anlage-chip[data-anlage="demo-1"]');
+    await seite.waitForSelector('.anlage-chip[data-anlage="demo-1"][aria-checked="true"]');
+    await seite.waitForFunction(bereit, 'live');
+    await seite.waitForSelector('#einblicke-bereich:not([hidden]) .eb-karte');
+    const eins = await seite.evaluate(liveInfo);
+    ergebnis.anlagenwechsel = {
+      demo2: { anlage: zwei.anlage, speicher_potenzial: zwei.einblicke.speicher_potenzial, szene: zwei.szene.gebaut },
+      demo1: { anlage: eins.anlage, speicher_potenzial: eins.einblicke.speicher_potenzial, szene: eins.szene.gebaut },
+    };
+
     for (const ansicht of ANSICHTEN) {
       await seite.click(`.tab[data-ansicht="${ansicht}"]`);
       await seite.waitForSelector(`#ansicht-${ansicht}:not([hidden])`);

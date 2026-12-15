@@ -1,0 +1,588 @@
+/* FIX PV Energie-App – „Ihr Solarjahr" als Story (Modul Rückblick)
+   Eigenes Farbschema (unabhängig von Hell/Dunkel): Tageszeiten über Vorarlberger Bergen,
+   Markengrün #57B33E, Sonnengold. Alle Klassen mit Präfix rb-, keine url()-Bilder (CSP img-src 'self').
+   Größen relativ zum Story-Rahmen (Container-Einheiten cqw/cqh), damit jede Folie auf jedem
+   Handy gleich komponiert ist; davor jeweils ein px-Wert für Browser ohne Container-Einheiten. */
+
+/* Farben, die beim Folienwechsel weich überblenden (Chrome, Safari ≥ 16.4, Firefox ≥ 128; sonst springen sie). */
+@property --rb-h1 { syntax: '<color>'; inherits: true; initial-value: #041019; }
+@property --rb-h2 { syntax: '<color>'; inherits: true; initial-value: #0D2E36; }
+@property --rb-h3 { syntax: '<color>'; inherits: true; initial-value: #D98C4E; }
+@property --rb-sa { syntax: '<color>'; inherits: true; initial-value: #FFE3A8; }
+@property --rb-sb { syntax: '<color>'; inherits: true; initial-value: #FF9446; }
+@property --rb-glanz { syntax: '<color>'; inherits: true; initial-value: rgb(255 140 60 / .6); }
+@property --rb-glanz2 { syntax: '<color>'; inherits: true; initial-value: rgb(255 120 50 / .28); }
+@property --rb-h3-pos { syntax: '<percentage>'; inherits: true; initial-value: 82%; }
+
+html.rb-offen, html.rb-offen body { overflow: hidden; }
+
+/* ------------------------------------------------------------ Dialog und Rahmen */
+.rb {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center;
+  background: #010604;
+  color: #fff;
+  font-family: var(--schrift, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+  font-size: 16px; line-height: 1.4;
+  color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  animation: rb-auf .32s ease-out both;
+}
+.rb:focus { outline: none; }
+.rb--zu { animation: rb-zu .24s ease-in both; pointer-events: none; }
+@keyframes rb-auf { from { opacity: 0; } }
+@keyframes rb-zu { to { opacity: 0; } }
+
+.rb-rahmen {
+  --rb-kopf-h: calc(env(safe-area-inset-top, 0px) + 66px);
+  --rb-h1: #041019; --rb-h2: #0D2E36; --rb-h3: #D98C4E;
+  --rb-b1: #24434A; --rb-b2: #142F2B; --rb-b3: #0B211A; --rb-schnee: #E9C8B4;
+  --rb-sterne: .55; --rb-land-y: 0px; --rb-h3-pos: 82%;
+  position: relative; overflow: hidden; isolation: isolate;
+  width: 100%; height: 100%;
+  container: rb / size;
+  touch-action: none;
+  background: linear-gradient(180deg, var(--rb-h1) 0%, var(--rb-h2) 52%, var(--rb-h3) var(--rb-h3-pos), var(--rb-h3) 100%);
+  transition: --rb-h1 1.3s ease, --rb-h2 1.3s ease, --rb-h3 1.3s ease, --rb-h3-pos 1.3s ease,
+    --rb-sa 1.3s ease, --rb-sb 1.3s ease, --rb-glanz 1.3s ease, --rb-glanz2 1.3s ease;
+  animation: rb-rahmen-auf .5s cubic-bezier(.2, .8, .2, 1) both;
+}
+@keyframes rb-rahmen-auf { from { transform: scale(.97); } }
+@media (min-width: 640px) and (min-height: 560px) {
+  .rb { background: radial-gradient(110% 70% at 50% 110%, #0E3522 0%, #020805 62%); }
+  .rb-rahmen {
+    width: auto; height: min(calc(100% - 48px), 940px); aspect-ratio: 9 / 17; max-width: calc(100% - 48px);
+    border-radius: 28px; box-shadow: 0 30px 90px rgb(0 0 0 / .6), 0 0 0 1px rgb(255 255 255 / .07);
+    --rb-kopf-h: 66px;
+  }
+}
+
+/* Tageszeiten: Himmel (h1 oben, h2 Mitte, h3 Horizont), Berge (b1 fern … b3 nah), Sonne */
+.rb-rahmen[data-zeit="morgen"] {
+  --rb-h1: #041019; --rb-h2: #0D2E36; --rb-h3: #D98C4E;
+  --rb-b1: #24434A; --rb-b2: #142F2B; --rb-b3: #0B211A; --rb-schnee: #E9C8B4;
+  --rb-sa: #FFE3A8; --rb-sb: #FF9446; --rb-glanz: rgb(255 140 60 / .6); --rb-glanz2: rgb(255 120 50 / .3);
+  --rb-sterne: .5; --rb-hof: rgb(5 18 27 / .92);
+}
+.rb-rahmen[data-zeit="vormittag"] {
+  --rb-h1: #05202E; --rb-h2: #0D4D57; --rb-h3: #F1C36F;
+  --rb-b1: #2F5E63; --rb-b2: #1B4C38; --rb-b3: #22602F; --rb-schnee: #F4F1EA;
+  --rb-sa: #FFF4C9; --rb-sb: #FFC24A; --rb-glanz: rgb(255 200 90 / .55); --rb-glanz2: rgb(255 190 80 / .22);
+  --rb-sterne: 0;
+}
+.rb-rahmen[data-zeit="mittag"] {
+  --rb-h1: #03243C; --rb-h2: #074A69; --rb-h3: #62B0CA; --rb-h3-pos: 92%;
+  --rb-b1: #2B5F73; --rb-b2: #1F6040; --rb-b3: #348A2E; --rb-schnee: #FFFFFF;
+  --rb-sa: #FFF8D6; --rb-sb: #FFCF3A; --rb-glanz: rgb(255 228 130 / .6); --rb-glanz2: rgb(255 214 110 / .24);
+  --rb-sterne: 0;
+}
+.rb-rahmen[data-zeit="nachmittag"] {
+  --rb-h1: #04283A; --rb-h2: #0D5A69; --rb-h3: #6FAE8B; --rb-h3-pos: 92%;
+  --rb-b1: #2D6070; --rb-b2: #1D5C3E; --rb-b3: #327F2D; --rb-schnee: #FFFFFF;
+  --rb-sa: #FFF6CF; --rb-sb: #FFC83A; --rb-glanz: rgb(255 214 110 / .6); --rb-glanz2: rgb(255 200 90 / .2);
+  --rb-sterne: 0;
+}
+.rb-rahmen[data-zeit="spaet"] {
+  --rb-h1: #072635; --rb-h2: #1A5059; --rb-h3: #F0CB76; --rb-h3-pos: 90%;
+  --rb-b1: #355F66; --rb-b2: #214F39; --rb-b3: #2A6A2C; --rb-schnee: #F7EBD8;
+  --rb-sa: #FFEDB5; --rb-sb: #FFB238; --rb-glanz: rgb(255 190 80 / .6); --rb-glanz2: rgb(255 170 60 / .24);
+  --rb-sterne: 0;
+}
+.rb-rahmen[data-zeit="gold"] {
+  --rb-h1: #141634; --rb-h2: #563246; --rb-h3: #FFB24E;
+  --rb-b1: #4B3E52; --rb-b2: #2A2F2B; --rb-b3: #1E3F25; --rb-schnee: #FFD9B0;
+  --rb-sa: #FFF0B8; --rb-sb: #FFB02E; --rb-glanz: rgb(255 176 60 / .65); --rb-glanz2: rgb(255 140 40 / .3);
+  --rb-sterne: .12; --rb-hof: rgb(22 22 50 / .6);
+}
+.rb-rahmen[data-zeit="abend"] {
+  --rb-h1: #0C0B22; --rb-h2: #3A1E45; --rb-h3: #EE6A45;
+  --rb-b1: #34263F; --rb-b2: #1A1A26; --rb-b3: #10241A; --rb-schnee: #E7A79A;
+  --rb-sa: #FFD08A; --rb-sb: #F25A38; --rb-glanz: rgb(255 100 60 / .6); --rb-glanz2: rgb(240 80 50 / .3);
+  --rb-sterne: .35; --rb-hof: rgb(18 12 36 / .85);
+}
+.rb-rahmen[data-zeit="nacht"] {
+  --rb-h1: #02050B; --rb-h2: #061620; --rb-h3: #0B2A26;
+  --rb-b1: #0E1D26; --rb-b2: #0A1916; --rb-b3: #07130E; --rb-schnee: #8497AA;
+  --rb-sa: #FFE3A8; --rb-sb: #FF9446; --rb-glanz: rgb(255 140 60 / 0); --rb-glanz2: rgb(255 120 50 / 0);
+  --rb-sterne: 1; --rb-hof: rgb(3 9 15 / .95);
+}
+
+/* Landschaft je Folie: tiefer, wo der Text Platz braucht */
+.rb-rahmen[data-folie="tag"] { --rb-land-y: 9cqh; }
+.rb-rahmen[data-folie="monat"] { --rb-land-y: 9cqh; }
+.rb-rahmen[data-folie="danke"] { --rb-land-y: 15cqh; }
+
+/* ------------------------------------------------------------ Bühne: Sterne, Polarlicht, Mond, Sonne, Berge */
+.rb-buehne { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.rb-sterne {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  opacity: var(--rb-sterne); transition: opacity 1.4s ease;
+}
+.rb-sterne circle { fill: #fff; transition: fill .5s ease; }
+.rb-sterne circle.ist-verdeckt { fill: transparent; }
+.rb-rahmen[data-zeit="nacht"] .rb-sterne circle { animation: rb-funkeln-stern 3.6s ease-in-out infinite; animation-delay: calc(var(--i) * -.55s); }
+@keyframes rb-funkeln-stern { 50% { opacity: .35; } }
+
+.rb-polarlicht {
+  position: absolute; left: 0; top: -10cqh; width: 100%; height: 34cqh; overflow: visible;
+  opacity: 0; transition: opacity 2.2s ease .3s;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+}
+.rb-pl-band { transform-box: fill-box; transform-origin: 50% 100%; }
+.rb-rahmen[data-zeit="nacht"] .rb-polarlicht { opacity: 1; }
+.rb-rahmen[data-zeit="nacht"] .rb-pl-band--1 { animation: rb-polarlicht 11s ease-in-out infinite alternate; }
+.rb-rahmen[data-zeit="nacht"] .rb-pl-band--2 { animation: rb-polarlicht 14s ease-in-out -5s infinite alternate-reverse; }
+@keyframes rb-polarlicht { to { transform: translateX(-5%) scaleY(1.2) skewX(-8deg); } }
+
+.rb-sternschnuppe {
+  position: absolute; left: 18cqw; top: 9cqh; width: 26cqw; height: 2px; border-radius: 2px;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / .9));
+  transform: rotate(18deg); opacity: 0;
+}
+.rb-rahmen[data-zeit="nacht"] .rb-sternschnuppe { animation: rb-schnuppe 7s ease-out 1.6s infinite; }
+@keyframes rb-schnuppe {
+  0% { opacity: 0; transform: rotate(18deg) translateX(0) scaleX(.3); }
+  4% { opacity: 1; }
+  11% { opacity: 0; transform: rotate(18deg) translateX(34cqw) scaleX(1); }
+  100% { opacity: 0; transform: rotate(18deg) translateX(34cqw) scaleX(1); }
+}
+
+.rb-mond {
+  position: absolute; left: 76cqw; top: 15cqh; width: 9cqw; height: 9cqw; border-radius: 50%;
+  box-shadow: inset 2.6cqw -1.2cqw 0 0 #F6EFCF;
+  filter: drop-shadow(0 0 10px rgb(246 239 207 / .45));
+  opacity: 0; transform: translateY(6cqh); transition: opacity 1.4s ease .4s, transform 1.6s cubic-bezier(.2, .8, .2, 1) .3s;
+}
+.rb-rahmen[data-zeit="nacht"] .rb-mond { opacity: 1; transform: none; }
+
+.rb-sonnenbahn {
+  position: absolute; left: 0; top: 0;
+  transform: translateX(calc(var(--rb-sx, 24) * 1cqw));
+  transition: transform 1.5s cubic-bezier(.45, .05, .3, 1);
+}
+.rb-sonne-y {
+  transform: translateY(calc(var(--rb-sy, 74) * 1cqh));
+  transition: transform 1.5s cubic-bezier(.3, .15, .25, 1);
+}
+.rb-sonne {
+  position: absolute; left: -8cqw; top: -8cqw; width: 16cqw; height: 16cqw;
+  transform: scale(var(--rb-ss, 1));
+  transition: transform 1.5s cubic-bezier(.3, .7, .3, 1);
+  perspective: 500px;
+}
+.rb-sonne-glanz {
+  position: absolute; inset: -125%; border-radius: 50%;
+  background: radial-gradient(circle closest-side, var(--rb-glanz) 0%, var(--rb-glanz) 27%, var(--rb-glanz2) 46%, transparent 100%);
+}
+.rb-sonne-koerper { position: absolute; inset: 0; transform-style: preserve-3d; }
+.rb-sonne-scheibe {
+  position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(circle at 40% 36%, #FFFDF2 0 10%, var(--rb-sa) 42%, var(--rb-sb) 100%);
+}
+.rb-rahmen.ist-laden .rb-sonne-glanz { animation: rb-atmen 2.4s ease-in-out infinite; }
+@keyframes rb-atmen { 50% { transform: scale(1.18); opacity: .8; } }
+
+/* Vorteil: die Sonne wird zur Münze */
+.rb-muenze {
+  position: absolute; inset: 0; border-radius: 50%;
+  display: grid; place-items: center;
+  background: radial-gradient(circle at 36% 30%, #FFF6CC 0 7%, #FFD65E 40%, #E9A21F 100%);
+  box-shadow: inset 0 0 0 .55cqw #C98A16, inset 0 0 0 1.3cqw #FFD45C, inset 0 0 0 1.6cqw rgb(150 95 10 / .45);
+  opacity: 0; transition: opacity .5s ease;
+  backface-visibility: visible;
+}
+.rb-muenze-zeichen {
+  font-size: 9cqw; font-weight: 800; line-height: 1; color: #9A5D07;
+  text-shadow: 0 .18cqw 0 rgb(255 240 190 / .85), 0 -.12cqw 0 rgb(110 60 0 / .4);
+}
+.rb-rahmen[data-zeit="gold"] .rb-muenze { opacity: 1; transition-delay: .45s; }
+.rb-rahmen[data-zeit="gold"] .rb-sonne-koerper { animation: rb-muenzwurf 1.6s .15s cubic-bezier(.25, .6, .25, 1) both; }
+@keyframes rb-muenzwurf { from { transform: rotateY(0); } to { transform: rotateY(720deg); } }
+
+.rb-land {
+  position: absolute; left: 0; bottom: 0; width: 100%; height: 46cqh; overflow: visible;
+  transform: translateY(var(--rb-land-y, 0px));
+  transition: transform 1.3s cubic-bezier(.3, .7, .3, 1);
+}
+.rb-berg, .rb-schnee { transition: fill 1.3s ease; }
+.rb-berg--fern { fill: var(--rb-b1); }
+.rb-berg--mitte { fill: var(--rb-b2); }
+.rb-berg--nah { fill: var(--rb-b3); }
+.rb-schnee { fill: var(--rb-schnee); }
+
+/* ------------------------------------------------------------ Kopf: Fortschritt, Logo, Knöpfe */
+.rb-kopf {
+  position: absolute; left: 0; right: 0; top: 0; z-index: 4;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) 8px 0 14px;
+  background: linear-gradient(rgb(0 0 0 / .28), transparent);
+  pointer-events: none; transition: opacity .2s ease;
+}
+@media (min-width: 640px) and (min-height: 560px) { .rb-kopf { padding-top: 12px; } }
+.rb-fortschritt { display: flex; gap: 4px; height: 3px; margin-right: 6px; }
+.rb-seg { flex: 1; height: 100%; border-radius: 2px; background: rgb(255 255 255 / .3); overflow: hidden; }
+.rb-seg-fuell { display: block; height: 100%; background: #fff; border-radius: 2px; transform-origin: left center; transform: scaleX(0); }
+.rb-seg.ist-fertig .rb-seg-fuell { transform: none; }
+.rb-seg.ist-aktiv .rb-seg-fuell { transform: none; animation: rb-fuellen var(--rb-dauer, 6s) linear both; }
+.rb-rahmen.ohne-auto .rb-seg.ist-aktiv .rb-seg-fuell { animation: none; }
+@keyframes rb-fuellen { from { transform: scaleX(0); } }
+.rb-kopfzeile { display: flex; align-items: center; gap: 2px; margin-top: 7px; }
+.rb-kopf-logo { display: block; height: 22px; width: auto; margin-right: auto; }
+.rb-rund {
+  width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; padding: 0;
+  display: grid; place-items: center; background: transparent; color: #fff; cursor: pointer;
+  pointer-events: auto; transition: background-color .15s;
+}
+.rb-rund:hover { background: rgb(255 255 255 / .12); }
+.rb-rund:active { background: rgb(255 255 255 / .2); }
+.rb-ikon { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.rb-ikon--abspielen { fill: currentColor; stroke-width: 1.5; }
+.rb :focus-visible { outline: 3px solid #BDF4A5; outline-offset: 2px; }
+.rb-rahmen.ist-gehalten .rb-kopf, .rb-rahmen.ist-gehalten .rb-hinweis { opacity: 0; }
+
+/* Tippzonen (links zurück, rechts weiter) – liegen unter den Inhalten */
+.rb-zone {
+  position: absolute; top: var(--rb-kopf-h); bottom: 0; z-index: 1;
+  margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; color: #fff;
+}
+.rb-zone--zurueck { left: 0; width: 33%; }
+.rb-zone--weiter { right: 0; width: 67%; }
+.rb-zone:focus-visible { outline-offset: -8px; border-radius: 24px; }
+@media (hover: hover) and (pointer: fine) {
+  .rb-zone::before, .rb-zone::after { content: ""; position: absolute; top: 50%; opacity: 0; transition: opacity .2s; }
+  .rb-zone::before { width: 44px; height: 44px; margin-top: -22px; border-radius: 50%; background: rgb(0 0 0 / .35); }
+  .rb-zone::after { width: 10px; height: 10px; margin-top: -6px; border-top: 2.5px solid #fff; border-right: 2.5px solid #fff; }
+  .rb-zone--zurueck::before { left: 12px; }
+  .rb-zone--zurueck::after { left: 31px; transform: rotate(-135deg); }
+  .rb-zone--weiter::before { right: 12px; }
+  .rb-zone--weiter::after { right: 31px; transform: rotate(45deg); }
+  .rb-zone:hover::before, .rb-zone:hover::after { opacity: 1; }
+}
+
+/* ------------------------------------------------------------ Folien: gemeinsame Typografie */
+.rb-folien { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.rb-folie { position: absolute; inset: 0; }
+.rb-folie button, .rb-folie a, .rb-status button { pointer-events: auto; }
+.rb-inhalt {
+  position: absolute; left: 0; right: 0; top: 0;
+  padding: calc(var(--rb-kopf-h) + 3cqh) 7cqw 0;
+  display: flex; flex-direction: column; align-items: flex-start;
+  /* Hof in Himmelsfarbe: Sterne hinter dem Text sollen nicht wie Satzzeichen wirken */
+  text-shadow: 0 1px 18px rgb(0 0 0 / .18), 0 0 4px var(--rb-hof, transparent), 0 0 11px var(--rb-hof, transparent);
+}
+.rb-jahr-zeile { text-shadow: none; }
+.rb-inhalt > * { max-width: 100%; }
+.rb-ueber {
+  margin: 0 0 .5em; font-size: 14px; font-weight: 750; line-height: 1.2;
+  letter-spacing: .14em; text-transform: uppercase; color: #BDF4A5;
+}
+.rb-held {
+  margin: 0; display: flex; align-items: baseline; gap: .14em; white-space: nowrap;
+  font-size: 84px; font-size: min(23cqw, 12.5cqh);
+  font-weight: 800; line-height: 1; letter-spacing: -.045em;
+}
+.rb-held--wort { display: block; letter-spacing: -.035em; font-size: 76px; font-size: min(20cqw, 11.5cqh); }
+.rb-einheit { font-size: .34em; font-weight: 750; letter-spacing: -.01em; }
+.rb-ca { font-size: .3em; font-weight: 700; letter-spacing: 0; align-self: flex-start; margin-top: .3em; opacity: .9; }
+.rb-unter {
+  margin: .55em 0 0; max-width: 23ch;
+  font-size: 20px; font-size: clamp(17px, 5.3cqw, 23px); font-weight: 650; line-height: 1.3;
+}
+.rb-unter strong { font-weight: 800; color: #FFE08A; }
+.rb-zusatz { margin: .7em 0 0; max-width: 28ch; font-size: 16px; font-weight: 650; line-height: 1.35; color: #fff; }
+.rb-annahme { margin: .9em 0 0; max-width: 36ch; font-size: 13.5px; font-weight: 500; line-height: 1.4; color: rgb(255 255 255 / .94); }
+.rb-datum { margin: 0 0 .2em; font-size: 25px; font-size: clamp(21px, 6.8cqw, 30px); font-weight: 750; line-height: 1.15; letter-spacing: -.01em; }
+.rb-chip {
+  margin: 2.2cqh 0 0; padding: 7px 13px; border-radius: 999px;
+  background: rgb(2 16 11 / .42); border: 1px solid rgb(255 255 255 / .22);
+  font-size: 14px; font-weight: 650; line-height: 1.3;
+}
+
+/* hochzählende Zahl: Platzhalter hält die Endbreite */
+.rb-zaehler { display: inline-grid; }
+.rb-zaehler > span { grid-area: 1 / 1; text-align: right; }
+.rb-geist { visibility: hidden; }
+
+.rb-sr {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+/* Eintritt: gestaffelt (--i), Austritt seitlich */
+.rb-ein { animation: rb-ein .75s cubic-bezier(.16, 1, .3, 1) both; animation-delay: calc(var(--i, 0) * 110ms + 140ms); }
+@keyframes rb-ein { from { opacity: 0; transform: translateY(22px); } }
+.rb-held.rb-ein { animation-name: rb-ein-held; animation-duration: .9s; }
+@keyframes rb-ein-held { from { opacity: 0; transform: translateY(32px) scale(.96); } }
+.rb-raus-links { animation: rb-raus-links .42s cubic-bezier(.4, 0, .7, .2) both; }
+.rb-raus-rechts { animation: rb-raus-rechts .42s cubic-bezier(.4, 0, .7, .2) both; }
+@keyframes rb-raus-links { to { opacity: 0; transform: translateX(-8cqw); } }
+@keyframes rb-raus-rechts { to { opacity: 0; transform: translateX(8cqw); } }
+.rb-rahmen.ist-ende .rb-folie:last-child .rb-inhalt { animation: rb-stupser .38s ease-in-out; }
+@keyframes rb-stupser { 30% { transform: translateX(-10px); } 65% { transform: translateX(5px); } }
+
+/* Bühnen-Requisiten der Folien (gleiches Koordinatensystem wie die Berge) */
+.rb-requisite { z-index: 0; }
+
+/* ------------------------------------------------------------ 1 Intro */
+.rb-folie--intro .rb-inhalt { align-items: center; text-align: center; padding-top: calc(var(--rb-kopf-h) + 8cqh); }
+.rb-intro-titel { margin: 0; display: flex; flex-direction: column; align-items: center; }
+.rb-intro-zeile { font-size: 27px; font-size: clamp(22px, 7.4cqw, 34px); font-weight: 700; letter-spacing: -.005em; color: #EAFBE2; }
+.rb-jahr-zeile {
+  font-size: 112px; font-size: min(31cqw, 17.5cqh);
+  font-weight: 800; line-height: 1.02; letter-spacing: -.05em;
+}
+.rb-jahr { display: inline-flex; align-items: baseline; }
+.rb-ziffern { position: relative; z-index: 1; }
+.rb-jahr-sonne {
+  position: relative; isolation: isolate;
+  display: inline-block; width: .6em; height: .6em; margin: 0 .045em .065em;
+  animation: rb-aufgang 1.4s cubic-bezier(.2, .9, .25, 1) .55s both;
+}
+.rb-jahr-sonne::before {
+  content: ""; position: absolute; inset: -95%; border-radius: 50%;
+  background: radial-gradient(circle closest-side, rgb(255 206 102 / .75) 0%, rgb(255 190 80 / .55) 32%, rgb(255 140 50 / .18) 55%, transparent 100%);
+}
+.rb-jahr-sonne::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, #FFFDF0 0 10%, #FFDE73 46%, #FFAE2B 100%);
+}
+@keyframes rb-aufgang { from { transform: translateY(.42em) scale(.55); opacity: 0; } }
+.rb-jahr-strahlen {
+  position: absolute; inset: -62%; border-radius: 50%;
+  background: repeating-conic-gradient(from 0deg, rgb(255 222 140 / .55) 0deg 3.5deg, transparent 3.5deg 15deg);
+  -webkit-mask-image: radial-gradient(circle closest-side, transparent 52%, #000 64%, transparent 100%);
+  mask-image: radial-gradient(circle closest-side, transparent 52%, #000 64%, transparent 100%);
+  animation: rb-drehen 60s linear infinite;
+}
+.rb-intro-name { margin: 3.2cqh 0 0; font-size: 19px; font-size: clamp(17px, 5.2cqw, 22px); font-weight: 700; line-height: 1.3; }
+.rb-intro-meta { margin: .35em 0 0; font-size: 15px; color: rgb(255 255 255 / .84); }
+.rb-hinweis {
+  position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 4cqh); margin: 0;
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  font-size: 15px; font-weight: 650; color: #fff; text-shadow: 0 1px 10px rgb(0 0 0 / .6);
+  transition: opacity .2s ease;
+}
+.rb-hinweis .rb-ikon { width: 20px; height: 20px; animation: rb-schubs 1.6s ease-in-out 1.6s infinite; }
+@keyframes rb-schubs { 50% { transform: translateX(5px); } }
+.rb-rahmen.ohne-auto .rb-hinweis { font-weight: 700; }
+
+/* Haus (Intro klein, Autarkie groß) */
+.rb-haus-boden { fill: var(--rb-b3); transition: fill 1.3s ease; }
+.rb-haus-wand { fill: rgb(3 20 13 / .62); }
+.rb-haus-rahmen { fill: none; stroke: #F3F0E4; stroke-width: 3; }
+.rb-haus-fenster { fill: rgb(3 20 13 / .5); stroke: #F3F0E4; stroke-width: 2.4; }
+.rb-haus-fenster--an { fill: #FFD36B; }
+.rb-haus-tuer { fill: rgb(3 20 13 / .55); stroke: #F3F0E4; stroke-width: 2.4; }
+.rb-haus-dach { fill: #18201D; }
+.rb-haus-module { fill: #123A51; stroke: #5B9BBC; stroke-width: 1.6; stroke-linejoin: round; }
+.rb-haus-fugen { fill: none; stroke: #5B9BBC; stroke-width: 1.3; }
+.rb-haus-glanz { fill: rgb(255 255 255 / .2); animation: rb-glanz-wandern 3.6s ease-in-out 1.4s infinite; }
+@keyframes rb-glanz-wandern { 0% { transform: translateX(-40px); opacity: 0; } 15% { opacity: 1; } 55% { transform: translateX(150px); opacity: 1; } 56%, 100% { transform: translateX(150px); opacity: 0; } }
+.rb-haus-licht { fill: #FFC53D; }
+.rb-haus-pegel { transform: translateY(calc(var(--pegel) * 82px)); animation: rb-pegel 2s .45s cubic-bezier(.3, .75, .25, 1) both; }
+@keyframes rb-pegel { from { transform: translateY(84px); } }
+.rb-haus-licht { animation: rb-welle 2.6s linear infinite; }
+@keyframes rb-welle { to { transform: translateX(-60px); } }
+.rb-requisite--intro .rb-haus { animation: rb-ein .9s cubic-bezier(.16, 1, .3, 1) .7s both; }
+
+/* ------------------------------------------------------------ 2 Gesamtertrag */
+.rb-vorjahr { width: 100%; max-width: 340px; margin-top: 3cqh; }
+.rb-vorjahr-spur { position: relative; height: 10px; margin-top: 20px; border-radius: 5px; background: rgb(255 255 255 / .2); }
+.rb-vorjahr-fuell {
+  position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--w) * 100%); border-radius: 5px;
+  background: linear-gradient(90deg, #57B33E, #C7F3A8); transform-origin: left center;
+  animation: rb-wachsen-x 1.7s .35s cubic-bezier(.2, .8, .2, 1) both;
+}
+@keyframes rb-wachsen-x { from { transform: scaleX(0); } }
+.rb-vorjahr-marke { position: absolute; left: calc(var(--x) * 100%); top: -5px; bottom: -5px; width: 2px; margin-left: -1px; border-radius: 1px; background: #fff; }
+.rb-vorjahr-marke span { position: absolute; bottom: calc(100% + 2px); left: 50%; transform: translateX(-50%); font-size: 12px; font-weight: 700; line-height: 1; color: rgb(255 255 255 / .9); }
+.rb-vorjahr-text { margin: 9px 0 0; font-size: 15px; font-weight: 650; line-height: 1.35; }
+.rb-vorjahr-text--plus { color: #C7F3A8; }
+.rb-vergleich {
+  position: absolute; left: 5cqw; right: 5cqw; bottom: calc(env(safe-area-inset-bottom, 0px) + 14.5cqh);
+  padding: 14px 18px 15px; border-radius: 22px;
+  background: rgb(3 24 17 / .6); border: 1px solid rgb(255 255 255 / .14);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+.rb-vergleich-haupt { margin: 0; font-size: 20px; font-size: clamp(18px, 5.5cqw, 24px); font-weight: 650; line-height: 1.3; }
+.rb-vergleich-haupt strong { font-weight: 800; color: #FFE08A; white-space: nowrap; }
+.rb-km { display: inline-grid; }
+.rb-vergleich-extra { margin: .35em 0 0; font-size: 16px; font-weight: 700; color: #C7F3A8; }
+.rb-vergleich .rb-annahme { margin-top: .45em; }
+
+.rb-strasse { fill: none; stroke: #18221E; stroke-width: 16; stroke-linecap: round; }
+.rb-strasse-linie { fill: none; stroke: rgb(255 255 255 / .6); stroke-width: 1.4; stroke-dasharray: 7 9; }
+.rb-strassen-gruppe { animation: rb-einblenden .8s ease .2s both; }
+@keyframes rb-einblenden { from { opacity: 0; } }
+.rb-auto-karosserie { fill: #57B33E; }
+.rb-auto-fenster { fill: #D9F4FF; opacity: .92; }
+.rb-auto-blitz { fill: #fff; }
+.rb-auto-licht { fill: #FFF3BF; }
+.rb-auto-rad { fill: #0E1512; }
+.rb-auto-felge { fill: #A7B8AF; }
+
+/* ------------------------------------------------------------ 3 Stärkster Tag */
+.rb-folie--tag .rb-inhalt { align-items: center; text-align: center; padding-top: calc(var(--rb-kopf-h) + 26cqh); }
+.rb-folie--tag .rb-unter, .rb-folie--tag .rb-zusatz { max-width: 26ch; }
+.rb-strahlenkranz {
+  position: absolute; left: 50cqw; top: 21cqh; width: 50cqw; height: 50cqw; margin: -25cqw 0 0 -25cqw;
+  overflow: visible; pointer-events: none;
+}
+.rb-strahlenkranz path {
+  fill: #FFE28A; opacity: .9;
+  transform-box: view-box; transform-origin: 0 0;
+  animation: rb-strahl-ein .9s cubic-bezier(.2, 1.2, .3, 1) both; animation-delay: calc(var(--i) * 45ms + .5s);
+}
+@keyframes rb-strahl-ein { from { opacity: 0; scale: .6; } }
+.rb-folie--tag .rb-strahlenkranz { animation: rb-drehen 50s linear infinite; }
+@keyframes rb-drehen { to { transform: rotate(360deg); } }
+
+/* ------------------------------------------------------------ 4 Sonnenmonat (Säulen) */
+.rb-diagramm { position: absolute; left: 5cqw; right: 5cqw; top: 40cqh; height: 28cqh; }
+.rb-saeulen { list-style: none; margin: 0; padding: 0; height: 100%; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.rb-saeule { display: flex; flex-direction: column; align-items: stretch; min-width: 0; height: 100%; }
+.rb-saeule-spur {
+  position: relative; flex: 1; display: flex; align-items: flex-end; justify-content: center;
+  border-bottom: 1.5px solid rgb(255 255 255 / .4);
+}
+.rb-saeule-balken {
+  display: block; width: min(62%, 22px); height: calc(var(--h) * 100%);
+  border-radius: 4px 4px 0 0; background: rgb(255 255 255 / .36);
+  transform-origin: 50% 100%;
+  animation: rb-saeule .85s cubic-bezier(.2, .9, .25, 1.12) both; animation-delay: calc(var(--i) * 60ms + 380ms);
+}
+@keyframes rb-saeule { from { transform: scaleY(0); } }
+.rb-saeule--beste .rb-saeule-balken {
+  background: linear-gradient(180deg, #FFE69A, #FFB12B); box-shadow: 0 -6px 18px rgb(255 196 84 / .5);
+}
+.rb-saeule--leer .rb-saeule-spur::after { content: ""; width: 5px; height: 5px; margin-bottom: 4px; border-radius: 50%; background: rgb(255 255 255 / .3); }
+.rb-saeule-name { display: block; padding-top: 8px; text-align: center; font-size: 13.5px; font-weight: 750; line-height: 1; color: #fff; }
+.rb-saeule--beste .rb-saeule-name { text-decoration: underline 2px #FFC53D; text-underline-offset: 4px; }
+
+/* ------------------------------------------------------------ 5 Selbst versorgt */
+.rb-anteil { width: 100%; max-width: 360px; margin-top: 2.6cqh; }
+.rb-anteil-text { margin: 0 0 9px; font-size: 16px; font-weight: 600; line-height: 1.35; }
+.rb-anteil-text strong { font-weight: 800; color: #FFE08A; }
+.rb-anteil-balken { display: flex; gap: 2px; height: 12px; border-radius: 6px; overflow: hidden; }
+.rb-anteil-selbst { width: calc(var(--w) * 100%); background: #FFC53D; transform-origin: left center; animation: rb-wachsen-x 1.2s .9s cubic-bezier(.2, .8, .2, 1) both; }
+.rb-anteil-netz { flex: 1; background: rgb(255 255 255 / .3); }
+.rb-anteil-legende { display: flex; justify-content: space-between; gap: 12px; margin: 7px 0 0; font-size: 13px; font-weight: 600; color: rgb(255 255 255 / .86); }
+.rb-anteil-legende span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; vertical-align: -1px; }
+.rb-legende-selbst::before { background: #FFC53D; }
+.rb-legende-netz::before { background: rgb(255 255 255 / .42); }
+.rb-requisite--haus .rb-haus { animation: rb-ein .9s cubic-bezier(.16, 1, .3, 1) .25s both; }
+
+/* ------------------------------------------------------------ 6 Vorteil */
+.rb-funkeln { position: absolute; left: 50cqw; top: calc(var(--rb-sy, 61) * 1cqh); width: 0; height: 0; }
+.rb-funkeln span {
+  position: absolute; left: calc(var(--x) * 1cqw); top: calc(var(--y) * 1cqw);
+  width: calc(var(--g) * 26px); height: calc(var(--g) * 26px); margin: calc(var(--g) * -13px) 0 0 calc(var(--g) * -13px);
+  background: #FFF5CF;
+  clip-path: polygon(50% 0, 59% 41%, 100% 50%, 59% 59%, 50% 100%, 41% 59%, 0 50%, 41% 41%);
+  opacity: 0; animation: rb-glitzer 2.6s ease-in-out infinite; animation-delay: calc(var(--i) * .38s + 1.3s);
+}
+@keyframes rb-glitzer { 0%, 100% { opacity: 0; transform: scale(.3) rotate(0); } 45% { opacity: 1; transform: scale(1) rotate(45deg); } }
+
+/* ------------------------------------------------------------ 7 Klima (Wald) */
+.rb-tanne { transform-box: fill-box; transform-origin: 50% 100%; animation: rb-wachsen .95s cubic-bezier(.2, 1.25, .4, 1) both; animation-delay: calc(var(--i) * 85ms + .35s); }
+@keyframes rb-wachsen { from { transform: scale(.4, 0); } }
+.rb-tanne-schatten { fill: #0D3522; }
+.rb-tanne-licht { fill: #2C6E3A; }
+.rb-tanne-stamm { fill: #2B1E16; }
+.rb-folie--co2 sub { font-size: .72em; vertical-align: -.2em; line-height: 0; }
+
+/* ------------------------------------------------------------ 8 Danke */
+.rb-folie--danke .rb-inhalt {
+  /* Inhalt zwischen Kopf und Knöpfen verteilen (oben etwas weniger Luft als unten) */
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 2.5cqh + 150px);
+  padding-top: calc(var(--rb-kopf-h) + 2cqh);
+}
+.rb-folie--danke .rb-inhalt::before { content: ""; flex: 2 1 0; }
+.rb-folie--danke .rb-inhalt::after { content: ""; flex: 3 1 0; }
+.rb-folie--danke .rb-held--wort { font-size: 72px; font-size: min(20cqw, 10.5cqh); }
+.rb-folie--danke .rb-unter { margin-top: .35em; }
+.rb-kacheln {
+  list-style: none; margin: 2.6cqh 0 0; padding: 0; width: 100%;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+}
+.rb-kachel {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 12px 14px 13px; border-radius: 18px;
+  background: rgb(16 30 38 / .8); border: 1px solid rgb(255 255 255 / .14);
+}
+.rb-kachel-wert { font-size: 23px; font-size: clamp(19px, 6cqw, 26px); font-weight: 800; line-height: 1.15; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rb-kachel-name { font-size: 13px; font-weight: 600; line-height: 1.25; color: #C8F5B4; }
+.rb-signatur { display: flex; align-items: center; gap: 12px; margin-top: 2.6cqh; }
+.rb-plakette { flex: none; display: inline-flex; padding: 8px 12px; border-radius: 12px; background: #fff; box-shadow: 0 6px 24px rgb(0 0 0 / .35); }
+.rb-plakette img { display: block; height: 26px; width: auto; }
+.rb-signatur-text { display: flex; flex-direction: column; font-size: 15px; font-weight: 650; line-height: 1.3; }
+.rb-web { font-size: 13px; font-weight: 500; color: rgb(255 255 255 / .8); }
+.rb-aktionen {
+  position: absolute; left: 7cqw; right: 7cqw; bottom: calc(env(safe-area-inset-bottom, 0px) + 2.5cqh);
+  display: flex; flex-direction: column; gap: 10px; isolation: isolate;
+}
+/* Dunkler Boden hinter den Knöpfen: Berggipfel blitzen nicht zwischen den Knöpfen durch */
+.rb-aktionen::before {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  left: -7cqw; right: -7cqw; top: -7cqh; bottom: calc(-1 * (env(safe-area-inset-bottom, 0px) + 2.5cqh));
+  background: linear-gradient(180deg, rgb(2 8 12 / 0), rgb(2 8 12 / .8) 42%, rgb(2 8 12 / .92));
+}
+.rb-teilen-status { min-height: 1.35em; margin: 0; text-align: center; font-size: 14px; font-weight: 600; color: #DDF7D0; }
+
+/* Knöpfe */
+.rb-knopf {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 52px; padding: 12px 22px; border-radius: 16px; border: 0;
+  font: inherit; font-size: 17px; font-weight: 700; line-height: 1.2; cursor: pointer;
+  transition: transform .1s ease, filter .15s ease, background-color .15s ease;
+}
+.rb-knopf:active { transform: scale(.98); }
+.rb-knopf .rb-ikon { width: 22px; height: 22px; }
+.rb-knopf--primaer { background: #57B33E; color: #0C1A07; box-shadow: 0 8px 26px rgb(87 179 62 / .35); }
+.rb-knopf--primaer:hover { filter: brightness(1.07); }
+.rb-knopf--zweit { background: rgb(8 24 32 / .93); color: #fff; border: 1px solid rgb(255 255 255 / .3); }
+.rb-knopf--zweit:hover { background: rgb(20 44 56 / .95); }
+.rb-knopf[aria-busy="true"] { opacity: .7; cursor: progress; }
+
+/* ------------------------------------------------------------ Laden und Fehler */
+.rb-status {
+  position: absolute; left: 7cqw; right: 7cqw; top: var(--rb-kopf-h); bottom: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding-bottom: 24cqh; text-align: center;
+  animation: rb-einblenden .4s ease both;
+}
+.rb-status-titel { margin: 18px 0 4px; font-size: 25px; font-weight: 800; letter-spacing: -.01em; }
+.rb-status-text { margin: 0; max-width: 28ch; font-size: 16px; line-height: 1.4; color: rgb(255 255 255 / .88); }
+.rb-status-ikon .rb-ikon { width: 46px; height: 46px; stroke: #FFD36B; stroke-width: 1.9; }
+.rb-status-knoepfe { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 320px; margin-top: 26px; }
+.rb-lader { display: flex; gap: 9px; }
+.rb-lader span { width: 10px; height: 10px; border-radius: 50%; background: #FFD36B; animation: rb-lader 1.2s ease-in-out infinite; }
+.rb-lader span:nth-child(2) { animation-delay: .15s; }
+.rb-lader span:nth-child(3) { animation-delay: .3s; }
+@keyframes rb-lader { 0%, 100% { opacity: .3; transform: scale(.75); } 45% { opacity: 1; transform: none; } }
+
+/* ------------------------------------------------------------ Pause (Halten, Hintergrund) */
+.rb-rahmen.ist-pausiert *, .rb-rahmen.ist-pausiert *::before, .rb-rahmen.ist-pausiert *::after { animation-play-state: paused !important; }
+
+/* ------------------------------------------------------------ Kleine Höhen (Querformat, sehr kleine Geräte) */
+@container rb (max-height: 600px) {
+  .rb-ueber { font-size: 12px; margin-bottom: .35em; }
+  .rb-unter { font-size: 16px; }
+  .rb-annahme, .rb-vergleich-extra, .rb-zusatz { font-size: 12.5px; }
+  .rb-kachel { padding: 8px 10px; }
+  .rb-kachel-wert { font-size: 18px; }
+  .rb-signatur { display: none; }
+}
+
+/* ------------------------------------------------------------ Bewegung reduzieren: nichts fliegt, nichts dreht sich */
+@media (prefers-reduced-motion: reduce) {
+  .rb, .rb *, .rb *::before, .rb *::after { animation: none !important; transition: none !important; }
+}
+
+/* Windows-Kontrastmodus */
+@media (forced-colors: active) {
+  .rb-seg-fuell, .rb-saeule-balken, .rb-anteil-selbst, .rb-vorjahr-fuell { background: Highlight; forced-color-adjust: none; }
+  .rb-kachel, .rb-knopf { border: 1px solid CanvasText; }
+}
