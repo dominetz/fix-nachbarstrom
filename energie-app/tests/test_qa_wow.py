@@ -77,8 +77,11 @@ async def test_jaenner_rueckblick_auf_das_vorjahr_ist_vollstaendig():
     assert vorjahr.bis == date(2026, 12, 31) and vorjahr.tage_mit_daten == 365
     assert [m.datum.month for m in vorjahr.monate] == list(range(1, 13))
     assert vorjahr.summe.pv_kwh == 365 * 20 and vorjahr.vorjahr_pv_kwh == 365 * 20
+    assert vorjahr.tage == [20.0] * 365                                                # Tagesreihe bis Silvester
     assert laufend.bis == date(2027, 1, 10) and laufend.tage_mit_daten == 10
     assert laufend.vorjahr_pv_kwh == 365 * 20
+    vertrag.jahresrueckblick(laufend.model_dump(mode="json"))
+    assert laufend.tage == [20.0] * 10                                                 # 1. bis 10. Jänner
 
 
 async def test_erste_minuten_des_jahres():
@@ -123,6 +126,10 @@ async def test_inbetriebnahme_mitten_im_jahr_zaehlt_erst_ab_dem_ersten_tag():
     assert [(m.datum, m.pv_kwh) for m in r.monate] == [(date(2026, 4, 1), 8 * 20), (date(2026, 5, 1), 31 * 20),
                                                        (date(2026, 6, 1), 17 * 20)]
     assert r.bester_tag.datum == seit and r.vorjahr_pv_kwh is None
+    # Tagesreihe: bis zum 22.4. (auch am Probelauf-Tag) keine Werte, danach jeder Tag
+    vor_seit = (seit - date(2026, 1, 1)).days
+    assert len(r.tage) == (HEUTE - date(2026, 1, 1)).days + 1
+    assert r.tage[:vor_seit] == [None] * vor_seit and r.tage[vor_seit:] == [20.0] * tage_seit
     e, quelle = await einblicke_fuer(a, daten)
     assert e.rekord_tag.datum == seit and e.rekord_tag.pv_kwh == 20
     assert nach_id(e.abzeichen)["ein_jahr"].fortschritt == round(55 / 365, 2)
@@ -155,6 +162,8 @@ def test_einblicke_und_jahr_an_tagen_mit_zeitumstellung(feste_zeit, starten, ang
         assert j["bis"] == heute.isoformat()
         assert j["tage_mit_daten"] == (heute - date(2026, 1, 1)).days + 1
         assert j["summe"]["pv_kwh"] >= e["rekord_tag"]["pv_kwh"] > 0
+        # Tagesreihe nach Kalendertagen, nicht nach 24-Stunden-Schritten: der Umstellungstag ist genau ein Wert
+        assert len(j["tage"]) == j["tage_mit_daten"] and None not in j["tage"]
 
 
 # ------------------------------------------------------------------ Rekord-Zeitraum (Text der Feier-Karte)

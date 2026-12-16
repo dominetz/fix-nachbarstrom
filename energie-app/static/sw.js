@@ -3,7 +3,7 @@
    Das Backend liefert diese Datei als /sw.js aus (Scope „/“).
    Bei Änderungen an den Shell-Dateien VERSION erhöhen. */
 
-const VERSION = 'fixpv-shell-v6';
+const VERSION = 'fixpv-shell-v8';
 // Seiten der App; andere Seiten (z. B. /docs des Backends) bleiben unberührt
 const SEITEN = new Set(['/', '/static/index.html']);
 const SHELL = [
@@ -16,9 +16,13 @@ const SHELL = [
   '/static/js/szene.js',
   '/static/js/einblicke.js',
   '/static/js/rueckblick.js',
+  '/static/js/diagramme.js',
   '/static/css/szene.css',
   '/static/css/einblicke.css',
   '/static/css/rueckblick.css',
+  '/static/css/diagramme.css',
+  // Schrift (index.html lädt sie vor; ohne sie fiele die App offline auf die Systemschrift zurück)
+  '/static/fonts/inter-variabel.woff2',
   '/static/logo.png',
   '/static/icons/logo-dunkel.png',
   '/static/icons/icon-192.png',
@@ -27,11 +31,20 @@ const SHELL = [
   '/static/icons/favicon-64.png',
 ];
 
+// Notseite (nur wenn noch keine App-Shell gespeichert ist): dunkle Bühne wie die Anmeldung,
+// Horizontlinie mit Lichtpunkt; nur style-Attribute (die CSP erlaubt keine <style>-Elemente)
 const OFFLINE_SEITE = `<!doctype html><html lang="de-AT"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Offline – FIX PV Energie</title>
-<body style="font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center">
-<div><p style="font-size:20px;font-weight:700;margin:0 0 8px">Sie sind offline.</p>
-<p style="margin:0">Bitte prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.</p></div></body></html>`;
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark"><meta name="theme-color" content="#060807">
+<title>Offline – FIX PV Energie</title>
+<body style="font-family:Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center;background:#060807;color:#EEF3F0;-webkit-font-smoothing:antialiased">
+<main style="max-width:340px">
+<div aria-hidden="true" style="position:relative;height:1px;margin:0 auto 28px;width:220px;background:linear-gradient(90deg,rgb(238 243 240 / 0),rgb(238 243 240 / .3),rgb(238 243 240 / 0))">
+<span style="position:absolute;left:50%;top:-3px;width:7px;height:7px;margin-left:-3.5px;border-radius:50%;background:#E9B65A;box-shadow:0 0 12px rgb(233 182 90 / .8)"></span></div>
+<p style="margin:0 0 10px;font-size:11px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#9EA9A4">FIX PV Energie</p>
+<h1 style="font-size:26px;line-height:1.2;font-weight:300;letter-spacing:-.02em;margin:0 0 10px">Sie sind offline.</h1>
+<p style="margin:0;font-size:15px;line-height:1.55;color:#9EA9A4">Bitte prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.</p>
+</main></body></html>`;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

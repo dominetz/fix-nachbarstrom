@@ -93,6 +93,8 @@ class Jahresrueckblick(BaseModel):
     tage_mit_daten: int
     summe: Tagesbilanz                  # datum = 1.1.
     monate: list[Tagesbilanz]           # je Monat mit Daten, datum = 1. des Monats
+    tage: list[float | None]            # Design-Runde: PV-Ertrag (kWh) je Kalendertag vom 1.1. bis `bis`,
+                                        # None = keine Daten (Regeln siehe „Design-Runde“ unten)
     bester_tag: Tagesbilanz | None      # höchster PV-Ertrag
     bester_monat: Tagesbilanz | None
     autarkster_tag: Tagesbilanz | None
@@ -158,8 +160,8 @@ export async function oeffneRueckblick({ anlage, jahr, holeJson /* async (pfad) 
  "rekord_tag":{"datum":"2026-06-21","pv_kwh":71.3,"verbrauch_kwh":24.1,"netz_bezug_kwh":0.4,"einspeisung_kwh":49.0,"eigenverbrauch_kwh":22.3,"autarkie_prozent":98.3,"eigenverbrauch_prozent":31.3},
  "heute_ist_rekord":false,"serie_tage":4,
  "abzeichen":[{"id":"erste_mwh","titel":"Erste Megawattstunde","text":"1.000 kWh Sonnenstrom erzeugt.","icon":"blitz","erreicht":true,"erreicht_am":"2025-07-02","fortschritt":1.0},
-              {"id":"serie_7","titel":"Sieben sonnige Tage","text":"7 Tage in Folge mindestens 50 % selbst versorgt.","icon":"flamme","erreicht":false,"erreicht_am":null,"fortschritt":0.57}],
- "tipps":[{"id":"jetzt","art":"jetzt_verbrauchen","titel":"Sonnenstrom übrig","text":"Gerade gehen 3,1 kW ins Netz. Ein guter Moment für Waschmaschine oder Geschirrspüler.","link":null,"link_text":null}],
+              {"id":"serie_7","titel":"7-Tage-Serie","text":"7 Tage in Folge mindestens 50 % selbst versorgt.","icon":"flamme","erreicht":false,"erreicht_am":null,"fortschritt":0.57}],
+ "tipps":[{"id":"jetzt_verbrauchen","art":"jetzt_verbrauchen","titel":"Überschuss jetzt nutzen","text":"Derzeit werden 3,1 kW ins Netz eingespeist. Ein guter Zeitpunkt für Waschmaschine, Geschirrspüler oder Trockner.","link":null,"link_text":null}],
  "speicher_potenzial":null,
  "annahmen":{"bezugspreis_eur_kwh":0.30,"einspeiseverguetung_eur_kwh":0.08,"co2_kg_kwh":0.2,"co2_quelle":"Beispielquelle 2025","hinweis":"Geschätzt mit 30 ct Bezugspreis und 8 ct Einspeisevergütung je kWh."}}
 ```
@@ -167,3 +169,52 @@ Ohne Speicher zusätzlich z. B.:
 ```json
 "speicher_potenzial":{"groesse_kwh":7.0,"zeitraum_tage":365,"mehr_eigenverbrauch_kwh_jahr":1640.0,"ersparnis_eur_jahr":360.8,"autarkie_vorher_prozent":34.0,"autarkie_nachher_prozent":63.0}
 ```
+Jahresrückblick (Inbetriebnahme 3.1.2026, abgerufen am 7.1.2026 um 13 Uhr; 4.1. verschneit, für den 5.1.
+liefert die Datenquelle nichts; Werte erfunden, Quoten gerundet):
+```json
+{"jahr":2026,"bis":"2026-01-07","tage_mit_daten":4,
+ "summe":{"datum":"2026-01-01","pv_kwh":48.84,"verbrauch_kwh":58.5,"netz_bezug_kwh":31.0,"einspeisung_kwh":21.6,"eigenverbrauch_kwh":27.24,"autarkie_prozent":47.01,"eigenverbrauch_prozent":55.77},
+ "monate":[{"datum":"2026-01-01","pv_kwh":48.84,"verbrauch_kwh":58.5,"netz_bezug_kwh":31.0,"einspeisung_kwh":21.6,"eigenverbrauch_kwh":27.24,"autarkie_prozent":47.01,"eigenverbrauch_prozent":55.77}],
+ "tage":[null,null,18.42,0.0,null,21.07,9.35],
+ "bester_tag":{"datum":"2026-01-06","pv_kwh":21.07,"verbrauch_kwh":15.2,"netz_bezug_kwh":4.3,"einspeisung_kwh":10.6,"eigenverbrauch_kwh":10.47,"autarkie_prozent":71.71,"eigenverbrauch_prozent":49.69},
+ "bester_monat":{"datum":"2026-01-01","pv_kwh":48.84,"verbrauch_kwh":58.5,"netz_bezug_kwh":31.0,"einspeisung_kwh":21.6,"eigenverbrauch_kwh":27.24,"autarkie_prozent":47.01,"eigenverbrauch_prozent":55.77},
+ "autarkster_tag":{"datum":"2026-01-06","pv_kwh":21.07,"verbrauch_kwh":15.2,"netz_bezug_kwh":4.3,"einspeisung_kwh":10.6,"eigenverbrauch_kwh":10.47,"autarkie_prozent":71.71,"eigenverbrauch_prozent":49.69},
+ "vorteil_eur":9.9,"co2_kg":6.0,"vorjahr_pv_kwh":null,
+ "annahmen":{"bezugspreis_eur_kwh":0.30,"einspeiseverguetung_eur_kwh":0.08,"co2_kg_kwh":0.123,"co2_quelle":"Umweltbundesamt 2025","hinweis":"Geschätzt mit 30 ct Bezugspreis und 8 ct Einspeisevergütung je kWh (Beispielwerte) und 123 g CO₂ je kWh Netzstrom (Umweltbundesamt 2025)."}}
+```
+
+## Design-Runde (16.12.2026, siehe VERTRAG-DESIGN.md): Ergänzungen
+
+**`Jahresrueckblick.tage`** – Tagesreihe für das „Sonnenjahr“ der Story. Einziges neues Feld; alle anderen
+Felder, Endpunkte, Cache-Zeiten und Grenzen bleiben.
+- Genau ein Wert je Kalendertag (Wiener Zeit) vom 1.1. von `jahr` bis `bis` einschließlich, in Datumsfolge:
+  `tage[i]` gehört zum 1.1. + i Tage, Länge = (`bis` − 1.1.) + 1 Tage (vergangenes Jahr 365 bzw. 366).
+  Tage mit Zeitumstellung sind ein Wert wie jeder andere.
+- Wert: PV-Ertrag des Tages in kWh, 2 Nachkommastellen, nie negativ. `0.0` = Daten vorhanden, aber kein
+  Ertrag (z. B. Schnee). `null` = keine Daten (vor der Inbetriebnahme oder von der Datenquelle nicht
+  geliefert): als Lücke zeigen, nicht als 0.
+- Laufendes Jahr: der letzte Wert ist heute bis jetzt (wie in `summe`).
+- Aus denselben Tagesbilanzen wie `summe`, `monate` und `bester_tag`: Anzahl der Werte ungleich `null` =
+  `tage_mit_daten`, Summe der Werte = `summe.pv_kwh` (bis auf Rundung), der höchste Wert steht am
+  `bester_tag`. Geprüft in `tests/vertrag.py` (`jahresrueckblick`).
+- Größe: rund 2 kB mehr je Antwort (Demo, 349 Tage: 4,7 → 6,7 kB).
+
+**Meilensteine** (API weiter `abzeichen`): sachliche Titel, IDs, Icons und Kriterien unverändert (die App
+merkt sich gesehene Meilensteine je ID). Titel ohne Prozentzahl, das genaue Kriterium steht im Text.
+
+| ID | Icon | bisher | jetzt | Text (Beispiel 10 kWp) |
+|---|---|---|---|---|
+| `erste_mwh` | blitz | Erste Megawattstunde | Erste Megawattstunde | 1.000 kWh Sonnenstrom erzeugt. |
+| `zehn_mwh` | stern | Zehn Megawattstunden | Zehn Megawattstunden | 10.000 kWh Sonnenstrom erzeugt. |
+| `sonnenkoenig` | krone | Sonnenkönig | Spitzentag | An einem Tag mindestens 50 kWh erzeugt (5 kWh je kWp). |
+| `winterheld` | schneeflocke | Winterheld | Starker Wintertag | An einem Tag im Dezember oder Jänner mindestens 20 kWh erzeugt (2 kWh je kWp). |
+| `autarkie_tag` | haus | Selbstversorger-Tag | Autarker Tag | An einem Tag mindestens 90 % selbst versorgt. |
+| `serie_7` | flamme | Sieben sonnige Tage | 7-Tage-Serie | 7 Tage in Folge mindestens 50 % selbst versorgt. |
+| `eigenverbrauch_monat` | blatt | Eigenverbrauchs-Monat | Überwiegend autarker Monat | Einen Kalendermonat lang mindestens 50 % selbst versorgt. |
+| `ein_jahr` | sonne | Ein Jahr Sonnenstrom | Ein Jahr in Betrieb | Ein Jahr seit der Inbetriebnahme. |
+
+**Texte** (Tipps, Hinweis): Sie-Form, sachlich, keine Ausrufezeichen, keine Emojis, Schätzungen mit „ca.“
+bzw. „geschätzt“ (geprüft in `tests/test_einblicke.py`). Tipp-Titel „Sonnenstrom übrig“ → „Überschuss jetzt
+nutzen“, „Sonnenstrom vom Tag“ → „Speicher versorgt das Haus“; „gerade gehen … ins Netz“ → „derzeit werden …
+ins Netz eingespeist“. Der Hinweis schreibt „CO₂“ (U+2082) statt „CO2“. Leerzeichen vor Einheiten bleiben
+normale Leerzeichen, die App macht daraus geschützte (`fest()` in einblicke.js).

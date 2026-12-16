@@ -1,10 +1,17 @@
-/* FIX PV Energie-App – „Ihr Solarjahr" als Story (WOW-Runde, Modul Rückblick)
+/* FIX PV Energie-App – „Ihr Solarjahr" als Story (Design-Runde „professionell, futuristisch, edel")
 
-   Idee: Ein Jahr wie ein Sonnentag über Vorarlberg. Die Sonne wandert mit den Folien über den
-   Himmel – Morgengrauen beim Intro, Mittag beim stärksten Tag, Goldene Stunde beim Vorteil (dort
-   wird sie zur Münze), Abendrot beim Klima, Nacht beim Dank. Berge und Himmel färben sich mit.
-   Jede Folie stellt ihre eigene Illustration auf dieselbe Landschaft: Haus, Straße mit E-Auto,
-   Monatssäulen, Wald, Sternenhimmel mit Polarlicht in Markengrün.
+   Leitidee „Energie als Licht": eine ruhige, fast schwarze Bühne, nur die Energie leuchtet. Herzstück ist
+   das „Sonnenjahr“ – Datenkunst statt Illustration: jeder Tag des Jahres ein feiner Lichtstrahl auf einem
+   Kreis (1. Jänner oben, im Uhrzeigersinn), Länge nach Tagesertrag, Helligkeit nach Wert. Der Kreis ist
+   ein gemeinsames Bühnenelement: Er baut sich im Intro in einer Umdrehung auf, trägt dann die Jahreszahl,
+   die Jahressumme und den stärksten Tag (beschriftet) und tritt danach zurück. Die übrigen Folien sind
+   typografisch: zwölf schlanke Monatsbalken, ein präziser Ring für die Autarkie, der Vorteil in Euro mit
+   seinen zwei Quellen, das eingesparte CO₂ als Lichtpunkte (jeder Punkt eine feste Menge). Zum Schluss
+   Dank, Zahlen und ein Teilbild (dunkles Poster mit dem Sonnenjahr, ohne Name und Ort).
+
+   Daten: `tage` (PV-kWh je Tag vom 1.1. bis `bis`, VERTRAG-DESIGN.md) ergibt einen Strahl je Tag. Fehlt
+   die Reihe, zeigt der Kreis zwölf Monatsfelder aus feinen Höhenlinien (mittlerer Tagesertrag je Monat)
+   und den stärksten Tag als einzelnen Strahl – es wird nichts erfunden.
 
    Schnittstelle (VERTRAG-WOW.md):
      rueckblickAnbieten(heute, { demo, anlage }) → true vom 1.12. bis 31.1. (Wiener Zeit) oder im Demo-Modus;
@@ -12,24 +19,32 @@
      oeffneRueckblick({ anlage, jahr, holeJson, kontakt, beimSchliessen }) → Promise<{ schliessen() }>
    Zusätzlich: rueckblickJahr(heute) → das passende Jahr (im Jänner das Vorjahr).
 
-   CSP: kein innerHTML, keine <style>-Elemente, Bilder nur von 'self' (Logo). Das Teilbild wird per
-   Canvas gezeichnet und als Datei geteilt bzw. über <a download> mit Blob-URL gespeichert (kein
-   <img src="blob:…"> nötig). static/css/rueckblick.css lädt das Modul selbst, falls die Seite es
-   nicht schon verlinkt. Zahlen: alles Geschätzte mit „ca.“ und genannter Annahme. */
+   CSP: kein innerHTML, keine <style>-Elemente, Bilder nur von 'self' (Logo). Das Teilbild wird per Canvas
+   gezeichnet und als Datei geteilt bzw. über <a download> mit Blob-URL gespeichert (kein <img src="blob:…">
+   nötig). static/css/rueckblick.css lädt das Modul selbst, falls die Seite es nicht schon verlinkt.
+   Bewegung: eine einzige requestAnimationFrame-Schleife (Bühne), sie läuft nur, solange sich etwas bewegt,
+   und hält beim Festhalten bzw. in verborgenen Tabs an. Zahlen: alles Geschätzte mit „ca.“ und Annahme. */
 
 import { h, s, zahl, euro, monatName, datumLang, hochzaehlen, reduzierteBewegung, tippen, TZ } from './format.js';
 
 const CSS_URL = new URL('../css/rueckblick.css', import.meta.url).href;
-const LOGO_URL = new URL('../logo.png', import.meta.url).href;                 // schwarze Schrift (Teilbild, auf Weiß)
 const LOGO_HELL_URL = new URL('../icons/logo-dunkel.png', import.meta.url).href; // helle Schrift für dunklen Grund
 
 const DAUER_MS = 6000;                 // automatisches Weiterblättern je Folie
+const AUFBAU_MS = 2800;                // eine Umdrehung: das Sonnenjahr baut sich im Intro auf
 const AUTO_KWH_JE_100KM = 18;          // Annahme E-Auto, wird auf der Folie genannt
 const ERDUMFANG_KM = 40075;            // Äquator
 const WOCHENTAGE = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 const MONATSKUERZEL = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
-const SCHRIFT = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+const SCHRIFT = '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 const FOKUSSIERBAR = 'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+// Farben für Canvas: Dunkel-Token aus app.css (die Story ist immer dunkel), Markengrün #57B33E
+const F = {
+  buehne: '#060807', text: '#EEF3F0', text2: '#9EA9A4', text3: '#7F8A85',
+  gruen: '#57B33E', gruenText: '#86DB6B', linie: 'rgba(238, 243, 240, 0.14)',
+};
+const LICHT = [242, 255, 236];         // fast weißes Licht (Spitze des stärksten Tags)
 
 // ====================================================================== Öffentliche Schnittstelle
 
@@ -76,9 +91,10 @@ function gueltig(datum) {
   return datum instanceof Date && !Number.isNaN(datum.getTime()) ? datum : new Date();
 }
 const istZahl = Number.isFinite;
+const klemme = (x, a, b) => Math.min(b, Math.max(a, x));
 const fFaktor = new Intl.NumberFormat('de-AT', { maximumFractionDigits: 3 });
 /** CO₂-Faktor je kWh: 0,123 kg → „123 g“, 1,25 kg → „1,25 kg“. */
-const co2Faktor = (kg) => (kg < 1 ? `${fFaktor.format(Math.round(kg * 1000))}\u00A0g` : `${fFaktor.format(kg)}\u00A0kg`);
+const co2Faktor = (kg) => (kg < 1 ? `${fFaktor.format(Math.round(kg * 1000))} g` : `${fFaktor.format(kg)} kg`);
 const mitCo2Zeichen = (text) => String(text || '').replace(/CO2/g, 'CO₂');
 const isoMonat = (iso) => Number(String(iso || '').slice(5, 7));
 function wochentag(iso) {
@@ -87,6 +103,7 @@ function wochentag(iso) {
 }
 const warte = (ms) => new Promise((fertig) => setTimeout(fertig, ms));
 const ganzOderKomma = (x) => zahl(x, Number.isInteger(Math.round(x * 10) / 10) ? 0 : 1);
+const webKurz = (kontakt) => (kontakt?.web ? String(kontakt.web).replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '') : '');
 
 let cssVersprechen = null;
 /** Lädt rueckblick.css einmal nach (CSP style-src-elem 'self' erlaubt <link>). */
@@ -104,6 +121,18 @@ function ladeCss() {
   return cssVersprechen;
 }
 
+let schriftVersprechen = null;
+/** Inter für Canvas-Text bereitstellen (höchstens 1,5 s warten, sonst Systemschrift). */
+function schriftBereit() {
+  if (!schriftVersprechen) {
+    const laden = document.fonts?.load
+      ? Promise.all(['250 100px Inter', '400 20px Inter', '500 20px Inter', '600 20px Inter'].map((f) => document.fonts.load(f))).catch(() => {})
+      : Promise.resolve();
+    schriftVersprechen = Promise.race([laden, warte(1500)]);
+  }
+  return schriftVersprechen;
+}
+
 function ladeBild(url) {
   return new Promise((fertig, fehler) => {
     const bild = new Image();
@@ -114,13 +143,13 @@ function ladeBild(url) {
 }
 
 const IKONEN = {
-  zu: ['M6 6l12 12M18 6 6 18'],
-  pause: ['M9 5.5v13M15 5.5v13'],
-  abspielen: ['M8 5.5v13l10-6.5z'],
-  teilen: ['M12 3.5v11', 'M7.5 8 12 3.5 16.5 8', 'M5.5 12.5v6a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-6'],
-  nochmal: ['M4.5 12a7.5 7.5 0 1 0 2.2-5.3', 'M4.5 4.5v4h4'],
-  weiter: ['M9.5 6l6 6-6 6'],
-  warnung: ['M12 4 2.8 19.5h18.4z', 'M12 10v4.5', 'M12 17.2v.1'],
+  zu: ['M6.5 6.5l11 11M17.5 6.5l-11 11'],
+  pause: ['M9 6v12M15 6v12'],
+  abspielen: ['M8.5 6.2v11.6L18 12z'],
+  teilen: ['M12 3.8v10.4', 'M8 7.6 12 3.8l4 3.8', 'M6 11.5v6.7c0 .9.7 1.6 1.6 1.6h8.8c.9 0 1.6-.7 1.6-1.6v-6.7'],
+  nochmal: ['M4.8 12a7.2 7.2 0 1 0 2.1-5.1', 'M4.8 4.6v3.8h3.8'],
+  weiter: ['M10 6.5l5.5 5.5-5.5 5.5'],
+  warnung: ['M12 4.2 3.2 19.2h17.6z', 'M12 10v4.2', 'M12 16.9v.1'],
 };
 function ikon(name) {
   return s('svg', { class: `rb-ikon rb-ikon--${name}`, viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' },
@@ -140,11 +169,13 @@ function zaehler(ziel, formatieren, { dauer = 1500, klasse = '' } = {}) {
   };
 }
 
-/** Verkleinert eine einzeilige Zeile, bis sie in ihren Container passt. */
-function passeEin(el) {
+/** Verkleinert eine einzeilige Zeile, bis sie in ihren Container (bzw. einen Anteil davon) passt. */
+function passeEin(el, anteil = 1) {
   if (!el?.isConnected) return;
   el.style.removeProperty('font-size');
-  const platz = el.parentElement.clientWidth;
+  const eltern = el.parentElement;
+  const st = getComputedStyle(eltern);
+  const platz = (eltern.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight)) * anteil;
   const breite = el.scrollWidth;
   if (breite > platz && platz > 0) {
     const groesse = parseFloat(getComputedStyle(el).fontSize);
@@ -152,9 +183,327 @@ function passeEin(el) {
   }
 }
 
+/**
+ * Lage eines Elements im Rahmen in px. Rechnet mit offsetLeft/offsetTop, damit laufende
+ * Eintritts-Animationen (transform) das Ergebnis nicht verfälschen.
+ */
+function lageImRahmen(el, rahmen) {
+  if (!el || !rahmen) return null;
+  let x = 0;
+  let y = 0;
+  let e = el;
+  while (e && e !== rahmen) { x += e.offsetLeft; y += e.offsetTop; e = e.offsetParent; }
+  if (e !== rahmen) return null;
+  return { x, y, b: el.offsetWidth, h: el.offsetHeight };
+}
+
 const ein = (i, extra = '') => ({ class: `rb-ein ${extra}`.trim(), style: `--i:${i}` });
 
+// ====================================================================== Sonnenjahr: Modell
+
+const VOLL = Math.PI * 2;
+const TAG_MS = 864e5;
+const tageImJahr = (jahr) => Math.round((Date.UTC(jahr + 1, 0, 1) - Date.UTC(jahr, 0, 1)) / TAG_MS);
+const monatsAnfang = (jahr, m) => Math.round((Date.UTC(jahr, m, 1) - Date.UTC(jahr, 0, 1)) / TAG_MS);
+/** Tag im Jahr (0 = 1. Jänner) für ein ISO-Datum, sonst -1. */
+function tagIndex(iso, jahr) {
+  const [j, m, t] = String(iso || '').slice(0, 10).split('-').map(Number);
+  if (j !== jahr || !m || !t) return -1;
+  return Math.round((Date.UTC(j, m - 1, t) - Date.UTC(jahr, 0, 1)) / TAG_MS);
+}
+/** Winkel: 1. Jänner oben, im Uhrzeigersinn; `grenze` = Beginn von Tag i, `tagWinkel` = Mitte von Tag i. */
+const grenzWinkel = (i, n) => -Math.PI / 2 + VOLL * (i / n);
+const tagWinkel = (i, n) => grenzWinkel(i + 0.5, n);
+function winkelAbstand(a, b) {
+  const d = Math.abs(((a - b) % VOLL + VOLL) % VOLL);
+  return Math.min(d, VOLL - d);
+}
+
+// Lichtrampe der Strahlen: schwach → Markengrün → Leuchtgrün (--gruen-hell dunkel) → fast Weiß
+const RAMPE = [[0, [36, 70, 31]], [0.4, [70, 150, 50]], [0.66, [87, 179, 62]], [0.86, [124, 219, 92]], [1, [222, 250, 208]]];
+function rampe(t) {
+  const x = klemme(t, 0, 1);
+  for (let i = 1; i < RAMPE.length; i += 1) {
+    const [b, fb] = RAMPE[i];
+    if (x <= b) {
+      const [a, fa] = RAMPE[i - 1];
+      const u = (x - a) / (b - a);
+      return fa.map((w, k) => Math.round(w + (fb[k] - w) * u));
+    }
+  }
+  return RAMPE[RAMPE.length - 1][1];
+}
+const mische = (fa, fb, u) => fa.map((w, k) => Math.round(w + (fb[k] - w) * u));
+const rgba = ([r, g, b], a = 1) => `rgba(${r}, ${g}, ${b}, ${klemme(a, 0, 1).toFixed(3)})`;
+
+/**
+ * Das Sonnenjahr aus dem Jahresrückblick: mit `tage` je Tag ein Strahl, sonst je Monat der mittlere
+ * Tagesertrag (nur Tage mit Daten: ab Inbetriebnahme bis `bis`). Der stärkste Tag kommt aus `bester_tag`,
+ * damit Grafik und Text dasselbe sagen.
+ */
+function sonnenjahr(d, jahr, inbetriebnahme, monate) {
+  const n = tageImJahr(jahr);
+  const bt = d.bester_tag && istZahl(d.bester_tag.pv_kwh) && d.bester_tag.pv_kwh > 0 ? d.bester_tag : null;
+  const btIndex = bt ? tagIndex(bt.datum, jahr) : -1;
+  const roh = Array.isArray(d.tage) && d.tage.length > 0 && d.tage.length <= n
+    ? d.tage.map((x) => (istZahl(x) && x >= 0 ? x : null)) : null;
+  const gemessen = roh ? roh.filter((x) => x !== null) : [];
+  if (roh && gemessen.some((x) => x > 0)) {
+    const spitze = Math.max(...gemessen);
+    const max = Math.max(spitze, bt?.pv_kwh || 0);
+    const bester = btIndex >= 0 && btIndex < roh.length ? btIndex : roh.indexOf(spitze);
+    const strahlen = roh.map((v, i) => {
+      const w = tagWinkel(i, n);
+      return { c: Math.cos(w), s: Math.sin(w), rel: v === null ? null : v / max, farbe: v === null ? null : rampe(v / max) };
+    });
+    return { art: 'tage', jahr, n, max, strahlen, ende: roh.length - 1, bester, besterWert: bt ? bt.pv_kwh : spitze };
+  }
+  const bisIndex = tagIndex(d.bis, jahr);
+  const ende = bisIndex >= 0 ? Math.min(bisIndex, n - 1) : n - 1;
+  const ib = String(inbetriebnahme || '');
+  const start = ib.startsWith(String(jahr)) ? Math.max(0, tagIndex(ib, jahr)) : 0;
+  const felder = monate.map((summe, m) => {
+    if (!istZahl(summe) || summe < 0) return null;
+    const von = Math.max(monatsAnfang(jahr, m), start);
+    const bis = Math.min(monatsAnfang(jahr, m + 1) - 1, ende);
+    return bis >= von ? { von, bis, mittel: summe / (bis - von + 1) } : null;
+  });
+  const mittel = felder.filter(Boolean).map((f) => f.mittel);
+  if (!mittel.length) return null;
+  const max = Math.max(...mittel, bt?.pv_kwh || 0) || 1;
+  return { art: 'monate', jahr, n, max, felder, ende, bester: btIndex, besterWert: bt ? bt.pv_kwh : null };
+}
+
+// ====================================================================== Sonnenjahr: Zeichnung (Bühne und Teilbild)
+
+// Maße relativ zum Durchmesser D: Grundkreis, Strahlbeginn, größte Strahllänge, Monatskranz außen
+const RING = { basis: 0.287, r0: 0.3, lang: 0.15, kranz: 0.482 };
+/** Anteil der Ringmitte, den eine Zahl höchstens einnimmt (Luft zum Innenkreis). */
+const RING_ZAHL = 0.86;
+const WELLE = 0.14;                    // Breite der Aufbau-Welle (Anteil des Jahres)
+
+/** Breite eines gesperrten Texts (Zeichen einzeln, damit Sperrung auch ohne ctx.letterSpacing klappt). */
+function sperrBreite(g, text, abstand) {
+  const zeichen = [...text];
+  return zeichen.reduce((summe, z) => summe + g.measureText(z).width, 0) + abstand * Math.max(0, zeichen.length - 1);
+}
+function sperrText(g, text, x, y, abstand, ausrichtung = 'left') {
+  const gesamt = sperrBreite(g, text, abstand);
+  let px = ausrichtung === 'center' ? x - gesamt / 2 : ausrichtung === 'right' ? x - gesamt : x;
+  const alt = g.textAlign;
+  g.textAlign = 'left';
+  for (const z of text) { g.fillText(z, px, y); px += g.measureText(z).width + abstand; }
+  g.textAlign = alt;
+  return gesamt;
+}
+
+/** Anteil des Aufbaus für einen Zeitpunkt t (0..1 im Jahr): eine weiche Welle im Uhrzeigersinn. */
+function aufbauAnteil(auf, t) {
+  if (auf >= 1) return 1;
+  const p = klemme((auf * (1 + WELLE) - t) / WELLE, 0, 1);
+  return 1 - (1 - p) ** 3;
+}
+
+/**
+ * Zeichnet Skala und Strahlen des Sonnenjahrs um den Ursprung (Aufrufer verschiebt), ohne Schrift.
+ * D = Durchmesser in Zeichen-Einheiten; auf: Aufbau 0..1 (im Uhrzeigersinn); hervor: stärksten Tag
+ * hervorheben 0..1; dimmen: übrige Tage zurücknehmen 0..1.
+ */
+function zeichneSonnenjahr(g, sj, D, { auf = 1, hervor = 0, dimmen = hervor } = {}) {
+  const r0 = RING.r0 * D;
+  const L = RING.lang * D;
+  const rb = RING.basis * D;
+  const strich = Math.max(0.7, D * 0.0027);
+  const anteil = (t) => aufbauAnteil(auf, t);
+  const rest = 1 - 0.62 * dimmen;
+  const linie = (c, sn, a, b) => { g.beginPath(); g.moveTo(c * a, sn * a); g.lineTo(c * b, sn * b); g.stroke(); };
+  const punkt = (i, a, farbe = [238, 243, 240]) => {
+    const w = tagWinkel(i, sj.n);
+    g.fillStyle = rgba(farbe, a);
+    g.beginPath(); g.arc(Math.cos(w) * r0, Math.sin(w) * r0, strich * 0.6, 0, VOLL); g.fill();
+  };
+  g.save();
+  g.lineCap = 'round';
+
+  // Grundkreis mit Monatsmarken (Quartale länger, Jänner hell) – wie die Skala eines Messinstruments
+  g.lineWidth = Math.max(0.75, D * 0.0021);
+  g.strokeStyle = 'rgba(238, 243, 240, 0.16)';
+  g.beginPath(); g.arc(0, 0, rb, 0, VOLL); g.stroke();
+  for (let m = 0; m < 12; m += 1) {
+    const w = grenzWinkel(monatsAnfang(sj.jahr, m), sj.n);
+    const quartal = m % 3 === 0;
+    g.strokeStyle = `rgba(238, 243, 240, ${m === 0 ? 0.8 : quartal ? 0.45 : 0.26})`;
+    linie(Math.cos(w), Math.sin(w), rb, rb - D * (quartal ? 0.024 : 0.013));
+  }
+
+  if (sj.art === 'tage') {
+    // je Tag ein dünner Strahl, Länge und Helligkeit nach Ertrag; 0 kWh = kurzer Punkt, null = Lücke
+    sj.strahlen.forEach((st, i) => {
+      if (st.rel === null) return;
+      const p = anteil(i / sj.n);
+      if (p <= 0) return;
+      const ist = i === sj.bester;
+      const a = (0.42 + 0.58 * st.rel) * p * (ist ? 1 : rest);
+      if (st.rel === 0) { punkt(i, a, st.farbe); return; }
+      g.lineWidth = ist ? strich * (1 + 0.7 * hervor) : strich;
+      g.strokeStyle = rgba(ist ? mische(st.farbe, LICHT, hervor) : st.farbe, a);
+      linie(st.c, st.s, r0, r0 + Math.max(strich * 0.3, L * st.rel * p));
+    });
+    // noch offene Tage bis Jahresende: feine Punkte, der Kreis bleibt als Jahr lesbar
+    for (let i = sj.ende + 1; i < sj.n; i += 1) punkt(i, 0.13 * anteil(i / sj.n) * rest);
+  } else {
+    // Rückfall ohne Tageswerte: je Monat ein Bogenfeld aus feinen Höhenlinien bis zum mittleren Tagesertrag
+    const luecke = (VOLL / sj.n) * 1.3;
+    const schritt = Math.max(2.2, D * 0.0105);
+    sj.felder.forEach((fe) => {
+      if (!fe) return;
+      const p = anteil(fe.von / sj.n);
+      if (p <= 0) return;
+      const w0 = grenzWinkel(fe.von, sj.n) + luecke;
+      const w1 = grenzWinkel(fe.bis + 1, sj.n) - luecke;
+      const rel = fe.mittel / sj.max;
+      const oben = r0 + L * rel * p;
+      g.lineWidth = Math.max(0.6, D * 0.0017);
+      for (let r = r0; r <= oben - schritt * 0.6; r += schritt) {
+        const k = (r - r0) / L;
+        g.strokeStyle = rgba(rampe(k), (0.12 + 0.45 * (k / Math.max(rel, 0.05))) * p * rest);
+        g.beginPath(); g.arc(0, 0, r, w0, w1); g.stroke();
+      }
+      g.lineWidth = Math.max(1, D * 0.0034);
+      g.strokeStyle = rgba(rampe(rel), 0.95 * p * rest);
+      g.beginPath(); g.arc(0, 0, oben, w0, w1); g.stroke();
+    });
+    for (let i = sj.ende + 1; i < sj.n; i += 1) punkt(i, 0.13 * anteil(i / sj.n) * rest);
+  }
+
+  // Stärkster Tag: im Rückfall als einzelner echter Strahl; hervorgehoben mit Lichtpunkt an der Spitze
+  if (sj.bester >= 0 && istZahl(sj.besterWert)) {
+    const w = tagWinkel(sj.bester, sj.n);
+    const c = Math.cos(w);
+    const sn = Math.sin(w);
+    const p = anteil(sj.bester / sj.n);
+    const spitze = r0 + L * (sj.besterWert / sj.max) * p;
+    if (sj.art === 'monate' && p > 0) {
+      // ohne Hervorhebung zurückhaltend, damit der einzelne Strahl nicht wie ein Zeiger wirkt
+      g.lineWidth = strich * (1.2 + 0.5 * hervor);
+      g.strokeStyle = rgba(mische(rampe(sj.besterWert / sj.max), LICHT, 0.15 + 0.85 * hervor), p * (0.7 + 0.3 * hervor));
+      linie(c, sn, r0, spitze);
+    }
+    if (hervor > 0.01 && p > 0) {
+      const rad = D * 0.022;
+      const v = g.createRadialGradient(c * spitze, sn * spitze, 0, c * spitze, sn * spitze, rad);
+      v.addColorStop(0, `rgba(242, 255, 236, ${(0.95 * hervor).toFixed(3)})`);
+      v.addColorStop(0.25, `rgba(190, 245, 170, ${(0.45 * hervor).toFixed(3)})`);
+      v.addColorStop(1, 'rgba(124, 219, 92, 0)');
+      g.fillStyle = v;
+      g.beginPath(); g.arc(c * spitze, sn * spitze, rad, 0, VOLL); g.fill();
+    }
+  }
+
+  // Lichtzeiger während des Aufbaus: eine feine Linie, die das Jahr einmal umrundet
+  if (auf > 0 && auf < 1) {
+    const w = grenzWinkel(Math.min(1, auf * (1 + WELLE)) * sj.n, sj.n);
+    const a = 1 - klemme((auf - 0.8) / 0.2, 0, 1);
+    const c = Math.cos(w);
+    const sn = Math.sin(w);
+    const aussen = r0 + L * 1.1;
+    const v = g.createLinearGradient(c * rb, sn * rb, c * aussen, sn * aussen);
+    v.addColorStop(0, 'rgba(242, 255, 236, 0)');
+    v.addColorStop(1, `rgba(242, 255, 236, ${(0.75 * a).toFixed(3)})`);
+    g.strokeStyle = v;
+    g.lineWidth = Math.max(0.75, D * 0.0022);
+    linie(c, sn, rb, aussen);
+    g.fillStyle = `rgba(242, 255, 236, ${(0.9 * a).toFixed(3)})`;
+    g.beginPath(); g.arc(c * aussen, sn * aussen, strich * 0.9, 0, VOLL); g.fill();
+  }
+  g.restore();
+}
+
+/** Monatsbuchstaben außen am Kranz und die Marke des stärksten Tags (neben ihr weichen die Buchstaben aus). */
+function zeichneKranz(g, sj, D, { auf = 1, hervor = 0, marke = '' } = {}) {
+  const R = RING.kranz * D;
+  const fs = D * 0.029;
+  g.save();
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  let mw = null;
+  let halb = 0;
+  if (marke && hervor > 0.01 && sj.bester >= 0) {
+    g.font = `600 ${fs.toFixed(2)}px ${SCHRIFT}`;
+    mw = tagWinkel(sj.bester, sj.n);
+    halb = (sperrBreite(g, marke, fs * 0.12) / 2 + fs * 0.9) / R;
+  }
+  g.font = `500 ${fs.toFixed(2)}px ${SCHRIFT}`;
+  for (let m = 0; m < 12; m += 1) {
+    const w = (grenzWinkel(monatsAnfang(sj.jahr, m), sj.n) + grenzWinkel(monatsAnfang(sj.jahr, m + 1), sj.n)) / 2;
+    let a = 0.9 * aufbauAnteil(auf, monatsAnfang(sj.jahr, m) / sj.n);
+    if (mw !== null && winkelAbstand(w, mw) < halb) a *= 1 - hervor;
+    if (a <= 0.01) continue;
+    g.fillStyle = `rgba(127, 138, 133, ${a.toFixed(3)})`;
+    g.fillText(MONATSKUERZEL[m], Math.cos(w) * R, Math.sin(w) * R);
+  }
+  if (mw !== null) {
+    g.font = `600 ${fs.toFixed(2)}px ${SCHRIFT}`;
+    g.fillStyle = `rgba(242, 255, 236, ${hervor.toFixed(3)})`;
+    sperrText(g, marke, Math.cos(mw) * R, Math.sin(mw) * R, fs * 0.12, 'center');
+  }
+  g.restore();
+}
+
+/**
+ * Weiches Leuchten für eine Leinwand mit durchsichtigem Grund: in zwei Stufen verkleinert und vergrößert
+ * aufaddiert – wirkt wie ein Weichzeichner, braucht keinen Canvas-Filter (läuft auch in Safari).
+ */
+const bloomPuffer = [];
+function leuchten(leinwand, staerke = 1) {
+  const b = leinwand.width;
+  const hh = leinwand.height;
+  if (!b || !hh) return;
+  let quelle = leinwand;
+  const stufen = [4, 12].map((faktor, i) => {
+    const p = bloomPuffer[i] || (bloomPuffer[i] = document.createElement('canvas'));
+    const w = Math.max(1, Math.round(b / faktor));
+    const ph = Math.max(1, Math.round(hh / faktor));
+    if (p.width !== w || p.height !== ph) { p.width = w; p.height = ph; }
+    const pg = p.getContext('2d');
+    pg.clearRect(0, 0, w, ph);
+    pg.imageSmoothingEnabled = true;
+    pg.imageSmoothingQuality = 'high';
+    pg.drawImage(quelle, 0, 0, w, ph);
+    quelle = p;
+    return p;
+  });
+  const g = leinwand.getContext('2d');
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = 'lighter';
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  g.globalAlpha = 0.6 * staerke;
+  g.drawImage(stufen[0], 0, 0, b, hh);
+  g.globalAlpha = 0.9 * staerke;
+  g.drawImage(stufen[1], 0, 0, b, hh);
+  g.restore();
+}
+
 // ====================================================================== Kennzahlen (eine Quelle für Folien und Teilbild)
+
+/** Vorteil in seine zwei Quellen zerlegt – nur, wenn die Summe zum gemeldeten Vorteil passt. */
+function vorteilTeile(d) {
+  const a = d.annahmen || {};
+  const su = d.summe || {};
+  if (![a.bezugspreis_eur_kwh, a.einspeiseverguetung_eur_kwh, su.eigenverbrauch_kwh, su.einspeisung_kwh, d.vorteil_eur].every(istZahl)) return null;
+  const selbst = Math.max(0, su.eigenverbrauch_kwh) * a.bezugspreis_eur_kwh;
+  const netz = Math.max(0, su.einspeisung_kwh) * a.einspeiseverguetung_eur_kwh;
+  if (!(selbst > 0 && netz >= 0) || Math.abs(selbst + netz - d.vorteil_eur) > Math.max(2, d.vorteil_eur * 0.02)) return null;
+  return { selbst, netz, bezug: a.bezugspreis_eur_kwh, verguetung: a.einspeiseverguetung_eur_kwh };
+}
+
+/** Wie viel CO₂ ein Lichtpunkt bedeutet: eine runde Menge, sodass 40 bis 240 Punkte entstehen. */
+function punktMenge(kg) {
+  for (const e of [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000]) if (kg / e <= 240) return e;
+  return Math.ceil(kg / 240 / 1000) * 1000;
+}
 
 function kennzahlen(d, anlage, jahr) {
   const summe = d.summe || {};
@@ -172,6 +521,8 @@ function kennzahlen(d, anlage, jahr) {
   const ganzesJahr = String(d.bis || '') >= `${jahr}-12-31`;
   const ib = String(anlage?.inbetriebnahme || '');
   const von = ib.startsWith(String(jahr)) ? ib : `${jahr}-01-01`;
+  const sj = sonnenjahr(d, jahr, ib, monate);
+  const bt = d.bester_tag && d.bester_tag.pv_kwh > 0 ? d.bester_tag : null;
   return {
     pv,
     pvText: zahl(pv, pv < 100 ? 1 : 0),
@@ -185,14 +536,18 @@ function kennzahlen(d, anlage, jahr) {
     autarkie: summe.autarkie_prozent,
     eigenverbrauch: summe.eigenverbrauch_prozent,
     vorteil: istZahl(d.vorteil_eur) && d.vorteil_eur > 0 ? d.vorteil_eur : null,
+    teile: vorteilTeile(d),
     co2,
-    co2Text: co2 === null ? '' : co2 >= 1000 ? `${zahl(co2 / 1000, 1)}\u00A0t` : `${zahl(co2, 0)}\u00A0kg`,
+    co2Tonnen: co2 !== null && co2 >= 1000,
+    co2Text: co2 === null ? '' : co2 >= 1000 ? `${zahl(co2 / 1000, 1)} t` : `${zahl(co2, 0)} kg`,
     vorjahr: istZahl(d.vorjahr_pv_kwh) && d.vorjahr_pv_kwh > 0 ? d.vorjahr_pv_kwh : null,
     ganzesJahr,
     zeitraum: ganzesJahr && von.endsWith('-01-01')
       ? `Das ganze Jahr ${jahr}`
       : `${datumLang(von, { jahr: false })} bis ${datumLang(d.bis)}`,
     annahmen: d.annahmen || {},
+    sj,
+    besterTagKurz: bt ? datumLang(bt.datum, { jahr: false }) : '',
   };
 }
 
@@ -202,161 +557,234 @@ function vorjahrVergleich(k, jahr) {
   const p = Math.round(Math.abs(diff));
   const vj = jahr - 1;
   if (p < 1) return { text: `Etwa gleich viel wie ${vj}.`, plus: true };
-  if (diff > 0) return { text: k.ganzesJahr ? `${p}\u00A0% mehr als ${vj}.` : `Schon jetzt ${p}\u00A0% mehr als im ganzen Jahr ${vj}.`, plus: true };
-  return { text: k.ganzesJahr ? `${p}\u00A0% weniger als ${vj}.` : `Zum Vergleich: ${zahl(k.vorjahr)}\u00A0kWh im ganzen Jahr ${vj}.`, plus: false };
+  if (diff > 0) return { text: k.ganzesJahr ? `${p} % mehr als ${vj}.` : `Schon jetzt ${p} % mehr als im ganzen Jahr ${vj}.`, plus: true };
+  return { text: k.ganzesJahr ? `${p} % weniger als ${vj}.` : `Zum Vergleich: ${zahl(k.vorjahr)} kWh im ganzen Jahr ${vj}.`, plus: false };
 }
 
-// ====================================================================== Landschaft (gemeinsame Bühne)
+/** Ein Satz, der das Sonnenjahr für Bildschirmleser beschreibt. */
+function sonnenjahrText(k) {
+  if (!k.sj) return '';
+  const art = k.sj.art === 'tage'
+    ? 'ein Lichtstrahl je Tag, im Kreis vom 1. Jänner oben im Uhrzeigersinn; je länger der Strahl, desto mehr Sonnenstrom'
+    : 'je Monat ein Bogen, im Kreis vom Jänner oben im Uhrzeigersinn; je weiter außen, desto mehr Sonnenstrom am Tag';
+  const tag = k.besterTagKurz ? ` Der längste Strahl ist Ihr stärkster Tag, der ${k.besterTagKurz}.` : '';
+  const monat = k.besterMonat ? ` Am meisten im ${monatName(k.besterMonatIndex + 1)}.` : '';
+  return `Grafik „Sonnenjahr“: ${art}.${tag}${monat}`;
+}
 
-// Koordinaten: viewBox 0 0 400 400, unten bündig (xMidYMax slice); Folien-Requisiten nutzen dasselbe System.
-const BERG_FERN = 'M0 250 L18 236 L34 241 L58 214 L72 222 L96 188 L108 196 L122 178 L140 205 L156 198 L172 214 '
-  + 'L196 206 L214 220 L232 202 L250 172 L258 180 L266 160 L276 174 L286 152 L298 176 L312 190 L334 184 '
-  + 'L352 204 L376 196 L400 212 V400 H0 Z';
-const SCHNEELINIE = 'M0 0 H400 V190 L384 194 L370 188 L352 195 L336 189 L318 196 L300 186 L290 191 L276 182 '
-  + 'L262 189 L248 183 L232 191 L214 185 L196 193 L176 187 L158 194 L140 187 L124 195 L108 189 L92 196 L74 190 '
-  + 'L56 197 L36 191 L18 197 L0 192 Z';
-const BERG_MITTE = 'M0 286 C28 270 52 262 84 268 C116 274 132 252 166 250 C200 248 214 268 246 270 '
-  + 'C278 272 300 250 336 252 C366 254 384 266 400 262 V400 H0 Z';
-const HUEGEL = 'M0 330 C40 318 86 312 132 320 C178 328 206 336 252 330 C298 324 340 306 400 312 V400 H0 Z';
-const MODULE = 'M126 262 L150 214 H250 L274 262 Z';
-const STRASSE = 'M-40 366 C20 350 84 338 146 344 C208 350 248 360 300 352 C350 344 384 332 450 336';
+// ====================================================================== Bühne (Lichtfelder und Sonnenjahr, eine Bildschleife)
 
-let idZaehler = 0;
+class Buehne {
+  constructor(reduziert) {
+    this.reduziert = reduziert;
+    this.leinwand = h('canvas', { class: 'rb-ring-leinwand' });
+    this.ring = h('div', { class: 'rb-ring ist-aus' }, h('div', { class: 'rb-ring-licht' }), this.leinwand);
+    this.el = h('div', { class: 'rb-buehne', 'aria-hidden': 'true' },
+      h('div', { class: 'rb-feld rb-feld--a' }), h('div', { class: 'rb-feld rb-feld--b' }), this.ring);
+    this.sj = null;
+    this.marke = '';
+    this.dmax = 0;
+    this.dpr = 1;
+    this.lage = null;
+    this.auf = 1;
+    this.hervor = 0;
+    this.zielHervor = 0;
+    this.aufbauSeit = null;
+    this.laeufer = new Set();
+    this.raf = 0;
+    this.letzt = 0;
+    this.angehalten = false;
+    this.zerstoert = false;
+    this.kranz = true;
+  }
 
-function sternenfeld(anzahl = 54) {
-  let x = 20261;
-  const zufall = () => ((x = (x * 16807) % 2147483647) / 2147483647);
-  return Array.from({ length: anzahl }, (_, i) => s('circle', {
-    cx: (zufall() * 100).toFixed(1), cy: (zufall() * 118).toFixed(1),
-    r: (0.16 + zufall() * zufall() * 0.62).toFixed(2), style: `--i:${i % 7}`,
+  daten(sj, marke) {
+    this.sj = sj;
+    this.marke = marke;
+    this.auf = 1;
+    this.zeichne();
+    // Monatsbuchstaben und Marke in Inter, sobald die Schrift da ist
+    schriftBereit().then(() => this.zeichne());
+  }
+
+  /** Größe nach dem Rahmen: der Ring wird einmal in voller Größe gezeichnet und nur verkleinert. */
+  mass(rahmen) {
+    const d = Math.round(klemme(Math.min(rahmen.clientWidth * 0.96, rahmen.clientHeight * 0.66), 160, 620));
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    if (d === this.dmax && dpr === this.dpr) return;
+    this.dmax = d;
+    this.dpr = dpr;
+    rahmen.style.setProperty('--rb-dmax', `${d}px`);
+    this.ring.style.width = `${d}px`;
+    this.ring.style.height = `${d}px`;
+    this.leinwand.width = Math.round(d * dpr);
+    this.leinwand.height = Math.round(d * dpr);
+    this.zeichne();
+  }
+
+  /** Ring auf seinen Platz (Mitte x/y, Durchmesser d in px) bringen oder ausblenden. */
+  stelle({ x, y, d, an = false, hervor = 0, sofort = false } = {}) {
+    if (an && istZahl(x) && istZahl(y) && d > 0) this.lage = { x, y, d };
+    this.zielHervor = an ? hervor : 0;
+    // Klein (Dank-Folie) ohne Monatsbuchstaben: sie wären nur noch Krümel
+    const kranz = !this.lage || this.lage.d >= this.dmax * 0.7;
+    if (kranz !== this.kranz) { this.kranz = kranz; this.zeichne(); }
+    if (sofort) this.ring.classList.add('ohne-uebergang');
+    if (this.lage && this.dmax) {
+      const { x: lx, y: ly, d: ld } = this.lage;
+      const sk = (ld / this.dmax) * (an ? 1 : 0.94);
+      this.ring.style.transform = `translate3d(${(lx - this.dmax / 2).toFixed(1)}px, ${(ly - this.dmax / 2).toFixed(1)}px, 0) scale(${sk.toFixed(4)})`;
+    }
+    this.ring.classList.toggle('ist-aus', !an);
+    if (sofort) { void this.ring.offsetWidth; this.ring.classList.remove('ohne-uebergang'); }
+    if (this.reduziert || sofort) { this.hervor = this.zielHervor; this.zeichne(); }
+    this.wecke();
+  }
+
+  /** Intro: das Jahr baut sich in einer Umdrehung auf (bei reduzierter Bewegung sofort vollständig). */
+  aufbauen(verzoegerung = 0) {
+    if (this.reduziert || !this.sj) { this.auf = 1; this.zeichne(); return; }
+    this.auf = 0;
+    this.aufbauSeit = performance.now() + verzoegerung;
+    this.zeichne();
+    this.wecke();
+  }
+
+  /** Bewegung je Bild anmelden (z. B. Lichtpunkte); fn(t, dt) → false, wenn nichts mehr läuft. */
+  laufe(fn) {
+    this.laeufer.add(fn);
+    this.wecke();
+    return () => this.laeufer.delete(fn);
+  }
+
+  anhalten(an) {
+    if (an === this.angehalten) return;
+    this.angehalten = an;
+    if (an) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      this.pauseSeit = performance.now();
+    } else {
+      if (this.aufbauSeit !== null) this.aufbauSeit += performance.now() - this.pauseSeit;
+      this.letzt = 0;
+      this.wecke();
+    }
+  }
+
+  wecke() {
+    if (!this.raf && !this.angehalten && !this.zerstoert) this.raf = requestAnimationFrame((t) => this.bild(t));
+  }
+
+  bild(t) {
+    this.raf = 0;
+    const dt = this.letzt ? Math.min(64, t - this.letzt) : 16;
+    this.letzt = t;
+    let weiter = false;
+    let neu = false;
+    if (this.aufbauSeit !== null) {
+      const p = klemme((t - this.aufbauSeit) / AUFBAU_MS, 0, 1);
+      if (p !== this.auf) { this.auf = p; neu = true; }
+      if (p >= 1) this.aufbauSeit = null; else weiter = true;
+    }
+    const diff = this.zielHervor - this.hervor;
+    if (Math.abs(diff) > 0.003) {
+      this.hervor += diff * Math.min(1, dt / 240);      // weich nachführen, ohne Überschwingen
+      neu = true;
+      weiter = true;
+    } else if (diff !== 0) {
+      this.hervor = this.zielHervor;
+      neu = true;
+    }
+    if (neu) this.zeichne();
+    for (const fn of this.laeufer) if (fn(t, dt) !== false) weiter = true;
+    if (weiter) this.wecke(); else this.letzt = 0;
+  }
+
+  zeichne() {
+    if (!this.dmax) return;
+    const g = this.leinwand.getContext('2d');
+    if (!g) return;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, this.leinwand.width, this.leinwand.height);
+    if (!this.sj) return;
+    const mitte = (this.dmax * this.dpr) / 2;
+    const zustand = { auf: this.auf, hervor: this.hervor, marke: this.marke };
+    g.setTransform(this.dpr, 0, 0, this.dpr, mitte, mitte);
+    zeichneSonnenjahr(g, this.sj, this.dmax, zustand);
+    leuchten(this.leinwand);
+    g.setTransform(this.dpr, 0, 0, this.dpr, mitte, mitte);
+    if (this.kranz) zeichneKranz(g, this.sj, this.dmax, zustand);
+  }
+
+  zerstoere() {
+    this.zerstoert = true;
+    cancelAnimationFrame(this.raf);
+    this.laeufer.clear();
+  }
+}
+
+/** Lichtpunkte (CO₂-Folie): je Punkt eine feste Menge, ruhig aufsteigend; bei reduzierter Bewegung still. */
+function lichtpunkte(anzahl, reduziert) {
+  const leinwand = h('canvas', { class: 'rb-partikel' });
+  let z = 20261;
+  const zufall = () => ((z = (z * 16807) % 2147483647) / 2147483647);
+  const punkte = Array.from({ length: anzahl }, (_, i) => ({
+    x: 0.03 + zufall() * 0.94, y: zufall(), v: 0.016 + zufall() * 0.026, p: zufall() * VOLL,
+    r: 0.7 + zufall() * zufall() * 1.6, a: 0.5 + zufall() * 0.5, ein: i / Math.max(1, anzahl),
   }));
-}
-
-function baueBuehne() {
-  const id = `rb-${++idZaehler}`;
-  const sonne = h('div', { class: 'rb-sonne' },
-    h('span', { class: 'rb-sonne-glanz' }),
-    h('span', { class: 'rb-sonne-koerper' },
-      h('span', { class: 'rb-sonne-scheibe' }),
-      h('span', { class: 'rb-muenze' }, h('span', { class: 'rb-muenze-zeichen', text: '€' }))));
-  return h('div', { class: 'rb-buehne', 'aria-hidden': 'true' },
-    s('svg', { class: 'rb-sterne', viewBox: '0 0 100 200', preserveAspectRatio: 'xMidYMin slice' }, ...sternenfeld()),
-    s('svg', { class: 'rb-polarlicht', viewBox: '0 0 100 60', preserveAspectRatio: 'none' },
-      s('defs', {},
-        s('linearGradient', { id: `${id}-pl1`, x1: 0, y1: 1, x2: 0, y2: 0 },
-          s('stop', { offset: 0, 'stop-color': '#B6F59A', 'stop-opacity': 0.62 }),
-          s('stop', { offset: 0.18, 'stop-color': '#57B33E', 'stop-opacity': 0.5 }),
-          s('stop', { offset: 1, 'stop-color': '#1FA88C', 'stop-opacity': 0 })),
-        s('linearGradient', { id: `${id}-pl2`, x1: 0, y1: 1, x2: 0, y2: 0 },
-          s('stop', { offset: 0, 'stop-color': '#8BE8C8', 'stop-opacity': 0.5 }),
-          s('stop', { offset: 0.3, 'stop-color': '#2BB59A', 'stop-opacity': 0.28 }),
-          s('stop', { offset: 1, 'stop-color': '#2BB59A', 'stop-opacity': 0 }))),
-      s('path', { class: 'rb-pl-band rb-pl-band--1', fill: `url(#${id}-pl1)`, d: 'M-12 40 C8 32 24 44 46 36 S82 28 112 33 L112 2 C86 -2 62 10 40 4 S2 0 -12 8 Z' }),
-      s('path', { class: 'rb-pl-band rb-pl-band--2', fill: `url(#${id}-pl2)`, d: 'M-12 22 C14 15 34 26 56 18 S88 9 112 15 L112 -4 C84 -6 60 4 38 -1 S4 -6 -12 -2 Z' })),
-    h('div', { class: 'rb-sternschnuppe' }),
-    h('div', { class: 'rb-mond' }),
-    h('div', { class: 'rb-sonnenbahn' }, h('div', { class: 'rb-sonne-y' }, sonne)),
-    s('svg', { class: 'rb-land rb-berge', viewBox: '0 0 400 400', preserveAspectRatio: 'xMidYMax slice' },
-      s('defs', {}, s('clipPath', { id: `${id}-schnee` }, s('path', { d: SCHNEELINIE }))),
-      s('path', { class: 'rb-berg rb-berg--fern', d: BERG_FERN }),
-      s('path', { class: 'rb-schnee', d: BERG_FERN, 'clip-path': `url(#${id}-schnee)` }),
-      s('path', { class: 'rb-berg rb-berg--mitte', d: BERG_MITTE }),
-      s('path', { class: 'rb-berg rb-berg--nah', d: HUEGEL })));
-}
-
-function landSvg(klasse, ...kinder) {
-  return s('svg', { class: `rb-land ${klasse}`, viewBox: '0 0 400 400', preserveAspectRatio: 'xMidYMax slice', 'aria-hidden': 'true', focusable: 'false' }, ...kinder);
-}
-
-/** Haus mit PV-Dach. Wände 120–280 × 268–350; `fuellung` 0..1 = goldenes Licht (Autarkie), sonst Fensterlicht. */
-function haus({ fuellung = null, id = `rb-haus-${++idZaehler}`, licht = false } = {}) {
-  const wand = { x: 122, y: 268, b: 156, h: 82 };
-  const teile = [
-    s('path', { class: 'rb-haus-boden', d: 'M40 362 C110 342 290 342 360 362 V400 H40 Z' }),
-    s('rect', { class: 'rb-haus-wand', x: wand.x, y: wand.y, width: wand.b, height: wand.h, rx: 2 }),
-  ];
-  if (fuellung !== null) {
-    const wellen = 'M0 6 C10 0 20 0 30 6 S50 12 60 6 S80 0 90 6 S110 12 120 6 S140 0 150 6 S170 12 180 6 S200 0 210 6 S230 12 240 6 S260 0 270 6 S290 12 300 6 S320 0 330 6 V200 H0 Z';
-    teile.push(
-      s('defs', {}, s('clipPath', { id: `${id}-innen` }, s('rect', { x: wand.x + 2, y: wand.y + 2, width: wand.b - 4, height: wand.h - 3 }))),
-      s('g', { 'clip-path': `url(#${id}-innen)` },
-        s('g', { class: 'rb-haus-pegel', style: `--pegel:${(1 - fuellung).toFixed(3)}` },
-          s('g', { transform: `translate(${wand.x - 30} ${wand.y - 6})` },
-            s('path', { class: 'rb-haus-licht', d: wellen })))));
-  }
-  teile.push(
-    s('rect', { class: 'rb-haus-rahmen', x: wand.x, y: wand.y, width: wand.b, height: wand.h, rx: 2 }),
-    // Fenster und Tür
-    ...[[140, 288], [226, 288]].map(([x, y]) => s('rect', { class: `rb-haus-fenster${licht ? ' rb-haus-fenster--an' : ''}`, x, y, width: 34, height: 26, rx: 2 })),
-    s('rect', { class: 'rb-haus-tuer', x: 186, y: 306, width: 28, height: 44, rx: 2 }),
-    // Dach (Vorderansicht der Dachfläche) mit Modulen
-    s('path', { class: 'rb-haus-dach', d: 'M106 272 L140 204 H260 L294 272 Z' }),
-    s('defs', {}, s('clipPath', { id: `${id}-module` }, s('path', { d: MODULE }))),
-    s('path', { class: 'rb-haus-module', d: MODULE }),
-    s('path', { class: 'rb-haus-fugen', d: 'M138 238 H262 M175 214 L168 262 M200 214 V262 M225 214 L232 262' }),
-    s('g', { 'clip-path': `url(#${id}-module)` }, s('path', { class: 'rb-haus-glanz', d: 'M156 214 H178 L150 262 H128 Z' })));
-  return s('g', { class: 'rb-haus' }, ...teile);
-}
-
-function autoTeile() {
-  return [
-    s('path', { class: 'rb-auto-karosserie', d: 'M3 19.5C3 15 6 13 12 12.2L20.5 5.5C22.5 4 25 3.2 28 3.2H39C43 3.2 45.5 4.4 48.2 7L53 11.6C58 12.2 61 13.8 61 17.5V20C61 21.2 60.2 22 59 22H5C3.8 22 3 21.2 3 20Z' }),
-    s('path', { class: 'rb-auto-fenster', d: 'M22.5 6.6C24 5.6 25.6 5.2 27.5 5.2H29.5V11.6H16.6Z' }),
-    s('path', { class: 'rb-auto-fenster', d: 'M32 5.2H38.6C41.4 5.2 43.2 6 45 7.8L48.6 11.6H32Z' }),
-    s('path', { class: 'rb-auto-blitz', d: 'M37.6 13 33.6 17.6H36.2L34.6 21 39.2 15.8H36.6Z' }),
-    s('circle', { class: 'rb-auto-licht', cx: 59.4, cy: 15.6, r: 1.5 }),
-    ...[16, 48].map((x) => s('g', {}, s('circle', { class: 'rb-auto-rad', cx: x, cy: 22, r: 5.2 }), s('circle', { class: 'rb-auto-felge', cx: x, cy: 22, r: 2 }))),
-  ];
-}
-
-function strasseMitAuto(reduziert) {
-  const weg = s('path', { class: 'rb-strasse', d: STRASSE });
-  const auto = s('g', { class: 'rb-auto' }, s('g', { transform: 'scale(1.3) translate(-32 -24.5)' }, ...autoTeile()));
-  const ziel = 0.62;
-  let bewegung = null;
-  if (!reduziert) {
-    bewegung = s('animateMotion', {
-      dur: '2.6s', begin: 'indefinite', fill: 'freeze', rotate: 'auto', path: STRASSE,
-      keyPoints: `0;${ziel}`, keyTimes: '0;1', calcMode: 'spline', keySplines: '0.33 0 0.2 1',
-    });
-    auto.append(bewegung);
-  }
-  const el = s('g', { class: 'rb-strassen-gruppe' }, weg, s('path', { class: 'rb-strasse-linie', d: STRASSE }), auto);
-  return {
-    el,
-    start() {
-      if (bewegung?.beginElement) { bewegung.beginElement(); return; }
-      try { // ohne Bewegung: Auto steht am Ziel
-        const laenge = weg.getTotalLength();
-        const p = weg.getPointAtLength(laenge * ziel);
-        const q = weg.getPointAtLength(laenge * ziel + 1);
-        const winkel = (Math.atan2(q.y - p.y, q.x - p.x) * 180) / Math.PI;
-        auto.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(${winkel.toFixed(1)})`);
-      } catch { /* SVG noch nicht gerendert – Auto bleibt unsichtbar am Anfang */ }
-    },
+  let b = 0;
+  let hh = 0;
+  let dpr = 1;
+  let seit = null;
+  let sprite = null;
+  const mass = () => {
+    b = leinwand.clientWidth;
+    hh = leinwand.clientHeight;
+    dpr = Math.min(3, window.devicePixelRatio || 1);
+    leinwand.width = Math.max(1, Math.round(b * dpr));
+    leinwand.height = Math.max(1, Math.round(hh * dpr));
+    // Glühender Punkt als vorberechnetes Bild (statt Filter)
+    const r = Math.round(7 * dpr);
+    sprite = document.createElement('canvas');
+    sprite.width = sprite.height = r * 2;
+    const sg = sprite.getContext('2d');
+    const v = sg.createRadialGradient(r, r, 0, r, r, r);
+    v.addColorStop(0, 'rgba(242, 255, 236, 1)');
+    v.addColorStop(0.16, 'rgba(214, 247, 200, 0.9)');
+    v.addColorStop(0.42, 'rgba(124, 219, 92, 0.22)');
+    v.addColorStop(1, 'rgba(124, 219, 92, 0)');
+    sg.fillStyle = v;
+    sg.fillRect(0, 0, r * 2, r * 2);
   };
+  const bild = (t, dt) => {
+    if (!leinwand.isConnected) return false;
+    if (!b || !sprite) mass();
+    if (!b || !hh) return !reduziert;
+    if (seit === null) seit = t;
+    const g = leinwand.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, leinwand.width, leinwand.height);
+    const alter = t - seit;
+    for (const q of punkte) {
+      if (!reduziert) {
+        q.y -= (q.v * dt) / 1000;
+        if (q.y < -0.03) { q.y = 1.03; q.x = 0.03 + zufall() * 0.94; }
+      }
+      const sichtbar = reduziert ? 1 : klemme((alter / 1700 - q.ein) * 5, 0, 1);
+      const rand = klemme(Math.min((q.y + 0.03) / 0.2, (1.03 - q.y) / 0.08), 0, 1);
+      const a = q.a * sichtbar * rand;
+      if (a <= 0.01) continue;
+      const x = (q.x + (reduziert ? 0 : Math.sin(t / 2600 + q.p) * 0.01)) * b;
+      const y = q.y * hh;
+      const gr = q.r * 4.2;
+      g.globalAlpha = a;
+      g.drawImage(sprite, (x - gr) * dpr, (y - gr) * dpr, gr * 2 * dpr, gr * 2 * dpr);
+    }
+    g.globalAlpha = 1;
+    return !reduziert;
+  };
+  return { leinwand, bild, mass };
 }
-
-/** Tanne, Fuß bei (x, y), Höhe hoehe. Licht von rechts (Abendsonne). */
-function tanne(x, y, hoehe, i) {
-  const b = hoehe * 0.56;
-  const stufen = [[0, 1], [0.3, 0.8], [0.56, 0.58]];
-  const links = [];
-  const rechts = [];
-  for (const [ab, breite] of stufen) {
-    const unten = y - hoehe * 0.12 - ab * hoehe * 0.88;
-    const oben = unten - hoehe * 0.52;
-    links.push(`M${x} ${oben.toFixed(1)}L${(x - (b * breite) / 2).toFixed(1)} ${unten.toFixed(1)}H${x}Z`);
-    rechts.push(`M${x} ${oben.toFixed(1)}L${(x + (b * breite) / 2).toFixed(1)} ${unten.toFixed(1)}H${x}Z`);
-  }
-  return s('g', { class: 'rb-tanne', style: `--i:${i}` },
-    s('rect', { class: 'rb-tanne-stamm', x: x - hoehe * 0.04, y: y - hoehe * 0.14, width: hoehe * 0.08, height: hoehe * 0.14 }),
-    s('path', { class: 'rb-tanne-schatten', d: links.join('') }),
-    s('path', { class: 'rb-tanne-licht', d: rechts.join('') }));
-}
-
-const TANNEN = [[14, 340, 58], [38, 332, 86], [64, 328, 64], [90, 328, 98], [116, 332, 56], [138, 336, 38],
-  [262, 340, 44], [286, 334, 70], [312, 326, 102], [338, 322, 66], [364, 320, 90], [390, 320, 60]];
 
 // ====================================================================== Folien
 
@@ -367,115 +795,95 @@ function folie(typ, meta, ...kinder) {
   }, ...kinder);
 }
 
+/** Platz für den Ring der Bühne (bzw. ein eigenes Instrument); die Mitte trägt Zahl, Jahr oder Zeichen. */
+function ringPlatz(mitte, ...extra) {
+  return h('div', { class: 'rb-ring-platz' }, ...extra, h('div', { class: 'rb-ring-mitte', 'aria-hidden': 'true' }, ...mitte));
+}
+
 function folieIntro(ctx, meta) {
   const { anlage, jahr, k } = ctx;
-  const text = String(jahr);
-  const pos = text.indexOf('0');
-  const jahrSichtbar = h('span', { class: 'rb-jahr', 'aria-hidden': 'true' });
-  if (pos < 0) jahrSichtbar.append(text);
-  else {
-    jahrSichtbar.append(h('span', { class: 'rb-ziffern', text: text.slice(0, pos) }),
-      h('span', { class: 'rb-jahr-sonne' }, h('span', { class: 'rb-jahr-strahlen' })),
-      h('span', { class: 'rb-ziffern', text: text.slice(pos + 1) }));
-  }
-  const kwp = istZahl(anlage?.leistung_kwp) ? `${ganzOderKomma(anlage.leistung_kwp)} kWp` : '';
+  const kwp = istZahl(anlage?.leistung_kwp) ? `${ganzOderKomma(anlage.leistung_kwp)} kWp` : '';
   const zeiger = window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
+  // lange und kurze Fassung: auf kleinen Ringen passt „Ein Strahl je Tag“ in eine Zeile
+  const legende = k.sj ? (k.sj.art === 'tage' ? ['Ein Lichtstrahl je Tag', 'Ein Strahl je Tag'] : ['Ein Bogen je Monat', 'Ein Bogen je Monat']) : null;
   const el = folie('intro', meta,
     h('div', { class: 'rb-inhalt' },
-      h('h2', { class: 'rb-intro-titel' },
-        h('span', { ...ein(0, 'rb-intro-zeile'), text: 'Ihr Solarjahr' }),
-        h('span', ein(1, 'rb-jahr-zeile'), jahrSichtbar),
-        h('span', { class: 'rb-sr', text: ` ${text}` })),
-      anlage?.name ? h('p', { ...ein(3, 'rb-intro-name'), text: anlage.name }) : null,
-      h('p', { ...ein(4, 'rb-intro-meta'), text: [kwp, k.zeitraum].filter(Boolean).join(' · ') })),
-    landSvg('rb-requisite rb-requisite--intro', s('g', { transform: 'translate(212 170) scale(.5)' }, haus({ licht: true }))),
-    h('p', { ...ein(7, 'rb-hinweis') },
+      h('h2', { ...ein(0, 'rb-ueber rb-ueber--mitte') }, 'Ihr Solarjahr', h('span', { class: 'rb-sr', text: ` ${jahr}` })),
+      ringPlatz([
+        h('span', { ...ein(2, 'rb-jahr'), text: String(jahr) }),
+        legende ? h('span', ein(4, 'rb-ring-legende'),
+          h('span', { class: 'rb-legende-lang', text: legende[0] }), h('span', { class: 'rb-legende-kurz', text: legende[1] })) : null,
+      ]),
+      h('div', { class: 'rb-fuss' },
+        anlage?.name ? h('p', { ...ein(5, 'rb-intro-name'), text: anlage.name }) : null,
+        h('p', { ...ein(6, 'rb-intro-meta'), text: [kwp, k.zeitraum].filter(Boolean).join(' · ') })),
+      k.sj ? h('p', { class: 'rb-sr', text: sonnenjahrText(k) }) : null),
+    h('p', { ...ein(9, 'rb-hinweis') },
       h('span', { text: zeiger ? 'Klicken Sie rechts, um weiterzublättern' : 'Tippen Sie rechts, um weiterzublättern' }),
       ikon('weiter')));
-  return { el, ansage: `Ihr Solarjahr ${jahr}. ${anlage?.name ? `${anlage.name}. ` : ''}${k.zeitraum}.` };
+  return { el, ansage: `Ihr Solarjahr ${jahr}. ${anlage?.name ? `${anlage.name}. ` : ''}${k.zeitraum}. ${sonnenjahrText(k)}` };
 }
 
 function folieGesamt(ctx, meta) {
   const { k, jahr } = ctx;
-  const z = zaehler(k.pv, (x) => zahl(x, k.pv < 100 ? 1 : 0), { dauer: 1700 });
-  const held = h('p', ein(1, 'rb-held'), z.el, h('span', { class: 'rb-einheit', text: 'kWh' }));
+  const z = zaehler(k.pv, (x) => zahl(x, k.pv < 100 ? 1 : 0), { dauer: 1900, klasse: 'rb-ring-zahl' });
+  const zeile = h('span', { ...ein(2, 'rb-ring-zeile') }, z.el);
   const vj = vorjahrVergleich(k, jahr);
   let vjBlock = null;
   if (vj) {
-    const max = Math.max(k.pv, k.vorjahr) * 1.06;
-    vjBlock = h('div', ein(3, 'rb-vorjahr'),
+    const max = Math.max(k.pv, k.vorjahr) * 1.04;
+    vjBlock = h('div', ein(5, 'rb-vorjahr'),
       h('div', { class: 'rb-vorjahr-spur', 'aria-hidden': 'true' },
         h('span', { class: 'rb-vorjahr-fuell', style: `--w:${(k.pv / max).toFixed(3)}` }),
         h('span', { class: 'rb-vorjahr-marke', style: `--x:${(k.vorjahr / max).toFixed(3)}` },
           h('span', { text: String(jahr - 1) }))),
       h('p', { class: `rb-vorjahr-text${vj.plus ? ' rb-vorjahr-text--plus' : ''}`, text: vj.text }));
   }
-  const km = zaehler(k.km, (x) => zahl(x, 0), { dauer: 2400, klasse: 'rb-km' });
-  const strasse = strasseMitAuto(ctx.reduziert);
+  const km = zaehler(k.km, (x) => zahl(x, 0), { dauer: 2200, klasse: 'rb-km' });
   const erde = k.km >= ERDUMFANG_KM;
   const el = folie('gesamt', meta,
     h('div', { class: 'rb-inhalt' },
-      h('h2', { ...ein(0, 'rb-ueber'), text: 'Ihr Sonnenstrom' }),
-      held,
-      h('p', { ...ein(2, 'rb-unter'), text: `hat Ihre Anlage ${jahr} erzeugt.` }),
-      vjBlock),
-    landSvg('rb-requisite', strasse.el),
-    h('div', ein(5, 'rb-vergleich'),
-      h('p', { class: 'rb-vergleich-haupt' }, 'Das reicht für ', h('strong', {}, 'ca. ', km.el, ' km'),
-        h('span', { class: 'rb-sr', text: `ca.\u00A0${zahl(k.km)}\u00A0km` }), ' im E-Auto.'),
-      erde ? h('p', { class: 'rb-vergleich-extra', text: 'Weiter als einmal um die Erde!' }) : null,
-      h('p', { class: 'rb-annahme', text: `Annahme: ${AUTO_KWH_JE_100KM}\u00A0kWh je 100 km` })));
+      h('h2', { ...ein(0, 'rb-ueber rb-ueber--mitte'), text: 'Ihr Jahresertrag' }),
+      ringPlatz([zeile, h('span', { ...ein(3, 'rb-ring-einheit'), text: 'kWh' })]),
+      h('div', { class: 'rb-fuss' },
+        h('p', { ...ein(4, 'rb-unter') }, h('span', { class: 'rb-sr', text: `${k.pvText} kWh ` }),
+          `Sonnenstrom hat Ihre Anlage ${jahr} erzeugt.`),
+        vjBlock,
+        h('div', ein(6, 'rb-vergleich'),
+          h('p', { class: 'rb-vergleich-haupt' }, 'Das reicht für ', h('span', { class: 'rb-vergleich-zahl' }, 'ca. ', km.el, ' km'),
+            h('span', { class: 'rb-sr', text: `ca. ${zahl(k.km)} km` }), ' im E-Auto.'),
+          h('p', { class: 'rb-annahme', text: `${erde ? 'Weiter als einmal um die Erde. ' : ''}Annahme: ${AUTO_KWH_JE_100KM} kWh je 100 km.` })))));
   return {
     el,
-    ansage: `${k.pvText}\u00A0kWh Sonnenstrom erzeugt. ${vj ? `${vj.text} ` : ''}Das reicht für ca.\u00A0${zahl(k.km)}\u00A0km im E-Auto, `
-      + `Annahme ${AUTO_KWH_JE_100KM}\u00A0kWh je 100 km.${erde ? ' Weiter als einmal um die Erde.' : ''}`,
-    start() { passeEin(held); z.start(250); km.start(900); strasse.start(); },
+    ansage: `${k.pvText} kWh Sonnenstrom hat Ihre Anlage ${jahr} erzeugt. ${vj ? `${vj.text} ` : ''}Das reicht für ca. ${zahl(k.km)} km im E-Auto, `
+      + `Annahme ${AUTO_KWH_JE_100KM} kWh je 100 km.${erde ? ' Weiter als einmal um die Erde.' : ''}`,
+    start() { passeEin(zeile, RING_ZAHL); z.start(350); km.start(1000); },
+    anpassen() { passeEin(zeile, RING_ZAHL); },
   };
 }
 
 function folieTag(ctx, meta) {
-  const { d, k, jahr } = ctx;
+  const { d, k } = ctx;
   const t = d.bester_tag;
-  const z = zaehler(t.pv_kwh, (x) => zahl(x, 1), { dauer: 1500 });
-  const held = h('p', ein(2, 'rb-held'), z.el, h('span', { class: 'rb-einheit', text: 'kWh' }));
+  const z = zaehler(t.pv_kwh, (x) => zahl(x, 1), { dauer: 1500, klasse: 'rb-ring-zahl' });
+  const zeile = h('span', { ...ein(2, 'rb-ring-zeile') }, z.el);
   const faktor = k.schnitt ? t.pv_kwh / k.schnitt : 0;
   const ganz = Math.abs(faktor - Math.round(faktor)) < 0.05 || faktor >= 10;
   const faktorText = faktor >= 1.3 ? `${zahl(faktor, ganz ? 0 : 1)}-mal so viel wie an einem Durchschnittstag.` : '';
   const datum = `${wochentag(t.datum)}, ${datumLang(t.datum, { jahr: false })}`;
   const el = folie('tag', meta,
     h('div', { class: 'rb-inhalt' },
-      h('h2', { ...ein(0, 'rb-ueber'), text: 'Ihr stärkster Tag' }),
-      h('p', { ...ein(1, 'rb-datum'), text: datum }),
-      held,
-      h('p', { ...ein(3, 'rb-unter'), text: 'an einem einzigen Tag.' }),
-      faktorText ? h('p', { ...ein(4, 'rb-zusatz'), text: faktorText }) : null),
-    s('svg', { class: 'rb-strahlenkranz', viewBox: '-50 -50 100 100', 'aria-hidden': 'true' },
-      ...Array.from({ length: 12 }, (_, i) => s('g', { transform: `rotate(${i * 30})` }, s('path', { d: i % 2 ? 'M0 -31 L2 -37.5 L0 -41 L-2 -37.5 Z' : 'M0 -31 L2.4 -40 L0 -47 L-2.4 -40 Z', style: `--i:${i}` })))));
+      h('h2', { ...ein(0, 'rb-ueber rb-ueber--mitte'), text: 'Ihr stärkster Tag' }),
+      ringPlatz([zeile, h('span', { ...ein(3, 'rb-ring-einheit'), text: 'kWh' })]),
+      h('div', { class: 'rb-fuss' },
+        h('p', { ...ein(4, 'rb-datum'), text: datum }),
+        h('p', { ...ein(5, 'rb-unter') }, h('span', { class: 'rb-sr', text: `${zahl(t.pv_kwh, 1)} kWh ` }), 'an einem einzigen Tag.'),
+        faktorText ? h('p', { ...ein(6, 'rb-zusatz'), text: faktorText }) : null)));
   return {
     el,
-    ansage: `Ihr stärkster Tag: ${datum} mit ${zahl(t.pv_kwh, 1)}\u00A0kWh. ${faktorText}`,
-    start() { passeEin(held); z.start(300); },
-  };
-}
-
-/**
- * Lage eines Elements im Rahmen in Prozent (x in cqw, y in cqh). Rechnet mit offsetLeft/offsetTop,
- * damit laufende Eintritts-Animationen (transform) das Ergebnis nicht verfälschen.
- */
-function lageImRahmen(el, rahmen) {
-  if (!el || !rahmen) return null;
-  let x = 0;
-  let y = 0;
-  let e = el;
-  while (e && e !== rahmen) { x += e.offsetLeft; y += e.offsetTop; e = e.offsetParent; }
-  const w = rahmen.clientWidth;
-  const hh = rahmen.clientHeight;
-  if (e !== rahmen || !w || !hh) return null;
-  const pw = (v) => (v / w) * 100;
-  const ph = (v) => (v / hh) * 100;
-  return {
-    links: pw(x), rechts: pw(x + el.offsetWidth), mitteX: pw(x + el.offsetWidth / 2),
-    oben: ph(y), unten: ph(y + el.offsetHeight), mitteY: ph(y + el.offsetHeight / 2),
+    ansage: `Ihr stärkster Tag: ${datum} mit ${zahl(t.pv_kwh, 1)} kWh. ${faktorText}`,
+    start() { passeEin(zeile, RING_ZAHL); z.start(300); },
+    anpassen() { passeEin(zeile, RING_ZAHL); },
   };
 }
 
@@ -488,168 +896,202 @@ function folieMonat(ctx, meta) {
   const liste = h('ol', { class: 'rb-saeulen', 'aria-label': 'Sonnenstrom je Monat' },
     ...k.monate.map((wert, i) => {
       const hat = istZahl(wert);
-      return h('li', { class: `rb-saeule${i === bi ? ' rb-saeule--beste' : ''}${hat ? '' : ' rb-saeule--leer'}`, style: `--i:${i}` },
+      const hoehe = hat ? Math.max(0.02, wert / max).toFixed(3) : 0;
+      return h('li', { class: `rb-saeule${i === bi ? ' rb-saeule--beste' : ''}${hat ? '' : ' rb-saeule--leer'}`, style: `--i:${i};--h:${hoehe}` },
         h('span', { class: 'rb-saeule-spur', 'aria-hidden': 'true' },
-          hat ? h('span', { class: 'rb-saeule-balken', style: `--h:${Math.max(0.025, wert / max).toFixed(3)}` }) : null),
+          hat ? h('span', { class: 'rb-saeule-balken' }) : null,
+          i === bi ? h('span', { class: 'rb-saeule-wert', text: zahl(wert) }) : null),
         h('span', { class: 'rb-saeule-name', 'aria-hidden': 'true', text: MONATSKUERZEL[i] }),
-        h('span', { class: 'rb-sr', text: `${monatName(i + 1)}: ${hat ? `${zahl(wert)}\u00A0kWh` : 'keine Daten'}` }));
+        h('span', { class: 'rb-sr', text: `${monatName(i + 1)}: ${hat ? `${zahl(wert)} kWh` : 'keine Daten'}` }));
     }));
   const name = bm ? monatName(bi + 1) : '';
+  const held = h('p', { ...ein(1, 'rb-held rb-held--wort'), text: name });
   const el = folie('monat', meta,
     h('div', { class: 'rb-inhalt' },
       h('h2', { ...ein(0, 'rb-ueber'), text: 'Ihr Sonnenmonat' }),
-      h('p', { ...ein(1, 'rb-held rb-held--wort'), text: name }),
-      h('p', { ...ein(2, 'rb-unter') }, h('strong', { text: `${zahl(bm.pv_kwh)}\u00A0kWh` }),
-        anteil ? ` – ${anteil}\u00A0% Ihres Jahresertrags.` : '.')),
-    h('div', { class: 'rb-diagramm' }, liste));
+      held,
+      h('p', { ...ein(2, 'rb-unter') }, h('span', { class: 'rb-wert', text: `${zahl(bm.pv_kwh)} kWh` }),
+        anteil ? ` – ${anteil} % Ihres Jahresertrags.` : '.'),
+      h('div', ein(3, 'rb-diagramm'), liste, h('p', { class: 'rb-diagramm-notiz', 'aria-hidden': 'true', text: 'kWh je Monat' }))));
   return {
     el,
-    ansage: `Ihr Sonnenmonat: ${name} mit ${zahl(bm.pv_kwh)}\u00A0kWh${anteil ? `, ${anteil}\u00A0% Ihres Jahresertrags` : ''}.`,
-    start() { passeEin(el.querySelector('.rb-held')); },
-    // Die Sonne setzt sich als Krone auf die Säule des besten Monats.
-    sonne(rahmen) {
-      const b = lageImRahmen(liste.children[bi]?.querySelector('.rb-saeule-spur'), rahmen);
-      return b && { x: b.mitteX, y: b.oben - 3.2, s: 0.42 };
-    },
+    ansage: `Ihr Sonnenmonat: ${name} mit ${zahl(bm.pv_kwh)} kWh${anteil ? `, ${anteil} % Ihres Jahresertrags` : ''}.`,
+    start() { passeEin(held); },
+    anpassen() { passeEin(held); },
   };
+}
+
+/** Präziser Ring für einen Anteil (0–100): Skala mit 100 Teilstrichen, Lichtbogen, Kopf mit Glühen. */
+function messring(wert) {
+  const v = klemme(wert, 0, 100).toFixed(2);
+  const skala = Array.from({ length: 100 }, (_, i) => {
+    const gross = i % 10 === 0;
+    return s('line', { class: gross ? 'ist-gross' : null, x1: 0, y1: -86, x2: 0, y2: gross ? -92.5 : -89.5, transform: `rotate(${i * 3.6})` });
+  });
+  return s('svg', { class: 'rb-messring', viewBox: '-100 -100 200 200', 'aria-hidden': 'true', focusable: 'false', style: `--v:${v}` },
+    s('g', { class: 'rb-mess-skala' }, ...skala),
+    s('g', { transform: 'rotate(-90)' },
+      s('circle', { class: 'rb-mess-spur', r: 78, pathLength: 100 }),
+      s('circle', { class: 'rb-mess-hof', r: 78, pathLength: 100 }),
+      s('circle', { class: 'rb-mess-bogen', r: 78, pathLength: 100 })),
+    s('g', { class: 'rb-mess-kopf' },
+      s('circle', { class: 'rb-mess-kopf-hof', cx: 0, cy: -78, r: 6 }),
+      s('circle', { class: 'rb-mess-kopf-punkt', cx: 0, cy: -78, r: 2.1 })));
 }
 
 function folieAutarkie(ctx, meta) {
   const { d, k } = ctx;
-  const autarkie = Math.max(0, Math.min(100, k.autarkie));
-  const ev = istZahl(k.eigenverbrauch) ? Math.max(0, Math.min(100, k.eigenverbrauch)) : null;
-  const z = zaehler(autarkie, (x) => zahl(x, 0), { dauer: 1600 });
-  const held = h('p', ein(1, 'rb-held'), z.el, h('span', { class: 'rb-einheit', text: '%' }));
+  const autarkie = klemme(k.autarkie, 0, 100);
+  const ev = istZahl(k.eigenverbrauch) ? klemme(k.eigenverbrauch, 0, 100) : null;
+  const z = zaehler(autarkie, (x) => zahl(x, 0), { dauer: 1600, klasse: 'rb-ring-zahl' });
   const at = d.autarkster_tag;
   const el = folie('autarkie', meta,
     h('div', { class: 'rb-inhalt' },
-      h('h2', { ...ein(0, 'rb-ueber'), text: 'Selbst versorgt' }),
-      held,
-      h('p', { ...ein(2, 'rb-unter'), text: 'Ihres Strombedarfs hat die Sonne gedeckt.' }),
-      ev !== null ? h('div', ein(4, 'rb-anteil'),
-        h('p', { class: 'rb-anteil-text' }, h('strong', { text: `${zahl(ev, 0)}\u00A0%` }), ' Ihres Sonnenstroms haben Sie selbst genutzt.'),
-        h('div', { class: 'rb-anteil-balken', 'aria-hidden': 'true' },
-          h('span', { class: 'rb-anteil-selbst', style: `--w:${(ev / 100).toFixed(3)}` }),
-          h('span', { class: 'rb-anteil-netz' })),
-        h('p', { class: 'rb-anteil-legende', 'aria-hidden': 'true' },
-          h('span', { class: 'rb-legende-selbst', text: 'selbst genutzt' }), h('span', { class: 'rb-legende-netz', text: 'ins Netz' }))) : null,
-      at && istZahl(at.autarkie_prozent) && at.autarkie_prozent >= 90
-        ? h('p', { ...ein(5, 'rb-chip'), text: `Unabhängigster Tag: ${datumLang(at.datum, { jahr: false })} mit ${zahl(at.autarkie_prozent, 0)}\u00A0%` })
-        : null),
-    landSvg('rb-requisite rb-requisite--haus', haus({ fuellung: autarkie / 100 })));
+      h('h2', { ...ein(0, 'rb-ueber rb-ueber--mitte'), text: 'Selbst versorgt' }),
+      ringPlatz([h('span', { ...ein(2, 'rb-ring-zeile') }, z.el, h('span', { class: 'rb-ring-prozent', text: '%' }))],
+        h('div', { class: 'rb-messring-halter' }, messring(autarkie))),
+      h('div', { class: 'rb-fuss' },
+        h('p', { ...ein(3, 'rb-unter') }, h('span', { class: 'rb-sr', text: `${zahl(autarkie, 0)} % ` }), 'Ihres Strombedarfs hat die Sonne gedeckt.'),
+        ev !== null ? h('div', ein(5, 'rb-anteil'),
+          h('p', { class: 'rb-anteil-titel', 'aria-hidden': 'true', text: 'Ihr Sonnenstrom' }),
+          h('div', { class: 'rb-anteil-balken', 'aria-hidden': 'true' },
+            h('span', { class: 'rb-anteil-selbst', style: `--w:${(ev / 100).toFixed(3)}` }),
+            h('span', { class: 'rb-anteil-netz' })),
+          h('p', { class: 'rb-anteil-text' },
+            h('span', { class: 'rb-anteil-eintrag rb-anteil-eintrag--selbst' }, h('span', { class: 'rb-wert', text: `${zahl(ev, 0)} %` }), ' selbst genutzt'),
+            h('span', { class: 'rb-anteil-eintrag rb-anteil-eintrag--netz' }, h('span', { class: 'rb-wert', text: `${zahl(100 - ev, 0)} %` }), ' ins Netz')),
+          h('p', { class: 'rb-sr', text: `${zahl(ev, 0)} % Ihres Sonnenstroms haben Sie selbst genutzt, ${zahl(100 - ev, 0)} % gingen ins Netz.` })) : null,
+        at && istZahl(at.autarkie_prozent) && at.autarkie_prozent >= 90
+          ? h('p', { ...ein(6, 'rb-chip'), text: `Unabhängigster Tag: ${datumLang(at.datum, { jahr: false })} mit ${zahl(at.autarkie_prozent, 0)} %` })
+          : null)));
   return {
     el,
-    ansage: `${zahl(autarkie, 0)}\u00A0% Ihres Strombedarfs hat die Sonne gedeckt.${ev !== null ? ` ${zahl(ev, 0)}\u00A0% Ihres Sonnenstroms haben Sie selbst genutzt.` : ''}`,
-    start() { passeEin(held); z.start(250); },
-    // Die Sonne steht rechts neben der Zahl, egal wie hoch der Bildschirm ist.
-    sonne(rahmen) {
-      const zahlLage = lageImRahmen(z.el, rahmen);
-      const einheit = lageImRahmen(held.querySelector('.rb-einheit'), rahmen);
-      return zahlLage && einheit && { x: Math.min(84, einheit.rechts + 13), y: zahlLage.mitteY, s: 0.85 };
-    },
+    ansage: `${zahl(autarkie, 0)} % Ihres Strombedarfs hat die Sonne gedeckt.${ev !== null ? ` ${zahl(ev, 0)} % Ihres Sonnenstroms haben Sie selbst genutzt.` : ''}`,
+    start() { z.start(250); },
   };
 }
 
 function folieVorteil(ctx, meta) {
   const { k, jahr } = ctx;
-  const z = zaehler(k.vorteil, (x) => zahl(x, 0), { dauer: 1700 });
+  const z = zaehler(k.vorteil, (x) => zahl(x, 0), { dauer: 1800 });
   const held = h('p', ein(1, 'rb-held'), h('span', { class: 'rb-ca', text: 'ca.' }), z.el, h('span', { class: 'rb-einheit', text: '€' }));
   const proTag = k.tage ? k.vorteil / k.tage : null;
   const hinweis = mitCo2Zeichen(k.annahmen.hinweis) || 'Geschätzt aus Eigenverbrauch und Einspeisung.';
+  const t = k.teile;
+  const cent = (eur) => `${zahl(eur * 100, 0)} ct`;
+  const teile = t ? h('div', ein(3, 'rb-teile'),
+    h('div', { class: 'rb-teile-balken', 'aria-hidden': 'true' },
+      h('span', { class: 'rb-teil rb-teil--selbst', style: `--a:${t.selbst.toFixed(1)}` }),
+      h('span', { class: 'rb-teil rb-teil--netz', style: `--a:${t.netz.toFixed(1)}` })),
+    h('ul', { class: 'rb-teile-liste' },
+      h('li', { class: 'rb-teil-zeile rb-teil-zeile--selbst' },
+        h('span', { class: 'rb-teil-name', text: 'Weniger Strom gekauft' }),
+        h('span', { class: 'rb-teil-wert', text: `ca. ${zahl(t.selbst, 0)} €` }),
+        h('span', { class: 'rb-teil-notiz', text: `selbst genutzt, je kWh ${cent(t.bezug)}` })),
+      h('li', { class: 'rb-teil-zeile rb-teil-zeile--netz' },
+        h('span', { class: 'rb-teil-name', text: 'Einspeisevergütung' }),
+        h('span', { class: 'rb-teil-wert', text: `ca. ${zahl(t.netz, 0)} €` }),
+        h('span', { class: 'rb-teil-notiz', text: `ins Netz, je kWh ${cent(t.verguetung)}` })))) : null;
   const el = folie('vorteil', meta,
     h('div', { class: 'rb-inhalt' },
       h('h2', { ...ein(0, 'rb-ueber'), text: `Ihr Vorteil ${jahr}` }),
       held,
-      h('p', { ...ein(2, 'rb-unter'), text: proTag ? `Geschätzt – das sind ca.\u00A0${euro(proTag)} an jedem Tag.` : 'Geschätzt aus Eigenverbrauch und Einspeisung.' }),
-      h('p', { ...ein(3, 'rb-annahme'), text: hinweis })),
-    h('div', { class: 'rb-funkeln', 'aria-hidden': 'true' },
-      ...[[-21, -9, 1], [19, -13, 0.8], [25, 5, 0.6], [-25, 8, 0.7], [0, -21, 0.9], [-9, 15, 0.5]]
-        .map(([x, y, g], i) => h('span', { style: `--x:${x};--y:${y};--g:${g};--i:${i}` }))));
+      h('p', { ...ein(2, 'rb-unter') }, h('span', { class: 'rb-sr', text: `Ca. ${zahl(k.vorteil, 0)} €. ` }),
+        proTag ? `Geschätzt – das sind ca. ${euro(proTag)} an jedem Tag.` : 'Geschätzt aus Eigenverbrauch und Einspeisung.'),
+      teile,
+      h('p', { ...ein(4, 'rb-annahme'), text: hinweis })));
+  const teileText = t ? ` Davon ca. ${zahl(t.selbst, 0)} € durch weniger gekauften Strom und ca. ${zahl(t.netz, 0)} € Einspeisevergütung.` : '';
   return {
     el,
-    ansage: `Ihr geschätzter Vorteil ${jahr}: ca.\u00A0${zahl(k.vorteil, 0)}\u00A0€.${proTag ? ` Das sind ca.\u00A0${euro(proTag)} an jedem Tag.` : ''} ${hinweis}`,
-    start() { passeEin(held); z.start(500); },
-    // Die Münze steht unter dem Hinweistext – auch wenn der Hinweis der App lang ist.
-    sonne(rahmen) {
-      const text = lageImRahmen(el.querySelector('.rb-annahme'), rahmen);
-      if (!text) return null;
-      const verhaeltnis = rahmen.clientWidth / rahmen.clientHeight;   // Radius 8 cqw × Größe, in cqh
-      let s = 2.1;
-      let y = Math.max(61, text.unten + 8 * s * verhaeltnis + 3);
-      if (y > 68) { s = 1.75; y = Math.max(61, text.unten + 8 * s * verhaeltnis + 3); }
-      return { x: 50, y, s };
-    },
+    ansage: `Ihr geschätzter Vorteil ${jahr}: ca. ${zahl(k.vorteil, 0)} €.${proTag ? ` Das sind ca. ${euro(proTag)} an jedem Tag.` : ''}${teileText} ${hinweis}`,
+    start() { passeEin(held); z.start(450); },
+    anpassen() { passeEin(held); },
   };
 }
 
 function folieCo2(ctx, meta) {
   const { k, jahr } = ctx;
-  const tonnen = k.co2 >= 1000;
+  const tonnen = k.co2Tonnen;
   const wert = tonnen ? k.co2 / 1000 : k.co2;
-  const z = zaehler(wert, (x) => zahl(x, tonnen ? 1 : 0), { dauer: 1600 });
-  const held = h('p', ein(1, 'rb-held'), h('span', { class: 'rb-ca', text: 'ca.' }), z.el, h('span', { class: 'rb-einheit', text: tonnen ? 'Tonnen' : 'kg' }));
+  const z = zaehler(wert, (x) => zahl(x, tonnen ? 1 : 0), { dauer: 1700 });
+  const held = h('p', ein(1, 'rb-held'), h('span', { class: 'rb-ca', text: 'ca.' }), z.el, h('span', { class: 'rb-einheit', text: tonnen ? 't' : 'kg' }));
   const a = k.annahmen;
   const quelle = [
     istZahl(a.co2_kg_kwh) && a.co2_kg_kwh > 0 ? `Geschätzt mit ${co2Faktor(a.co2_kg_kwh)} CO₂ je kWh Netzstrom.` : 'Geschätzt.',
     a.co2_quelle ? `Quelle: ${a.co2_quelle}` : '',
   ].filter(Boolean).join(' ');
+  const menge = punktMenge(k.co2);
+  const anzahl = Math.max(1, Math.round(k.co2 / menge));
+  const punkte = lichtpunkte(anzahl, ctx.reduziert);
+  const legende = `Jeder Lichtpunkt steht für ${zahl(menge)} kg CO₂.`;
   const el = folie('co2', meta,
     h('div', { class: 'rb-inhalt' },
       h('h2', { ...ein(0, 'rb-ueber'), text: 'Gut fürs Klima' }),
       held,
-      h('p', { ...ein(2, 'rb-unter') }, 'CO', h('sub', { text: '2' }), ` hat Ihr Sonnenstrom ${jahr} eingespart.`),
-      h('p', { ...ein(3, 'rb-annahme'), text: quelle })),
-    landSvg('rb-requisite rb-requisite--wald', ...TANNEN.map(([x, y, hh], i) => tanne(x, y, hh, i))));
+      h('p', { ...ein(2, 'rb-unter') }, h('span', { class: 'rb-sr', text: `${tonnen ? `${zahl(wert, 1)} Tonnen` : `${zahl(wert, 0)} Kilogramm`} ` }),
+        'CO', h('sub', { text: '2' }), ` hat Ihr Sonnenstrom ${jahr} eingespart.`),
+      h('p', { ...ein(3, 'rb-annahme'), text: quelle }),
+      h('div', { class: 'rb-partikel-feld', 'aria-hidden': 'true' }, punkte.leinwand),
+      h('p', { ...ein(5, 'rb-partikel-legende'), text: legende })));
+  let weg = null;
   return {
     el,
-    ansage: `Ca. ${zahl(wert, tonnen ? 1 : 0)} ${tonnen ? 'Tonnen' : 'Kilogramm'} CO2 hat Ihr Sonnenstrom ${jahr} eingespart. ${quelle}`,
-    start() { passeEin(held); z.start(300); },
+    ansage: `Ca. ${zahl(wert, tonnen ? 1 : 0)} ${tonnen ? 'Tonnen' : 'Kilogramm'} CO2 hat Ihr Sonnenstrom ${jahr} eingespart. ${quelle} ${legende}`,
+    start() { passeEin(held); z.start(300); punkte.mass(); weg = ctx.buehne.laufe(punkte.bild); },
+    stopp() { weg?.(); weg = null; },
+    anpassen() { passeEin(held); punkte.mass(); if (ctx.reduziert) punkte.bild(performance.now(), 0); },
   };
 }
 
 function folieDanke(ctx, meta) {
   const { k, jahr, kontakt, story } = ctx;
+  const ca = (text) => [h('span', { class: 'rb-ca-klein', text: 'ca.' }), ` ${text}`];
   const kacheln = [
-    ['Sonnenstrom', `${k.pvText}\u00A0kWh`],
-    k.hatVerbrauch ? ['selbst versorgt', `${zahl(k.autarkie, 0)}\u00A0%`] : null,
-    k.vorteil ? ['Vorteil (geschätzt)', `ca.\u00A0${zahl(k.vorteil, 0)}\u00A0€`] : null,
-    k.co2 ? ['CO₂ eingespart', `ca.\u00A0${k.co2Text}`] : k.besterMonat ? ['Sonnenmonat', monatName(k.besterMonatIndex + 1)] : null,
+    ['Sonnenstrom', [`${k.pvText} kWh`]],
+    k.hatVerbrauch ? ['Selbst versorgt', [`${zahl(k.autarkie, 0)} %`]] : null,
+    k.vorteil ? ['Vorteil, geschätzt', ca(`${zahl(k.vorteil, 0)} €`)] : null,
+    k.co2 ? ['CO₂ eingespart', ca(k.co2Text)] : k.besterMonat ? ['Sonnenmonat', [monatName(k.besterMonatIndex + 1)]] : null,
   ].filter(Boolean);
   const status = h('p', { class: 'rb-teilen-status', role: 'status' });
   const teilen = h('button', { type: 'button', class: 'rb-knopf rb-knopf--primaer' }, ikon('teilen'), h('span', { text: 'Bild teilen' }));
   teilen.addEventListener('click', () => story.teilen(teilen, status));
-  const web = kontakt?.web ? String(kontakt.web).replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '') : '';
+  const web = webKurz(kontakt);
+  // Schlussbild wie ein Siegel: das Sonnenjahr vom Anfang, in der Mitte das Zeichen von FIX PV
+  const siegel = ringPlatz([h('img', { ...ein(2, 'rb-siegel-logo'), src: LOGO_HELL_URL, alt: '', width: 600, height: 172 })]);
+  siegel.classList.add('rb-ring-platz--siegel');
   const el = folie('danke', meta,
     h('div', { class: 'rb-inhalt' },
-      h('h2', { ...ein(0, 'rb-held rb-held--wort'), text: 'Danke!' }),
-      h('p', { ...ein(1, 'rb-unter'), text: `Für Ihr Vertrauen und ein sonniges ${jahr}.` }),
-      h('ul', { ...ein(2, 'rb-kacheln'), 'aria-label': `Ihr Jahr ${jahr} in Zahlen` },
+      h('p', { ...ein(0, 'rb-ueber rb-ueber--mitte'), text: `Ihr Solarjahr ${jahr}` }),
+      siegel,
+      h('h2', { ...ein(1, 'rb-danke-titel'), text: 'Danke für Ihr Vertrauen.' }),
+      h('p', { ...ein(2, 'rb-danke-gruss') },
+        h('span', { text: `Auf ein sonniges ${jahr + 1}.` }), web ? h('span', { class: 'rb-web', text: web }) : null,
+        h('span', { class: 'rb-sr', text: ' Ihr Team von FIX PV.' })),
+      h('ul', { ...ein(3, 'rb-kacheln'), 'aria-label': `Ihr Jahr ${jahr} in Zahlen` },
         ...kacheln.map(([name, wert]) => h('li', { class: 'rb-kachel' },
-          h('span', { class: 'rb-kachel-wert', text: wert }), h('span', { class: 'rb-kachel-name', text: name })))),
-      h('div', ein(3, 'rb-signatur'),
-        h('span', { class: 'rb-plakette' }, h('img', { src: LOGO_URL, alt: 'FIX PV', width: 600, height: 172 })),
-        h('span', { class: 'rb-signatur-text' }, h('span', { text: `Auf ein strahlendes ${jahr + 1}!` }), web ? h('span', { class: 'rb-web', text: web }) : null))),
+          h('span', { class: 'rb-kachel-name', text: name }), h('span', { class: 'rb-kachel-wert' }, ...wert))))),
     h('div', ein(5, 'rb-aktionen'),
       teilen,
       h('button', { type: 'button', class: 'rb-knopf rb-knopf--zweit', onclick: () => story.vonVorn() }, ikon('nochmal'), h('span', { text: 'Nochmals ansehen' })),
       status));
+  const zahlen = kacheln.map(([n, w]) => `${n} ${w.map((x) => (typeof x === 'string' ? x : x.textContent)).join('')}`).join(', ');
   return {
     el,
-    ansage: `Danke für Ihr Vertrauen und ein sonniges ${jahr}. Ihr Jahr in Zahlen: ${kacheln.map(([n, w]) => `${n} ${w}`).join(', ')}. Mit „Bild teilen“ können Sie Ihr Solarjahr als Bild teilen.`,
+    ansage: `Danke für Ihr Vertrauen. Ihr Solarjahr ${jahr} in Zahlen: ${zahlen}. Mit „Bild teilen“ können Sie Ihr Solarjahr als Bild teilen.`,
     start() { story.bereiteTeilbildVor().catch(() => {}); },
   };
 }
 
 function folienFuer(ctx) {
   const { d, k } = ctx;
-  const liste = [{ id: 'intro', zeit: 'morgen', sonne: { x: 24, y: 74, s: 1.6 }, baue: folieIntro }];
-  liste.push({ id: 'gesamt', zeit: 'vormittag', sonne: { x: 83, y: 57, s: 0.8 }, baue: folieGesamt, dauer: 6500 });
-  if (d.bester_tag && d.bester_tag.pv_kwh > 0) liste.push({ id: 'tag', zeit: 'mittag', sonne: { x: 50, y: 21, s: 1.7 }, baue: folieTag });
-  if (k.besterMonat && k.monate.some(istZahl)) liste.push({ id: 'monat', zeit: 'nachmittag', sonne: { x: 50, y: 30, s: 0.42 }, baue: folieMonat });
-  if (k.hatVerbrauch) liste.push({ id: 'autarkie', zeit: 'spaet', sonne: { x: 80, y: 24, s: 0.85 }, baue: folieAutarkie });
-  if (k.vorteil) liste.push({ id: 'vorteil', zeit: 'gold', sonne: { x: 50, y: 61, s: 2.1 }, baue: folieVorteil, dauer: 7000 });
-  if (k.co2) liste.push({ id: 'co2', zeit: 'abend', sonne: { x: 66, y: 71, s: 1.45 }, baue: folieCo2, dauer: 6500 });
-  liste.push({ id: 'danke', zeit: 'nacht', sonne: { x: 50, y: 118, s: 1 }, baue: folieDanke });
+  const liste = [{ id: 'intro', ring: true, baue: folieIntro, dauer: 7000 }];
+  liste.push({ id: 'gesamt', ring: true, baue: folieGesamt, dauer: 6500 });
+  if (d.bester_tag && d.bester_tag.pv_kwh > 0) liste.push({ id: 'tag', ring: true, hervor: 1, baue: folieTag });
+  if (k.besterMonat && k.monate.some(istZahl)) liste.push({ id: 'monat', baue: folieMonat });
+  if (k.hatVerbrauch) liste.push({ id: 'autarkie', baue: folieAutarkie, dauer: 6500 });
+  if (k.vorteil) liste.push({ id: 'vorteil', baue: folieVorteil, dauer: 7000 });
+  if (k.co2) liste.push({ id: 'co2', baue: folieCo2, dauer: 6500 });
+  liste.push({ id: 'danke', ring: true, baue: folieDanke });
   return liste;
 }
 
@@ -669,6 +1111,7 @@ class Story {
     this.geschlossen = false;
     this.abbau = [];
     this.klickSperre = 0;
+    this.aufgebaut = false;
     this.steuerung = { schliessen: () => this.schliessen() };
   }
 
@@ -683,6 +1126,7 @@ class Story {
     if (this.geschlossen) return;
     this.baueGeruest();
     document.body.append(this.wurzel);
+    this.buehne.mass(this.rahmen);
     this.sperreHintergrund();
     this.bindeEreignisse();
     this.wurzel.focus({ preventScroll: true });
@@ -691,6 +1135,7 @@ class Story {
   }
 
   baueGeruest() {
+    this.buehne = new Buehne(this.reduziert);
     this.live = h('p', { class: 'rb-sr', 'aria-live': 'polite', 'aria-atomic': 'true' });
     this.balken = h('div', { class: 'rb-fortschritt', 'aria-hidden': 'true' });
     this.knopfPause = h('button', { type: 'button', class: 'rb-rund rb-pause', onclick: () => this.umschaltenAuto() });
@@ -698,8 +1143,8 @@ class Story {
     this.zoneZurueck = h('button', { type: 'button', class: 'rb-zone rb-zone--zurueck', 'aria-label': 'Vorherige Folie', onclick: () => this.tippZone(-1) });
     this.zoneWeiter = h('button', { type: 'button', class: 'rb-zone rb-zone--weiter', 'aria-label': 'Nächste Folie', onclick: () => this.tippZone(1) });
     this.ebene = h('div', { class: 'rb-folien' });
-    this.rahmen = h('div', { class: 'rb-rahmen ist-laden', 'data-zeit': 'morgen' },
-      baueBuehne(),
+    this.rahmen = h('div', { class: 'rb-rahmen ist-laden' },
+      this.buehne.el,
       h('div', { class: 'rb-kopf' },
         this.balken,
         h('div', { class: 'rb-kopfzeile' },
@@ -707,7 +1152,6 @@ class Story {
           this.knopfPause, this.knopfZu)),
       this.ebene, this.zoneZurueck, this.zoneWeiter, this.live);
     this.wurzel = h('div', { class: 'rb', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Ihr Solarjahr ${this.jahr}`, tabindex: '-1' }, this.rahmen);
-    this.setzeSonne({ x: 24, y: 80, s: 1.6 });
     this.zeigeAutoZustand();
   }
 
@@ -724,13 +1168,20 @@ class Story {
   bindeEreignisse() {
     this.an(document, 'keydown', (e) => this.beiTaste(e), true);
     this.an(document, 'visibilitychange', () => (document.visibilityState === 'hidden' ? this.pause('sichtbar') : this.fortsetzen('sichtbar')));
-    this.an(window, 'resize', () => { this.richteSonneAus(); this.raeumeSterne(); });
+    this.an(window, 'resize', () => this.beiGroesse());
     const r = this.rahmen;
     this.an(r, 'pointerdown', (e) => this.beiDruck(e));
     this.an(r, 'pointermove', (e) => this.beiZug(e));
     this.an(r, 'pointerup', (e) => this.beiLoslassen(e, false));
     this.an(r, 'pointercancel', (e) => this.beiLoslassen(e, true));
     this.an(r, 'contextmenu', (e) => { if (!e.target.closest('a')) e.preventDefault(); });
+  }
+
+  beiGroesse() {
+    if (this.geschlossen) return;
+    this.buehne.mass(this.rahmen);
+    try { this.aktuell?.anpassen?.(); } catch { /* egal */ }
+    this.platziereRing({ sofort: true });
   }
 
   // ------------------------------------------------------------------ Laden und Zustände
@@ -767,13 +1218,15 @@ class Story {
     this.zoneZurueck.hidden = true;
     this.zoneWeiter.hidden = true;
     this.knopfPause.hidden = true;
+    this.rahmen.dataset.folie = '';
+    this.buehne.stelle({ an: false });
     this.stoppeUhr();
   }
 
   zeigeLaden() {
     if (this.geschlossen || this.folien.length) return;
     this.zeigeStatus(h('div', { class: 'rb-status rb-status--laden', role: 'status' },
-      h('span', { class: 'rb-lader', 'aria-hidden': 'true' }, h('span'), h('span'), h('span')),
+      h('span', { class: 'rb-lader', 'aria-hidden': 'true' }),
       h('p', { class: 'rb-status-titel', text: `Ihr Solarjahr ${this.jahr}` }),
       h('p', { class: 'rb-status-text', text: 'wird zusammengestellt …' })));
   }
@@ -787,11 +1240,9 @@ class Story {
     else if (st === 503) text = 'Die Anlagendaten sind gerade nicht erreichbar. Bitte versuchen Sie es später noch einmal.';
     const nochmal = h('button', { type: 'button', class: 'rb-knopf rb-knopf--primaer', onclick: () => this.lade() }, ikon('nochmal'), h('span', { text: 'Erneut versuchen' }));
     this.rahmen.classList.remove('ist-laden');
-    this.rahmen.dataset.zeit = 'nacht';
-    this.setzeSonne({ x: 50, y: 118, s: 1 });
     this.zeigeStatus(h('div', { class: 'rb-status rb-status--fehler', role: 'alert' },
       h('span', { class: 'rb-status-ikon' }, ikon('warnung')),
-      h('p', { class: 'rb-status-titel', text: leer ? 'Noch kein Rückblick' : 'Das hat nicht geklappt' }),
+      h('p', { class: 'rb-status-titel', text: leer ? 'Noch kein Rückblick' : 'Rückblick gerade nicht verfügbar' }),
       h('p', { class: 'rb-status-text', text }),
       h('div', { class: 'rb-status-knoepfe' },
         leer ? null : nochmal,
@@ -800,21 +1251,24 @@ class Story {
   }
 
   starteStory(daten) {
-    this.ctx = { d: daten, k: kennzahlen(daten, this.anlage, this.jahr), anlage: this.anlage, jahr: this.jahr, kontakt: this.kontakt, reduziert: this.reduziert, story: this };
+    const k = kennzahlen(daten, this.anlage, this.jahr);
+    this.ctx = { d: daten, k, anlage: this.anlage, jahr: this.jahr, kontakt: this.kontakt, reduziert: this.reduziert, story: this, buehne: this.buehne };
     this.teilbild = null;
     this.zeigeStatus(null);
+    this.buehne.daten(k.sj, k.besterTagKurz.toLocaleUpperCase('de-AT'));
     this.folien = folienFuer(this.ctx);
     this.rahmen.classList.remove('ist-laden');
     this.zoneZurueck.hidden = false;
     this.zoneWeiter.hidden = false;
     this.knopfPause.hidden = false;
     if (this.wurzel.contains(document.activeElement) === false || document.activeElement === document.body) this.wurzel.focus({ preventScroll: true });
+    this.aufgebaut = false;
     this.zeige(0, 1);
   }
 
   // ------------------------------------------------------------------ Folienwechsel
 
-  zeige(index, richtung = 1) {
+  zeige(index, richtung = 1, { aufbau = false } = {}) {
     const def = this.folien[index];
     if (!def || this.geschlossen) return;
     const alt = this.aktuell;
@@ -825,63 +1279,42 @@ class Story {
       alt.el.setAttribute('aria-hidden', 'true');
       alt.el.inert = true;
       const weg = alt.el;
-      setTimeout(() => weg.remove(), this.reduziert ? 0 : 520);
+      setTimeout(() => weg.remove(), this.reduziert ? 0 : 480);
     }
     const neu = def.baue(this.ctx, { index, anzahl: this.folien.length });
     neu.el.classList.add(richtung < 0 ? 'rb-von-links' : 'rb-von-rechts');
     this.aktuell = neu;
     this.index = index;
     this.ebene.append(neu.el);
-    this.rahmen.dataset.zeit = def.zeit;
     this.rahmen.dataset.folie = def.id;
-    this.setzeSonne(def.sonne);
+    this.platziereRing({ sofort: !alt });
+    if (def.id === 'intro' && (aufbau || !this.aufgebaut)) {
+      this.aufgebaut = true;
+      this.buehne.aufbauen(380);
+    }
     this.zeichneFortschritt();
     this.live.textContent = `Folie ${index + 1} von ${this.folien.length}. ${neu.ansage}`;
     if (fokusDrin) this.wurzel.focus({ preventScroll: true });
     requestAnimationFrame(() => {
       if (this.aktuell !== neu || this.geschlossen) return;
       try { neu.start?.(); } catch (e) { console.error(e); }
-      this.richteSonneAus();
-      this.raeumeSterne();
     });
-    clearTimeout(this.sternUhr);
-    this.sternUhr = setTimeout(() => this.raeumeSterne(), 1300);   // nach den Eintritts-Animationen nochmals
     this.planeUhr(def.dauer || DAUER_MS);
   }
 
-  richteSonneAus() {
-    const lage = this.aktuell?.sonne?.(this.rahmen);
-    if (lage) this.setzeSonne(lage);
-  }
-
-  /** Sterne direkt hinter Text ausblenden – zwischen Wörtern wirken sie sonst wie Satzzeichen. */
-  raeumeSterne() {
-    const folie = this.aktuell?.el;
-    const sterne = this.rahmen?.querySelectorAll('.rb-sterne circle');
-    if (!folie || this.geschlossen || !sterne?.length) return;
-    const kaesten = [];
-    const bereich = document.createRange();
-    const gang = document.createTreeWalker(folie, NodeFilter.SHOW_TEXT);
-    for (let n = gang.nextNode(); n; n = gang.nextNode()) {
-      if (!n.textContent.trim() || n.parentElement?.closest('.rb-sr')) continue;
-      bereich.selectNodeContents(n);
-      kaesten.push(...bereich.getClientRects());
+  /** Ring der Bühne auf den Ring-Platz der aktuellen Folie bringen (oder ausblenden). */
+  platziereRing({ sofort = false } = {}) {
+    const def = this.folien[this.index];
+    const platz = this.aktuell?.el.querySelector('.rb-ring-platz');
+    const lage = lageImRahmen(platz, this.rahmen);
+    let ziel = null;
+    if (lage) {
+      const d = Math.max(0, Math.min(lage.b, lage.h, this.buehne.dmax || Infinity));
+      platz.style.setProperty('--rb-d', `${d.toFixed(1)}px`);
+      ziel = { x: lage.x + lage.b / 2, y: lage.y + lage.h / 2, d };
     }
-    for (const el of folie.querySelectorAll('.rb-kachel, .rb-vergleich, .rb-chip, .rb-plakette, .rb-knopf')) kaesten.push(el.getBoundingClientRect());
-    const rand = 8;
-    for (const stern of sterne) {
-      const r = stern.getBoundingClientRect();
-      const x = r.left + r.width / 2;
-      const y = r.top + r.height / 2;
-      stern.classList.toggle('ist-verdeckt', kaesten.some((k) => x > k.left - rand && x < k.right + rand && y > k.top - rand && y < k.bottom + rand));
-    }
-  }
-
-  setzeSonne({ x, y, s: groesse = 1 }) {
-    const st = this.rahmen.style;
-    st.setProperty('--rb-sx', x.toFixed(2));
-    st.setProperty('--rb-sy', y.toFixed(2));
-    st.setProperty('--rb-ss', groesse.toFixed(2));
+    const an = !!(ziel && ziel.d >= 72 && def?.ring && this.ctx?.k.sj);
+    this.buehne.stelle({ ...(ziel || {}), an, hervor: def?.hervor || 0, sofort });
   }
 
   weiter({ auto = false } = {}) {
@@ -894,7 +1327,7 @@ class Story {
   }
 
   vonVorn() {
-    this.zeige(0, -1);
+    this.zeige(0, -1, { aufbau: true });
   }
 
   /** Kleiner Hinweis, dass es nicht weitergeht (letzte Folie). */
@@ -950,12 +1383,14 @@ class Story {
     this.pausen.add(grund);
     this.stoppeUhr();
     this.rahmen.classList.add('ist-pausiert');
+    this.buehne.anhalten(true);
   }
 
   fortsetzen(grund) {
     this.pausen.delete(grund);
     if (this.pausen.size) return;
     this.rahmen.classList.remove('ist-pausiert');
+    this.buehne.anhalten(false);
     this.starteUhr();
   }
 
@@ -1076,7 +1511,7 @@ class Story {
         try {
           await navigator.share(daten);
           geteilt = true;
-          melde('Danke fürs Teilen!');
+          melde('Danke fürs Teilen.');
         } catch (fehler) {
           if (fehler?.name === 'AbortError') return;     // selbst abgebrochen
         }
@@ -1105,9 +1540,9 @@ class Story {
     this.geschlossen = true;
     this.stoppeUhr();
     clearTimeout(this.haltUhr);
-    clearTimeout(this.sternUhr);
     for (const weg of this.abbau.splice(0)) weg();
     try { this.aktuell?.stopp?.(); } catch { /* egal */ }
+    this.buehne?.zerstoere();
     const wurzel = this.wurzel;
     if (wurzel) {
       wurzel.classList.add('rb--zu');
@@ -1123,17 +1558,7 @@ class Story {
   }
 }
 
-// ====================================================================== Teilbild (Canvas, 1080 × 1920)
-
-function rundesRechteck(g, x, y, b, hh, r) {
-  g.beginPath();
-  g.moveTo(x + r, y);
-  g.arcTo(x + b, y, x + b, y + hh, r);
-  g.arcTo(x + b, y + hh, x, y + hh, r);
-  g.arcTo(x, y + hh, x, y, r);
-  g.arcTo(x, y, x + b, y, r);
-  g.closePath();
-}
+// ====================================================================== Teilbild (Canvas, 1080 × 1350, Poster ohne Name und Ort)
 
 function schrift(g, gewicht, groesse) {
   g.font = `${gewicht} ${groesse}px ${SCHRIFT}`;
@@ -1148,52 +1573,12 @@ function passendeGroesse(g, text, gewicht, groesse, breite) {
   return neu;
 }
 
-function sonneMalen(g, x, y, r, { glanz = 3.2 } = {}) {
-  const schein = g.createRadialGradient(x, y, r * 0.4, x, y, r * glanz);
-  schein.addColorStop(0, 'rgba(255, 206, 102, 0.62)');
-  schein.addColorStop(0.45, 'rgba(255, 170, 70, 0.2)');
-  schein.addColorStop(1, 'rgba(255, 170, 70, 0)');
-  g.fillStyle = schein;
-  g.beginPath(); g.arc(x, y, r * glanz, 0, Math.PI * 2); g.fill();
-  const scheibe = g.createRadialGradient(x - r * 0.25, y - r * 0.3, r * 0.05, x, y, r);
-  scheibe.addColorStop(0, '#FFFBEA');
-  scheibe.addColorStop(0.5, '#FFDE73');
-  scheibe.addColorStop(1, '#FFB12B');
-  g.fillStyle = scheibe;
-  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
-}
-
-/** Strahlenkranz hinter der Sonnen-Null (wie im Intro der Story). */
-function strahlenMalen(g, x, y, r, { anzahl = 28, laenge = 2.4 } = {}) {
-  g.save();
-  g.translate(x, y);
-  const verlauf = g.createRadialGradient(0, 0, r * 0.95, 0, 0, r * laenge);
-  verlauf.addColorStop(0, 'rgba(255, 214, 110, 0.6)');
-  verlauf.addColorStop(1, 'rgba(255, 214, 110, 0)');
-  g.fillStyle = verlauf;
-  for (let i = 0; i < anzahl; i += 1) {
-    const w = (i / anzahl) * Math.PI * 2 - Math.PI / 2;
-    const kurz = i % 2 === 1;
-    const halb = kurz ? 0.03 : 0.052;
-    const l = r * laenge * (kurz ? 0.78 : 1);
-    g.beginPath();
-    g.moveTo(Math.cos(w - halb) * r * 0.95, Math.sin(w - halb) * r * 0.95);
-    g.lineTo(Math.cos(w) * l, Math.sin(w) * l);
-    g.lineTo(Math.cos(w + halb) * r * 0.95, Math.sin(w + halb) * r * 0.95);
-    g.closePath();
-    g.fill();
-  }
-  g.restore();
-}
-
-function textZeile(g, text, x, y, { gewicht = 700, groesse = 40, farbe = '#fff', ausrichtung = 'left', abstand = 0, breite = 0 } = {}) {
+function textZeile(g, text, x, y, { gewicht = 400, groesse = 40, farbe = F.text, ausrichtung = 'left', breite = 0 } = {}) {
   if (breite) passendeGroesse(g, text, gewicht, groesse, breite); else schrift(g, gewicht, groesse);
-  if ('letterSpacing' in g) g.letterSpacing = `${abstand}px`;
   g.fillStyle = farbe;
   g.textAlign = ausrichtung;
   g.textBaseline = 'alphabetic';
   g.fillText(text, x, y);
-  if ('letterSpacing' in g) g.letterSpacing = '0px';
 }
 
 /** Zerlegt einen Satz in Zeilen bis `breite`. */
@@ -1208,159 +1593,137 @@ function umbrechen(g, text, breite) {
   return zeilen;
 }
 
+/** Weiches Lichtfeld (vorberechneter Verlauf statt Filter). */
+function lichtfeld(g, x, y, r, farbe, staerke) {
+  const v = g.createRadialGradient(x, y, 0, x, y, r);
+  v.addColorStop(0, `rgba(${farbe}, ${staerke})`);
+  v.addColorStop(0.45, `rgba(${farbe}, ${(staerke * 0.35).toFixed(3)})`);
+  v.addColorStop(1, `rgba(${farbe}, 0)`);
+  g.fillStyle = v;
+  g.fillRect(x - r, y - r, r * 2, r * 2);
+}
+
 async function zeichneTeilbild(ctx) {
   const { k, jahr, kontakt } = ctx;
   const B = 1080;
-  const H = 1920;
+  const H = 1350;
+  const RAND = 84;
   const leinwand = document.createElement('canvas');
   leinwand.width = B;
   leinwand.height = H;
   const g = leinwand.getContext('2d');
   if (!g) throw new Error('Canvas nicht verfügbar');
-  const logo = ladeBild(LOGO_URL).catch(() => null);
-
-  // Himmel: Tannengrün oben, warmes Licht erst hinter den Bergen (Kacheln bleiben gut lesbar)
-  const himmel = g.createLinearGradient(0, 0, 0, H);
-  [[0, '#03110C'], [0.3, '#0A3127'], [0.55, '#154B3D'], [0.7, '#2A6650'], [0.79, '#C99A55'], [0.86, '#FFD27A']]
-    .forEach(([o, f]) => himmel.addColorStop(o, f));
-  g.fillStyle = himmel;
-  g.fillRect(0, 0, B, H);
-
-  // Sterne oben, dezent
-  let zz = 7;
-  const zufall = () => ((zz = (zz * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 70; i += 1) {
-    g.fillStyle = `rgba(255,255,255,${(0.25 + zufall() * 0.55).toFixed(2)})`;
-    g.beginPath(); g.arc(zufall() * B, zufall() * 620, 1 + zufall() * zufall() * 3.2, 0, Math.PI * 2); g.fill();
-  }
-
-  // Glühen am Horizont: die Sonne ist gerade hinter den Bergen
-  g.save();
-  g.translate(B / 2, 1500);
-  g.scale(1.7, 0.5);
-  const gluehen = g.createRadialGradient(0, 0, 0, 0, 0, 560);
-  gluehen.addColorStop(0, 'rgba(255, 214, 120, 0.95)');
-  gluehen.addColorStop(0.35, 'rgba(255, 176, 80, 0.55)');
-  gluehen.addColorStop(1, 'rgba(255, 150, 60, 0)');
-  g.fillStyle = gluehen;
-  g.beginPath(); g.arc(0, 0, 560, 0, Math.PI * 2); g.fill();
-  g.restore();
-
-  // Berge (gleiche Formen wie in der Story), Breite 400 → 1080
-  const m = 2.7;
-  const oben = 1000;
-  g.save();
-  g.setTransform(m, 0, 0, m, 0, oben);
-  const fern = new Path2D(BERG_FERN);
-  g.fillStyle = '#2C4E4A'; g.fill(fern);
-  g.save(); g.clip(new Path2D(SCHNEELINIE)); g.fillStyle = '#F3E4D2'; g.fill(fern); g.restore();
-  g.fillStyle = '#163A2B'; g.fill(new Path2D(BERG_MITTE));
-  g.fillStyle = '#0C2A1D'; g.fill(new Path2D(HUEGEL));
-  g.restore();
-
-  // Kopf: „Mein Solarjahr" + Jahr mit Sonnen-Null
+  const logo = ladeBild(LOGO_HELL_URL).catch(() => null);
+  await schriftBereit();
   const mitte = B / 2;
-  textZeile(g, 'MEIN SOLARJAHR', mitte, 250, { gewicht: 750, groesse: 50, farbe: '#B9F2A1', ausrichtung: 'center', abstand: 9 });
-  const jahrText = String(jahr);
-  const gross = 300;
-  schrift(g, 850, gross);
-  if ('letterSpacing' in g) g.letterSpacing = '-6px';
-  const pos = jahrText.indexOf('0');
-  const basis = 540;
-  g.fillStyle = '#FFFFFF';
+
+  // Bühne: fast schwarz, ein grünes Lichtfeld hinter dem Sonnenjahr, ein kühles oben
+  g.fillStyle = F.buehne;
+  g.fillRect(0, 0, B, H);
+  const ringY = 540;
+  const D = 740;
+  lichtfeld(g, mitte, ringY, 560, '87, 179, 62', 0.15);
+  lichtfeld(g, B * 0.16, -60, 620, '238, 243, 240', 0.045);
+
+  // Titel: „MEIN SOLARJAHR 2026“, gesperrt
+  schrift(g, 600, 34);
   g.textBaseline = 'alphabetic';
-  if (pos < 0) {
-    g.textAlign = 'center';
-    g.fillText(jahrText, mitte, basis);
-  } else {
-    const vor = jahrText.slice(0, pos);
-    const nach = jahrText.slice(pos + 1);
-    const d = gross * 0.64;
-    const luft = gross * 0.035;
-    const wVor = g.measureText(vor).width;
-    const wNach = g.measureText(nach).width;
-    const x0 = mitte - (wVor + luft + d + luft + wNach) / 2;
-    const sx = x0 + wVor + luft + d / 2;
-    const sy = basis - gross * 0.36;
-    strahlenMalen(g, sx, sy, d / 2);
-    schrift(g, 850, gross);
-    if ('letterSpacing' in g) g.letterSpacing = '-6px';
-    g.fillStyle = '#FFFFFF';
-    g.textAlign = 'left';
-    g.fillText(vor, x0, basis);
-    g.fillText(nach, x0 + wVor + luft + d + luft, basis);
-    sonneMalen(g, sx, sy, d / 2, { glanz: 2.1 });
+  const titel = 'MEIN SOLARJAHR';
+  const sperr = 34 * 0.2;
+  const jahrText = ` ${jahr}`;
+  const wTitel = sperrBreite(g, titel, sperr);
+  const wJahr = sperrBreite(g, jahrText, sperr);
+  const x0 = mitte - (wTitel + wJahr) / 2;
+  g.fillStyle = F.gruenText;
+  sperrText(g, titel, x0, 118, sperr);
+  g.fillStyle = F.text;
+  sperrText(g, jahrText, x0 + wTitel + sperr, 118, sperr);
+
+  // Das Sonnenjahr auf eigener Ebene (leuchtet, ohne den Grund aufzuhellen), stärkster Tag beschriftet
+  if (k.sj) {
+    const ebene = document.createElement('canvas');
+    ebene.width = D;
+    ebene.height = D;
+    const eg = ebene.getContext('2d');
+    const zustand = { hervor: 1, dimmen: 0, marke: k.besterTagKurz.toLocaleUpperCase('de-AT') };
+    eg.translate(D / 2, D / 2);
+    zeichneSonnenjahr(eg, k.sj, D, zustand);
+    leuchten(ebene);
+    eg.setTransform(1, 0, 0, 1, D / 2, D / 2);
+    zeichneKranz(eg, k.sj, D, zustand);
+    g.drawImage(ebene, mitte - D / 2, ringY - D / 2);
+    schrift(g, 600, 17);
+    g.fillStyle = F.text3;
+    sperrText(g, k.sj.art === 'tage' ? 'EIN LICHTSTRAHL JE TAG' : 'EIN BOGEN JE MONAT', mitte, ringY - 92, 17 * 0.16, 'center');
   }
-  if ('letterSpacing' in g) g.letterSpacing = '0px';
+  // Mitte: Jahresertrag
+  textZeile(g, k.pvText, mitte, ringY + 38, { gewicht: 250, groesse: 124, ausrichtung: 'center', breite: D * 0.5 });
+  schrift(g, 400, 28);
+  g.fillStyle = F.text2;
+  g.textAlign = 'center';
+  g.fillText('kWh Sonnenstrom', mitte, ringY + 94);
 
-  // Held: Sonnenstrom
-  const heldText = `${k.pvText}\u00A0kWh`;
-  textZeile(g, heldText, mitte, 772, { gewicht: 850, groesse: 168, farbe: '#FFFFFF', ausrichtung: 'center', abstand: -3, breite: 940 });
-  textZeile(g, 'Sonnenstrom erzeugt', mitte, 848, { gewicht: 600, groesse: 50, farbe: 'rgba(255,255,255,0.88)', ausrichtung: 'center' });
-
-  // Kacheln 2 × 2
-  const kacheln = [
-    k.hatVerbrauch ? [`${zahl(k.autarkie, 0)}\u00A0%`, 'selbst versorgt'] : null,
-    k.vorteil ? [`ca.\u00A0${zahl(k.vorteil, 0)}\u00A0€`, 'Vorteil (geschätzt)'] : null,
-    k.besterMonat ? [monatName(k.besterMonatIndex + 1), 'Sonnenmonat'] : null,
-    k.co2 ? [`ca.\u00A0${k.co2Text} CO₂`, 'eingespart'] : [`ca.\u00A0${zahl(k.km)}\u00A0km`, 'im E-Auto'],
-  ].filter(Boolean).slice(0, 4);
-  const kb = 450;
-  const kh = 176;
-  const luecke = 28;
-  const startY = 910;
-  kacheln.forEach(([wert, name], i) => {
-    const x = mitte - kb - luecke / 2 + (i % 2) * (kb + luecke);
-    const y = startY + Math.floor(i / 2) * (kh + luecke);
-    rundesRechteck(g, x, y, kb, kh, 34);
-    g.fillStyle = 'rgba(2, 18, 12, 0.46)';
-    g.fill();
-    g.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-    g.lineWidth = 2;
-    g.stroke();
-    textZeile(g, wert, x + 36, y + 92, { gewicht: 800, groesse: 66, farbe: '#FFFFFF', breite: kb - 72 });
-    textZeile(g, name, x + 36, y + 142, { gewicht: 600, groesse: 36, farbe: '#C8F5B4' });
+  // Kennzahlen: drei Spalten mit Haarlinien
+  const zahlen = [
+    k.hatVerbrauch ? { wert: `${zahl(k.autarkie, 0)} %`, name: 'SELBST VERSORGT' } : null,
+    k.vorteil ? { ca: true, wert: `${zahl(k.vorteil, 0)} €`, name: 'VORTEIL, GESCHÄTZT' } : null,
+    k.co2 ? { ca: true, wert: k.co2Text, name: 'CO₂ EINGESPART' }
+      : { ca: true, wert: `${zahl(k.km)} km`, name: 'IM E-AUTO' },
+  ].filter(Boolean);
+  const spaltenY = 1036;
+  const spalte = (B - 2 * RAND) / zahlen.length;
+  g.strokeStyle = F.linie;
+  g.lineWidth = 2;
+  g.beginPath(); g.moveTo(RAND, spaltenY - 58); g.lineTo(B - RAND, spaltenY - 58); g.stroke();
+  zahlen.forEach((z, i) => {
+    const cx = RAND + spalte * (i + 0.5);
+    if (i > 0) { g.beginPath(); g.moveTo(RAND + spalte * i, spaltenY - 26); g.lineTo(RAND + spalte * i, spaltenY + 72); g.stroke(); }
+    let groesse = passendeGroesse(g, z.wert, 300, 62, spalte - (z.ca ? 96 : 40));
+    const wWert = g.measureText(z.wert).width;
+    schrift(g, 500, Math.round(groesse * 0.42));
+    const wCa = z.ca ? g.measureText('ca.').width + groesse * 0.16 : 0;
+    const links = cx - (wWert + wCa) / 2;
+    if (z.ca) { g.fillStyle = F.text3; g.textAlign = 'left'; g.fillText('ca.', links, spaltenY + 20); }
+    schrift(g, 300, groesse);
+    g.fillStyle = F.text;
+    g.textAlign = 'left';
+    g.fillText(z.wert, links + wCa, spaltenY + 20);
+    groesse = 21;
+    schrift(g, 600, groesse);
+    while (sperrBreite(g, z.name, groesse * 0.14) > spalte - 28 && groesse > 15) { groesse -= 1; schrift(g, 600, groesse); }
+    g.fillStyle = F.text2;
+    sperrText(g, z.name, cx, spaltenY + 66, groesse * 0.14, 'center');
   });
 
   // Fußnote mit Annahmen (ehrlich, auch im geteilten Bild)
   const a = k.annahmen;
   const hinweis = mitCo2Zeichen(a.hinweis).trim();
-  const notiz = ['Geschätzte Werte („ca.“).', hinweis,
+  const notiz = [`${k.zeitraum}.`, /geschätzt/i.test(hinweis) ? '' : 'Werte mit „ca.“ sind geschätzt.', hinweis,
     k.co2 && istZahl(a.co2_kg_kwh) && !/CO₂/.test(hinweis) ? `CO₂: ${co2Faktor(a.co2_kg_kwh)} je kWh${a.co2_quelle ? ` (${a.co2_quelle})` : ''}.` : '',
-    !k.co2 ? `E-Auto: ${AUTO_KWH_JE_100KM}\u00A0kWh je 100\u00A0km.` : ''].filter(Boolean).join(' ');
-  // Ganze Fußnote zeigen: bei langem Hinweis kleinere Schrift statt Abschneiden
-  let notizGroesse = 27;
+    !k.co2 ? `E-Auto: ${AUTO_KWH_JE_100KM} kWh je 100 km.` : ''].filter(Boolean).join(' ');
+  let notizGroesse = 22;
   let zeilen;
   for (;;) {
-    schrift(g, 500, notizGroesse);
-    zeilen = umbrechen(g, notiz, 960);
-    if (zeilen.length <= 3 || notizGroesse <= 21) break;
-    notizGroesse -= 2;
+    schrift(g, 400, notizGroesse);
+    zeilen = umbrechen(g, notiz, B - 2 * RAND);
+    if (zeilen.length <= 2 || notizGroesse <= 17) break;
+    notizGroesse -= 1;
   }
-  zeilen = zeilen.slice(0, 4);
-  const zeilenAbstand = Math.round(notizGroesse * 1.34);
-  const notizY = H - 34 - (zeilen.length - 1) * zeilenAbstand;
-  zeilen.forEach((z, i) => textZeile(g, z, mitte, notizY + i * zeilenAbstand, { gewicht: 500, groesse: notizGroesse, farbe: 'rgba(255,255,255,0.8)', ausrichtung: 'center' }));
+  zeilen = zeilen.slice(0, 3);
+  const zeilenAbstand = Math.round(notizGroesse * 1.4);
+  zeilen.forEach((z, i) => textZeile(g, z, mitte, 1168 + i * zeilenAbstand, { gewicht: 400, groesse: notizGroesse, farbe: F.text3, ausrichtung: 'center' }));
 
-  // Logo-Plakette (Originallogo auf Weiß) mit Webadresse, auf den dunklen Bergen
+  // Fuß: Haarlinie, Logo (helle Schrift) und Webadresse
+  const fussY = 1232;
+  g.strokeStyle = F.linie;
+  g.lineWidth = 2;
+  g.beginPath(); g.moveTo(RAND, fussY); g.lineTo(B - RAND, fussY); g.stroke();
   const bild = await logo;
-  const web = kontakt?.web ? String(kontakt.web).replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '') : '';
-  const pb = 440;
-  const ph = web ? 196 : 150;
-  const py = notizY - 64 - ph;
-  g.save();
-  g.shadowColor = 'rgba(0, 0, 0, 0.35)';
-  g.shadowBlur = 40;
-  g.shadowOffsetY = 12;
-  rundesRechteck(g, mitte - pb / 2, py, pb, ph, 32);
-  g.fillStyle = '#FFFFFF';
-  g.fill();
-  g.restore();
-  const lb = 330;
-  const lh = bild ? (lb * bild.naturalHeight) / bild.naturalWidth : 95;
-  const ly = py + (web ? 30 : (ph - lh) / 2);
-  if (bild) g.drawImage(bild, mitte - lb / 2, ly, lb, lh);
-  else textZeile(g, 'FIX PV', mitte, ly + 76, { gewicht: 800, groesse: 72, farbe: '#17211B', ausrichtung: 'center' });
-  if (web) textZeile(g, web, mitte, py + ph - 26, { gewicht: 650, groesse: 30, farbe: '#3B4A42', ausrichtung: 'center' });
+  const lh = 46;
+  const lb = bild ? (lh * bild.naturalWidth) / bild.naturalHeight : 0;
+  if (bild) g.drawImage(bild, RAND, fussY + 34, lb, lh);
+  else textZeile(g, 'FIX PV', RAND, fussY + 74, { gewicht: 700, groesse: 44 });
+  const web = webKurz(kontakt);
+  if (web) textZeile(g, web, B - RAND, fussY + 70, { gewicht: 500, groesse: 28, farbe: F.text2, ausrichtung: 'right' });
   return leinwand;
 }

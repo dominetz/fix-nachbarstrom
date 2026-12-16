@@ -120,7 +120,7 @@ Abfragen, und die Zugangsdaten bleiben auf dem Server. Der Zwischenspeicher
 | Live-Werte | 5 min |
 | Tag (heute) | 15 min |
 | Tag (vergangen) | 24 h |
-| Monat | 1 h |
+| Monat | 1 h (der heutige Tag kommt aus dem frischeren Tagesverlauf, wenn er gespeichert ist) |
 | Meldungen | 10 min |
 | Anlagen | 24 h |
 | Einblicke | 10 min (vorläufige 1 min, siehe unten) |

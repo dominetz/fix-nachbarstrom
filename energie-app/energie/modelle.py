@@ -142,6 +142,9 @@ class Jahresrueckblick(BaseModel):
     tage_mit_daten: int
     summe: Tagesbilanz                  # datum = 1.1.
     monate: list[Tagesbilanz]           # je Monat mit Daten, datum = 1. des Monats
+    # Design-Runde: PV-Ertrag (kWh, 2 Nachkommastellen) je Kalendertag vom 1.1. bis `bis`, genau ein Wert
+    # je Tag in Datumsfolge (tage[i] = 1.1. + i Tage); None = keine Daten (vor der Inbetriebnahme, fehlend)
+    tage: list[float | None]
     bester_tag: Tagesbilanz | None      # höchster PV-Ertrag
     bester_monat: Tagesbilanz | None
     autarkster_tag: Tagesbilanz | None

@@ -77,16 +77,18 @@ SPEICHER_NUTZBAR = 0.9
 SPEICHER_WIRKUNGSGRAD = 0.9
 SPEICHER_TIPP_AB_EUR = 50.0    # erst ab so viel geschätzter Ersparnis im Jahr ein Tipp
 
-# Abzeichen
-SONNENKOENIG_KWH_JE_KWP = 5.0
-WINTERHELD_KWH_JE_KWP = 2.0
+# Abzeichen (in der App „Meilensteine“). Konstanten heißen wie die festen IDs, die Titel sind sachlich.
+SONNENKOENIG_KWH_JE_KWP = 5.0  # „Spitzentag“
+WINTERHELD_KWH_JE_KWP = 2.0    # „Starker Wintertag“
 WINTERMONATE = (12, 1)         # Dezember und Jänner: die dunkelsten Monate
-AUTARKIE_TAG_PROZENT = 90.0
-SERIE_ABZEICHEN_TAGE = 7
+AUTARKIE_TAG_PROZENT = 90.0    # „Autarker Tag“
+SERIE_ABZEICHEN_TAGE = 7       # „7-Tage-Serie“ (Autarkie mindestens SERIE_AUTARKIE)
+MONAT_AUTARKIE_PROZENT = 50.0  # „Überwiegend autarker Monat“
 MONAT_LUECKE_TAGE = 3          # ein "ganzer Monat" darf so viele Tage ohne Daten haben
 
 # Jahresrückblick: Vorjahr gilt als vollständig mit Daten für mindestens so viele Tage
 VORJAHR_MINDESTANTEIL = 0.95
+TAGESREIHE_STELLEN = 2         # Jahresrueckblick.tage: kWh mit 2 Nachkommastellen (hält die Antwort klein)
 
 
 class VerlaufUnvollstaendig(Exception):
@@ -128,10 +130,10 @@ def annahmen(vorlaeufig: bool = False) -> Annahmen:
     if config.PREISE_SIND_BEISPIELWERTE:
         satz += " (Beispielwerte)"
     if faktor is not None:
-        satz += f" und {_zahl(faktor * 1000)} g CO2 je kWh Netzstrom ({quelle})"
+        satz += f" und {_zahl(faktor * 1000)} g CO₂ je kWh Netzstrom ({quelle})"
     satz += "."
     if vorlaeufig:
-        satz += " Ältere Monate werden noch geladen, einzelne Werte fehlen deshalb noch."
+        satz += " Ältere Monate werden noch geladen, bis dahin fehlen einzelne Werte."
     return Annahmen(bezugspreis_eur_kwh=bezug, einspeiseverguetung_eur_kwh=verguetung,
                     co2_kg_kwh=faktor, co2_quelle=quelle, hinweis=satz)
 
@@ -326,7 +328,11 @@ def abzeichen(anlage: Anlage, alle: list[Tagesbilanz], heute: date, serie: int,
     """Acht feste Abzeichen, immer in derselben Reihenfolge. `alle`: Tage des Zeitraums, sortiert,
     heute (angefangen) eingeschlossen. Kriterien, die im Lauf des Tages wieder sinken können
     (Autarkie), zählen nur für abgeschlossene Tage. `datum_bekannt`: Verlauf seit der
-    Inbetriebnahme vollständig, sonst bleibt erreicht_am leer (das erste Mal kann davor liegen)."""
+    Inbetriebnahme vollständig, sonst bleibt erreicht_am leer (das erste Mal kann davor liegen).
+
+    IDs und Icons ändern sich nie: Die App merkt sich gesehene Meilensteine je ID. Titel und Texte
+    sachlich (VERTRAG-DESIGN.md, Sprache): Titel kurz und ohne Prozentzahl (die zeigt der Fortschritt),
+    der Text nennt das genaue Kriterium; Autarkie heißt dort wie in der App „selbst versorgt“."""
     kwp = anlage.leistung_kwp
     fertig = [t for t in alle if t.datum < heute]
     liste = []
@@ -349,9 +355,9 @@ def abzeichen(anlage: Anlage, alle: list[Tagesbilanz], heute: date, serie: int,
 
     # Tageswerte je kWp: ohne bekannte Leistung (kWp 0) nicht erreichbar
     for id, titel, je_kwp, tage, text, icon in (
-            ("sonnenkoenig", "Sonnenkönig", SONNENKOENIG_KWH_JE_KWP, alle,
+            ("sonnenkoenig", "Spitzentag", SONNENKOENIG_KWH_JE_KWP, alle,
              "An einem Tag mindestens {kwh} kWh erzeugt ({je} kWh je kWp).", "krone"),
-            ("winterheld", "Winterheld", WINTERHELD_KWH_JE_KWP,
+            ("winterheld", "Starker Wintertag", WINTERHELD_KWH_JE_KWP,
              [t for t in alle if t.datum.month in WINTERMONATE],
              "An einem Tag im Dezember oder Jänner mindestens {kwh} kWh erzeugt ({je} kWh je kWp).",
              "schneeflocke")):
@@ -364,8 +370,8 @@ def abzeichen(anlage: Anlage, alle: list[Tagesbilanz], heute: date, serie: int,
     mit_verbrauch = [t for t in fertig if t.verbrauch_kwh > 0]
     am = next((t.datum for t in mit_verbrauch if t.autarkie_prozent >= AUTARKIE_TAG_PROZENT), None)
     bestwert = max((t.autarkie_prozent for t in mit_verbrauch), default=0.0)
-    liste.append(_abzeichen("autarkie_tag", "Selbstversorger-Tag",
-                            "An einem Tag mindestens 90 % des Stroms selbst erzeugt.", "haus", am,
+    liste.append(_abzeichen("autarkie_tag", "Autarker Tag",
+                            f"An einem Tag mindestens {_kurz(AUTARKIE_TAG_PROZENT)} % selbst versorgt.", "haus", am,
                             bestwert / AUTARKIE_TAG_PROZENT, datum_bekannt))
 
     am, lauf, vorher = None, 0, None
@@ -376,23 +382,24 @@ def abzeichen(anlage: Anlage, alle: list[Tagesbilanz], heute: date, serie: int,
         if lauf >= SERIE_ABZEICHEN_TAGE:
             am = t.datum
             break
-    liste.append(_abzeichen("serie_7", "Sieben sonnige Tage",
-                            "7 Tage in Folge mindestens 50 % selbst versorgt.", "flamme", am,
-                            serie / SERIE_ABZEICHEN_TAGE, datum_bekannt))
+    liste.append(_abzeichen("serie_7", f"{SERIE_ABZEICHEN_TAGE}-Tage-Serie",
+                            f"{SERIE_ABZEICHEN_TAGE} Tage in Folge mindestens {_kurz(SERIE_AUTARKIE)} % "
+                            "selbst versorgt.", "flamme", am, serie / SERIE_ABZEICHEN_TAGE, datum_bekannt))
 
+    # Monat: Autarkie ≥ 50 % heißt, mehr eigener Sonnenstrom verbraucht als Strom aus dem Netz bezogen.
     am, bestwert = None, 0.0
     for (jahr, monat), tage in _ganze_monate(anlage, fertig, heute):
         autarkie = bilanz_summe(date(jahr, monat, 1), tage).autarkie_prozent
         bestwert = max(bestwert, autarkie)
-        if am is None and autarkie >= 50:
+        if am is None and autarkie >= MONAT_AUTARKIE_PROZENT:
             am = date(jahr, monat, calendar.monthrange(jahr, monat)[1])
-    liste.append(_abzeichen("eigenverbrauch_monat", "Eigenverbrauchs-Monat",
-                            "Einen ganzen Monat mehr eigenen Sonnenstrom verbraucht als Strom aus dem Netz.",
-                            "blatt", am, bestwert / 50, datum_bekannt))
+    liste.append(_abzeichen("eigenverbrauch_monat", "Überwiegend autarker Monat",
+                            f"Einen Kalendermonat lang mindestens {_kurz(MONAT_AUTARKIE_PROZENT)} % selbst versorgt.",
+                            "blatt", am, bestwert / MONAT_AUTARKIE_PROZENT, datum_bekannt))
 
     jahrestag = _jahrestag(anlage.inbetriebnahme)
     tage_in_betrieb = max((heute - anlage.inbetriebnahme).days, 0)
-    liste.append(_abzeichen("ein_jahr", "Ein Jahr Sonnenstrom", "Ein ganzes Jahr Strom von der eigenen Anlage.",
+    liste.append(_abzeichen("ein_jahr", "Ein Jahr in Betrieb", "Ein Jahr seit der Inbetriebnahme.",
                             "sonne", jahrestag if jahrestag <= heute else None,
                             tage_in_betrieb / (jahrestag - anlage.inbetriebnahme).days, True))
     return liste
@@ -426,28 +433,29 @@ def tipps(anlage: Anlage, live: LiveWerte | None, hat_speicher: bool | None, all
                 and einspeisung >= SPEICHER_VOLL_EINSPEISUNG_KW):
             liste.append(Tipp(
                 id="speicher_voll", art="speicher_voll", titel="Speicher voll",
-                text=(f"Ihr Speicher ist voll ({_zahl(live.speicher_soc)} %), gerade gehen "
-                      f"{_zahl(einspeisung, 1)} kW ins Netz. Jetzt ist ein guter Moment für Waschmaschine "
+                text=(f"Ihr Speicher ist voll ({_zahl(live.speicher_soc)} %), derzeit werden "
+                      f"{_zahl(einspeisung, 1)} kW ins Netz eingespeist. Ein guter Zeitpunkt für Waschmaschine "
                       "oder Geschirrspüler.")))
         elif einspeisung >= UEBERSCHUSS_KW:
-            text = (f"Gerade gehen {_zahl(einspeisung, 1)} kW ins Netz. Ein guter Moment für Waschmaschine, "
-                    "Geschirrspüler oder Trockner")
             if anlage.hat_wallbox and (live.wallbox_kw or 0) < 0.1:
-                text += " oder um das Auto zu laden"
-            liste.append(Tipp(id="jetzt_verbrauchen", art="jetzt_verbrauchen", titel="Sonnenstrom übrig",
-                              text=text + "."))
+                geraete = "Waschmaschine, Geschirrspüler, Trockner oder das Laden des E-Autos"
+            else:
+                geraete = "Waschmaschine, Geschirrspüler oder Trockner"
+            liste.append(Tipp(id="jetzt_verbrauchen", art="jetzt_verbrauchen", titel="Überschuss jetzt nutzen",
+                              text=f"Derzeit werden {_zahl(einspeisung, 1)} kW ins Netz eingespeist. "
+                                   f"Ein guter Zeitpunkt für {geraete}."))
         if hat_speicher and live.speicher_entladen_kw >= SPEICHER_ABENDS_KW and live.pv_kw < SPEICHER_ABENDS_KW:
             liste.append(Tipp(
-                id="speicher_abends", art="speicher_abends", titel="Sonnenstrom vom Tag",
-                text=f"Ihr Speicher versorgt das Haus gerade mit {_zahl(live.speicher_entladen_kw, 1)} kW "
-                     "Sonnenstrom, den die Anlage tagsüber gespeichert hat."))
+                id="speicher_abends", art="speicher_abends", titel="Speicher versorgt das Haus",
+                text=f"Ihr Speicher liefert derzeit {_zahl(live.speicher_entladen_kw, 1)} kW Sonnenstrom, "
+                     "den die Anlage tagsüber gespeichert hat."))
 
     if potenzial is not None and potenzial.ersparnis_eur_jahr >= SPEICHER_TIPP_AB_EUR:
         liste.append(Tipp(
             id="speicher_nachruesten", art="speicher_nachruesten", titel="Mehr Sonnenstrom selbst nutzen",
-            text=(f"Mit einem Speicher von ca. {_zahl(potenzial.groesse_kwh)} kWh könnten Sie geschätzt "
-                  f"{_zahl(potenzial.mehr_eigenverbrauch_kwh_jahr)} kWh mehr Sonnenstrom im Jahr selbst nutzen, "
-                  f"das sind ca. {_zahl(potenzial.ersparnis_eur_jahr)} € im Jahr.")))
+            text=(f"Mit einem Speicher von ca. {_zahl(potenzial.groesse_kwh)} kWh könnten Sie pro Jahr geschätzt "
+                  f"{_zahl(potenzial.mehr_eigenverbrauch_kwh_jahr)} kWh mehr Sonnenstrom selbst nutzen und "
+                  f"ca. {_zahl(potenzial.ersparnis_eur_jahr)} € sparen.")))
 
     if config.NACHBARSTROM_URL:
         seit = heute - timedelta(days=NACHBARSTROM_TAGE)
@@ -455,8 +463,9 @@ def tipps(anlage: Anlage, live: LiveWerte | None, hat_speicher: bool | None, all
         if eingespeist >= NACHBARSTROM_AB_KWH:
             liste.append(Tipp(
                 id="nachbarstrom", art="nachbarstrom", titel="Überschuss an Nachbarn liefern",
-                text=(f"In den letzten {NACHBARSTROM_TAGE} Tagen sind {_zahl(eingespeist)} kWh ins Netz "
-                      "gegangen. Mit Nachbarstrom können Sie Ihren Überschuss an Nachbarn in der Nähe liefern."),
+                text=(f"In den letzten {NACHBARSTROM_TAGE} Tagen haben Sie {_zahl(eingespeist)} kWh ins Netz "
+                      "eingespeist. Mit Nachbarstrom können Sie Ihren Überschuss an Haushalte in Ihrer Nähe "
+                      "liefern."),
                 link=config.NACHBARSTROM_URL, link_text="Mehr zu Nachbarstrom"))
     return liste[:MAX_TIPPS]
 
@@ -505,7 +514,8 @@ async def jahresrueckblick_berechnen(quelle: "DatenquelleMitCache", anlage: Anla
                                      jahr: int) -> tuple[Jahresrueckblick, bool]:
     """Rückblick auf ein Kalenderjahr bis heute (laufendes Jahr) bzw. bis 31.12. Fehlen Monate des
     Jahres → VerlaufUnvollstaendig. Zweiter Wert: True, wenn auch das Vorjahr geladen werden konnte
-    (sonst vorjahr_pv_kwh None und nur kurz gültig)."""
+    (sonst vorjahr_pv_kwh None und nur kurz gültig). Summen, Monate, beste Tage und die Tagesreihe
+    `tage` stammen aus denselben Tagesbilanzen."""
     heute = quelle.jetzt().date()
     start = anlage.inbetriebnahme
     bis = min(heute, date(jahr, 12, 31))
@@ -539,6 +549,7 @@ async def jahresrueckblick_berechnen(quelle: "DatenquelleMitCache", anlage: Anla
         tage_mit_daten=len(tage),
         summe=bilanz_summe(date(jahr, 1, 1), tage),
         monate=monatsbilanzen,
+        tage=_tagesreihe(tage, date(jahr, 1, 1), bis),
         bester_tag=_bestes(tage, lambda t: t.pv_kwh),
         bester_monat=_bestes(monatsbilanzen, lambda t: t.pv_kwh),
         autarkster_tag=max(mit_verbrauch, key=lambda t: (t.autarkie_prozent, t.verbrauch_kwh), default=None),
@@ -548,6 +559,18 @@ async def jahresrueckblick_berechnen(quelle: "DatenquelleMitCache", anlage: Anla
         annahmen=annahmen(),
     )
     return rueckblick, vorjahr_geladen
+
+
+def _tagesreihe(tage: Iterable[Tagesbilanz], erster: date, bis: date) -> list[float | None]:
+    """PV-Ertrag (kWh) je Kalendertag von `erster` bis `bis` (je einschließlich), in Datumsfolge, genau
+    ein Wert je Tag, gerundet und nie negativ. None: keine Tagesbilanz für den Tag (vor der
+    Inbetriebnahme oder von der Datenquelle nicht geliefert); die App zeigt dort eine Lücke."""
+    pv = {t.datum: t.pv_kwh for t in tage}
+    reihe: list[float | None] = []
+    for i in range((bis - erster).days + 1):
+        wert = pv.get(erster + timedelta(days=i))
+        reihe.append(None if wert is None else round(wert, TAGESREIHE_STELLEN) if wert > 0 else 0.0)
+    return reihe
 
 
 def _bestes(tage: list[Tagesbilanz], wert) -> Tagesbilanz | None:

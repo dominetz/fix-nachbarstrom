@@ -9,6 +9,7 @@ import { LiveSzene } from './js/szene.js';
 import { zeichneEinblicke, zeichneTipps } from './js/einblicke.js';
 import { rueckblickAnbieten, rueckblickJahr, oeffneRueckblick } from './js/rueckblick.js';
 import { hochzaehlen, reduzierteBewegung, tippen } from './js/format.js';
+import { linienDiagramm, balkenDiagramm, schoenesMax } from './js/diagramme.js';
 
 // ======================================================================= Einstellungen
 const TZ = 'Europe/Vienna';
@@ -17,7 +18,7 @@ const TICK_MS = 10_000;                 // Prüftakt für fällige Aktualisierun
 const MELDUNGEN_MS = 10 * 60_000;
 const EINBLICKE_MS = 10 * 60_000;       // wie der Server-Cache der Einblicke
 const TAG_HEUTE_MS = 5 * 60_000;
-const MONAT_AKTUELL_MS = 15 * 60_000;
+const MONAT_AKTUELL_MS = TAG_HEUTE_MS;  // wie der heutige Tag: der Server übernimmt dessen Bilanz in den Monat
 const VERGANGEN_MS = 6 * 60 * 60_000;   // vergangene Tage/Monate im Arbeitsspeicher
 const SKELETT_NACH_MS = 220;            // vorhandene Werte erst abdunkeln, Platzhalter nur bei längerem Laden
 const AN = 0.05;                        // ab hier gilt ein Fluss als „aktiv“ (kW)
@@ -93,27 +94,32 @@ function schreiben(k, v) { try { if (v === null) localStorage.removeItem(k); els
 function ansagen(text) { const a = $('#ansage'); a.textContent = ''; setTimeout(() => { a.textContent = text; }, 30); }
 
 // ======================================================================= Symbole (eigene Zeichnungen, 24 × 24)
+// Feine Linien (Strich 1,5 px über .ikon, runde Enden), Fläche etwa 3–21. Status unterscheidet sich auch in
+// der Form: Warnung = Dreieck, Störung = Achteck, Info = Kreis. Punkte als kleine gefüllte Kreise.
+const PUNKT = (x, y) => `<circle cx="${x}" cy="${y}" r="1" fill="currentColor" stroke="none"/>`;
 const PFADE = {
-  sonne: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.3M12 19.2v2.3M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.3M19.2 12h2.3M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/>',
-  blitz: '<path d="M13.2 2.5 4.8 13.6h6.4l-1 7.9 8.4-11.1h-6.4z"/>',
-  kurve: '<path d="M3.5 20h17"/><path d="M4 16c2.6 0 3.1-8.5 6.2-8.5S13.8 14 16 14s2.6-3.6 4.5-3.6"/>',
-  balken: '<path d="M3.5 20h17"/><path d="M6.5 16.5v-5M10.5 16.5v-11M14.5 16.5V8.5M18.5 16.5v-4"/>',
-  glocke: '<path d="M6 16.4V11a6 6 0 0 1 12 0v5.4l1.6 2.1H4.4z"/><path d="M10 20.6a2.1 2.1 0 0 0 4 0"/>',
-  links: '<path d="m14.5 5.5-6.5 6.5 6.5 6.5"/>',
-  rechts: '<path d="m9.5 5.5 6.5 6.5-6.5 6.5"/>',
-  auge: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
-  augeZu: '<path d="m3.5 3.5 17 17"/><path d="M10.4 5.6a9.6 9.6 0 0 1 1.6-.1c6 0 9.5 6.5 9.5 6.5a16 16 0 0 1-2.9 3.7M6.5 6.6A16.4 16.4 0 0 0 2.5 12s3.5 6.5 9.5 6.5a9.4 9.4 0 0 0 4.6-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
-  telefon: '<path d="M8.6 3.5H5.7a2 2 0 0 0-2 2.2c.9 7.9 6.6 13.6 14.4 14.5a2 2 0 0 0 2.2-2v-2.9l-4.3-1.8-2.1 2.1a12.4 12.4 0 0 1-6.2-6.2l2.1-2.1z"/>',
-  mail: '<rect x="3" y="5.5" width="18" height="13" rx="2.2"/><path d="m3.6 7.2 8.4 6.3 8.4-6.3"/>',
-  web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9S9.6 5.6 12 3z"/>',
-  warnung: '<path d="M10.3 4.3 2.8 17.6A2 2 0 0 0 4.5 20.5h15a2 2 0 0 0 1.7-2.9L13.7 4.3a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4.6"/><path d="M12 17.2h.01"/>',
-  stoerung: '<circle cx="12" cy="12" r="9"/><path d="M12 7.4v5.8"/><path d="M12 16.6h.01"/>',
-  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11.2v5.4"/><path d="M12 7.6h.01"/>',
-  haken: '<circle cx="12" cy="12" r="9"/><path d="m8.2 12.4 2.6 2.6 5-5.4"/>',
-  offline: '<path d="M2.5 8.8a14.5 14.5 0 0 1 19 0"/><path d="M5.6 12.2a10 10 0 0 1 12.8 0"/><path d="M8.9 15.6a5 5 0 0 1 6.2 0"/><path d="M12 19.4h.01"/><path d="m3.5 3.5 17 17"/>',
-  abmelden: '<path d="M10 4.5H6.5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2H10"/><path d="m14.5 7.5 4.5 4.5-4.5 4.5M19 12H9"/>',
-  teilen: '<path d="M12 14.5v-11M7.8 7.4 12 3.2l4.2 4.2"/><path d="M8.2 10.5H6.6A1.6 1.6 0 0 0 5 12.1v6.8a1.6 1.6 0 0 0 1.6 1.6h10.8a1.6 1.6 0 0 0 1.6-1.6v-6.8a1.6 1.6 0 0 0-1.6-1.6h-1.6"/>',
-  schliessen: '<path d="m6.6 6.6 10.8 10.8M17.4 6.6 6.6 17.4"/>',
+  // Sonnenaufgang über dem Horizont (Tagesertrag)
+  sonne: '<path d="M3 16.75h18"/><path d="M7 16.75a5 5 0 0 1 10 0"/><path d="M12 7.25v2M5.64 10.39l1.41 1.41M18.36 10.39l-1.41 1.41"/>',
+  blitz: '<path d="M13.25 3 5.75 13.5H12l-1.25 7.5 7.5-10.5H12L13.25 3z"/>',
+  // Tagesverlauf: Solarleistung bis jetzt, Ring = jetzt
+  kurve: '<path d="M3 20.25h18"/><path d="M4 17.25c2.75 0 3.75-9.5 7-9.5 2.5 0 3.6 4.5 5.36 5.73"/><circle cx="18.2" cy="14.75" r="1.6"/>',
+  balken: '<path d="M3 20.25h18"/><path d="M6.25 17.25v-4.5M10.08 17.25V7.25M13.92 17.25V10M17.75 17.25V5.75"/>',
+  glocke: '<path d="M12 3.75v1.5"/><path d="M6.5 16.25V11a5.5 5.5 0 0 1 11 0v5.25l1.75 2.25H4.75l1.75-2.25z"/><path d="M10 20.75a2.1 2.1 0 0 0 4 0"/>',
+  links: '<path d="m14.25 6-6 6 6 6"/>',
+  rechts: '<path d="m9.75 6 6 6-6 6"/>',
+  auge: '<path d="M2.75 12S6.25 5.75 12 5.75 21.25 12 21.25 12 17.75 18.25 12 18.25 2.75 12 2.75 12z"/><circle cx="12" cy="12" r="2.75"/>',
+  augeZu: '<path d="m3.75 3.75 16.5 16.5"/><path d="M10.4 5.9a9 9 0 0 1 1.6-.15c5.75 0 9.25 6.25 9.25 6.25a15.6 15.6 0 0 1-2.85 3.6M6.7 6.85A15.8 15.8 0 0 0 2.75 12s3.5 6.25 9.25 6.25a9 9 0 0 0 4.45-1.15"/><path d="M10.05 10.05a2.75 2.75 0 0 0 3.9 3.9"/>',
+  telefon: '<path d="M8.6 3.75H5.85a2 2 0 0 0-2 2.2c.9 7.75 6.5 13.35 14.2 14.25a2 2 0 0 0 2.2-2v-2.8l-4.25-1.8-2.05 2.05a12.2 12.2 0 0 1-6.1-6.1l2.05-2.05-1.3-3.75z"/>',
+  mail: '<rect x="3" y="5.25" width="18" height="13.5" rx="2.5"/><path d="m3.75 7.25 8.25 6 8.25-6"/>',
+  web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.35 2.55 3.5 5.55 3.5 9s-1.15 6.45-3.5 9c-2.35-2.55-3.5-5.55-3.5-9S9.65 5.55 12 3z"/>',
+  warnung: '<path d="M10.27 4.25 2.9 17.25A2 2 0 0 0 4.63 20.25h14.74a2 2 0 0 0 1.73-3L13.73 4.25a2 2 0 0 0-3.46 0z"/><path d="M12 9.25v4.5"/>' + PUNKT(12, 16.75),
+  stoerung: '<path d="M8.4 3.3h7.2l5.1 5.1v7.2l-5.1 5.1H8.4l-5.1-5.1V8.4L8.4 3.3z"/><path d="M12 7.75v5"/>' + PUNKT(12, 16),
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.25"/>' + PUNKT(12, 7.85),
+  haken: '<circle cx="12" cy="12" r="9"/><path d="m8.25 12.25 2.5 2.5 5-5.25"/>',
+  offline: '<path d="M2.75 8.9a14.25 14.25 0 0 1 18.5 0"/><path d="M5.75 12.3a9.75 9.75 0 0 1 12.5 0"/><path d="M8.95 15.7a4.9 4.9 0 0 1 6.1 0"/><path d="m3.75 3.75 16.5 16.5"/>' + PUNKT(12, 19.25),
+  abmelden: '<path d="M10 4.5H6.5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2H10"/><path d="m14.75 7.75 4.25 4.25-4.25 4.25M19 12H9.5"/>',
+  teilen: '<path d="M12 14.25V3.5M8 7.25l4-4 4 4"/><path d="M8.5 10.25H7a2 2 0 0 0-2 2v6.25a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6.25a2 2 0 0 0-2-2h-1.5"/>',
+  schliessen: '<path d="m6.75 6.75 10.5 10.5M17.25 6.75 6.75 17.25"/>',
 };
 function icon(name) {
   return `<svg viewBox="0 0 24 24" class="ikon" aria-hidden="true" focusable="false">${PFADE[name] || ''}</svg>`;
@@ -320,11 +326,20 @@ async function beimLogin(ereignis) {
   }
 }
 
+/** Die Anmeldung ist in beiden Farbschemata eine dunkle Bühne: Browserleiste (theme-color) passend färben. */
+const THEMA_FARBE = { hell: '#EEF1EF', dunkel: '#060807' };
+function setzeBuehne(dunkel) {
+  for (const m of $$('meta[name="theme-color"]')) {
+    m.setAttribute('content', dunkel || /dark/.test(m.getAttribute('media') || '') ? THEMA_FARBE.dunkel : THEMA_FARBE.hell);
+  }
+}
+
 function zeigeLogin({ hinweis = '' } = {}) {
   stopTimer();
   $('#startbild').hidden = true;
   $('#app').hidden = true;
   $('#login').hidden = false;
+  setzeBuehne(true);
   document.title = 'Anmelden – FIX PV Energie';
   zeigeLoginFehler(hinweis, { neutral: true });
   zeigeLoginKontakt();
@@ -418,6 +433,7 @@ async function pruefeSitzung() {
 function zeigeStartFehler(e, text, { abmeldenAnbieten = false } = {}) {
   $('#login').hidden = true;
   $('#app').hidden = true;
+  setzeBuehne(false);
   $('#startbild').hidden = false;
   $('#startbild-lader').hidden = true;
   const textEl = $('#startbild-text');
@@ -457,6 +473,7 @@ async function starteApp() {
   zeichneKopf();
   $('#startbild').hidden = true;
   $('#login').hidden = true;
+  setzeBuehne(false);
   $('#app').hidden = false;
   zeigeAnsicht(leseRoute());
   ladeMeldungen();
@@ -680,6 +697,12 @@ async function ladeHeuteKurz() {
       el.replaceChildren(skelett('skelett-wert'));
     }
   }
+  // Zahl groß und leicht, Einheit klein daneben (eigenes Element, ohne Wert ausgeblendet)
+  const setze = (sel, wert, formatieren, neu) => {
+    const el = $(sel);
+    zaehleText(el, wert, formatieren, { vonNull: neu });
+    if (el.nextElementSibling) el.nextElementSibling.hidden = !istZahl(wert);
+  };
   try {
     const t = await holeTag(a, heuteIso());
     if (a !== z.anlage || z.ansicht !== 'live') return;
@@ -687,8 +710,8 @@ async function ladeHeuteKurz() {
     if (!b || !t.punkte?.length) { karte.hidden = true; return; }
     const neu = karte.dataset.anlage !== a.id;
     karte.dataset.anlage = a.id;
-    zaehleText($('#live-heute-ertrag'), b.pv_kwh, kwh, { vonNull: neu });
-    zaehleText($('#live-heute-autarkie'), b.autarkie_prozent, prozent, { vonNull: neu });
+    setze('#live-heute-ertrag', b.pv_kwh, kwhZahl, neu);
+    setze('#live-heute-autarkie', b.autarkie_prozent, prozentZahl, neu);
   } catch {
     if (a === z.anlage) karte.hidden = true;
   } finally {
@@ -896,11 +919,34 @@ function zeichneSolarjahr() {
   const jetzt = new Date();
   const zeigen = !!a && rueckblickAnbieten(jetzt, { demo: z.demo, anlage: a });
   knopf.hidden = !zeigen;
-  if (zeigen) $('#solarjahr-jahr').textContent = String(rueckblickJahr(jetzt));
+  if (zeigen) {
+    const jahr = rueckblickJahr(jetzt);
+    $('#solarjahr-jahr').textContent = String(jahr);
+    setzeSonnenbahn(jahresAnteil(jahr));
+  }
   beobachteSolarjahr(knopf);
 }
 
-/** Sonnenstrahlen im Einstieg drehen sich nur, solange er zu sehen ist. */
+/** Anteil des Jahres, der vergangen ist (Wiener Datum): 1.1. ≈ 0, 31.12. = 1; vergangene Jahre 1. */
+function jahresAnteil(jahr) {
+  const [j, m, t] = heuteIso().split('-').map(Number);
+  if (j !== jahr) return j > jahr ? 1 : 0;
+  const tag = (Date.UTC(j, m - 1, t) - Date.UTC(j, 0, 1)) / 864e5 + 1;
+  return tag / ((Date.UTC(j + 1, 0, 1) - Date.UTC(j, 0, 1)) / 864e5);
+}
+
+/** Sonnenbahn im Einstieg: Spur bis heute, Lichtpunkt beim heutigen Tag (Bogen wie in index.html). */
+function setzeSonnenbahn(anteil) {
+  const a = Math.min(1, Math.max(0, anteil));
+  const MX = 262, MY = 128, R = 72;                 // Mittelpunkt und Radius des Bogens (viewBox 350 × 176)
+  const winkel = Math.PI * (1 - a);
+  const x = MX + R * Math.cos(winkel);
+  const y = MY - R * Math.sin(winkel);
+  $('#solarjahr-spur').setAttribute('stroke-dasharray', `${(a * 100).toFixed(2)} 100`);
+  $('#solarjahr-sonne').setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+}
+
+/** Der Lichtpunkt im Einstieg glimmt nur, solange er zu sehen ist. */
 let solarjahrBeobachter = null;
 function beobachteSolarjahr(knopf) {
   if (solarjahrBeobachter || typeof IntersectionObserver !== 'function') return;
@@ -1381,275 +1427,6 @@ function zeichneMonatTabelle(tage) {
   markiereScrollbereich($('#monat-tabelle .tabelle-scroll'), 'Tabelle Werte je Tag');
 }
 
-// ======================================================================= Diagramme (eigene SVG-Zeichnung)
-function schoenesMax(wert, minimum = 1) {
-  if (typeof wert === 'object' && wert) return wert;
-  const m = Math.max(istZahl(wert) ? wert : 0, minimum);
-  for (const schritt of [0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000]) {
-    if (m / schritt <= 4) return { max: Math.ceil(m / schritt - 1e-9) * schritt, schritt };
-  }
-  const schritt = 10 ** Math.ceil(Math.log10(m / 4));
-  return { max: Math.ceil(m / schritt) * schritt, schritt };
-}
-function tickText(t) { return zahl(t, Number.isInteger(t) ? 0 : t * 10 === Math.round(t * 10) ? 1 : 2); }
-
-const groessenBeobachter = typeof ResizeObserver === 'function' ? new ResizeObserver((eintraege) => {
-  for (const e of eintraege) {
-    const el = e.target;
-    const breite = Math.round(el.clientWidth);
-    if (el._zeichne && breite && breite !== el._breite) requestAnimationFrame(() => el._zeichne());
-  }
-}) : null;
-
-function vorbereiteDiagramm(ziel, zeichne) {
-  ziel._zeichne = zeichne;
-  if (groessenBeobachter && !ziel._beobachtet) { groessenBeobachter.observe(ziel); ziel._beobachtet = true; }
-}
-
-function tooltipElement(ziel) {
-  let tt = ziel.querySelector('.d-tooltip');
-  if (!tt) tt = h('div', { class: 'd-tooltip', 'aria-hidden': 'true', hidden: true });
-  return tt;
-}
-
-function linienDiagramm(ziel, cfg) {
-  vorbereiteDiagramm(ziel, () => linienDiagramm(ziel, cfg));
-  const { punkte, serien, hoehe = 220, einheit, beschreibung, tooltip } = cfg;
-  const breite = Math.max(240, Math.round(ziel.clientWidth || 320));
-  ziel._breite = breite;
-  const y = schoenesMax(cfg.yMax, 1);
-  const r = { l: 44, r: 10, o: 12, u: 26 };
-  const pw = breite - r.l - r.r;
-  const ph = hoehe - r.o - r.u;
-  const sx = (x) => r.l + (x / 1440) * pw;
-  const sy = (v) => r.o + ph - (Math.min(Math.max(0, v), y.max) / y.max) * ph;
-
-  const svg = s('svg', { viewBox: `0 0 ${breite} ${hoehe}`, width: breite, height: hoehe, 'aria-hidden': 'true', focusable: 'false' });
-  for (let t = 0; t <= y.max + 1e-9; t += y.schritt) {
-    svg.append(s('line', { class: t === 0 ? 'd-achse' : 'd-raster', x1: r.l, x2: breite - r.r, y1: sy(t).toFixed(1), y2: sy(t).toFixed(1) }));
-    const oberster = t + y.schritt > y.max + 1e-9;
-    svg.append(s('text', { class: 'd-tick', x: r.l - 6, y: sy(t) + 4, 'text-anchor': 'end' }, tickText(t) + (oberster ? `${NBSP}${einheit}` : '')));
-  }
-  for (const std of [0, 6, 12, 18, 24]) {
-    const anker = std === 0 ? 'start' : std === 24 ? 'end' : 'middle';
-    svg.append(s('text', { class: 'd-tick', x: sx(std * 60), y: hoehe - 6, 'text-anchor': anker }, `${String(std).padStart(2, '0')}:00`));
-  }
-
-  // Lücken > 20 min (bzw. > 2,5 × üblicher Abstand) unterbrechen die Linie
-  const abstaende = punkte.slice(1).map((p, i) => p.x - punkte[i].x).filter((d) => d > 0).sort((a, b) => a - b);
-  const ueblich = abstaende.length ? abstaende[Math.floor(abstaende.length / 2)] : 5;
-  const luecke = Math.max(20, ueblich * 2.5);
-  const segmente = [];
-  let aktuell = [];
-  punkte.forEach((p, i) => {
-    if (i > 0 && p.x - punkte[i - 1].x > luecke) { segmente.push(aktuell); aktuell = []; }
-    aktuell.push(p);
-  });
-  if (aktuell.length) segmente.push(aktuell);
-
-  const linien = s('g');
-  for (const se of serien) {
-    for (const seg of segmente) {
-      const d = seg.map((p, i) => `${i ? 'L' : 'M'}${sx(p.x).toFixed(1)} ${sy(p[se.schluessel]).toFixed(1)}`).join('');
-      if (se.flaeche) {
-        const grund = sy(0).toFixed(1);
-        const fd = `${d}L${sx(seg[seg.length - 1].x).toFixed(1)} ${grund}L${sx(seg[0].x).toFixed(1)} ${grund}Z`;
-        svg.append(s('path', { class: 'd-flaeche', d: fd, fill: `var(--${se.farbe === 'solar' ? 'solar-flaeche' : se.farbe})`, 'fill-opacity': '.17' }));
-      }
-      linien.append(s('path', { class: 'd-linie', d, stroke: `var(--${se.farbe})` }));
-    }
-  }
-  // Reihenfolge: Netzbezug unten, Solar oben
-  [...linien.children].reverse().forEach((c) => linien.append(c));
-  svg.append(linien);
-
-  // Fadenkreuz und Punkte
-  const kreuz = s('line', { class: 'd-fadenkreuz', y1: r.o, y2: r.o + ph, visibility: 'hidden' });
-  const marken = serien.map((se) => s('circle', { class: 'd-punkt', r: 4.5, fill: `var(--${se.farbe})`, visibility: 'hidden' }));
-  svg.append(kreuz, ...marken);
-
-  const tt = tooltipElement(ziel);
-  ziel.replaceChildren(svg, tt);
-  ziel.tabIndex = 0;
-  ziel.setAttribute('role', 'group');
-  ziel.setAttribute('aria-label', `${beschreibung} Mit den Pfeiltasten links und rechts können Sie einzelne Zeitpunkte ansehen.`);
-
-  let index = -1;
-  const zeige = (i, ansage) => {
-    if (!punkte.length) return;
-    index = Math.max(0, Math.min(punkte.length - 1, i));
-    const p = punkte[index];
-    const x = sx(p.x);
-    kreuz.setAttribute('x1', x); kreuz.setAttribute('x2', x); kreuz.setAttribute('visibility', 'visible');
-    serien.forEach((se, k) => {
-      marken[k].setAttribute('cx', x);
-      marken[k].setAttribute('cy', sy(p[se.schluessel]));
-      marken[k].setAttribute('visibility', 'visible');
-    });
-    const zeilen = tooltip(p).filter(Boolean);
-    tt.replaceChildren(h('div', { class: 'tt-zeit', text: `${uhrText(p.x)} Uhr` }),
-      ...zeilen.map((zl) => h('div', { class: 'tt-zeile' },
-        h('span', { class: zl.farbe ? 'tt-schluessel' : 'tt-leer', style: zl.farbe ? `--farbe: var(--${zl.farbe})` : null }),
-        h('span', { class: 'tt-name', text: zl.name }), h('span', { class: 'tt-wert', text: zl.wert }))));
-    tt.hidden = false;
-    const massstab = ziel.clientWidth / breite;
-    const px = x * massstab;
-    const w = tt.offsetWidth;
-    let links = px < ziel.clientWidth / 2 ? px + 14 : px - 14 - w;
-    links = Math.max(0, Math.min(ziel.clientWidth - w, links));
-    tt.style.transform = `translate(${links}px, ${-8}px)`;
-    if (ansage) ansagen(`${uhrText(p.x)} Uhr: ${zeilen.map((zl) => `${zl.name} ${zl.wert}`).join(', ')}`);
-  };
-  const verstecke = () => {
-    index = -1;
-    tt.hidden = true;
-    kreuz.setAttribute('visibility', 'hidden');
-    marken.forEach((m) => m.setAttribute('visibility', 'hidden'));
-  };
-  const naechster = (clientX) => {
-    const rect = svg.getBoundingClientRect();
-    const x = ((clientX - rect.left) / rect.width) * breite;
-    const minute = ((x - r.l) / pw) * 1440;
-    let lo = 0;
-    let hi = punkte.length - 1;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (punkte[mid].x < minute) lo = mid + 1; else hi = mid; }
-    if (lo > 0 && Math.abs(punkte[lo - 1].x - minute) <= Math.abs(punkte[lo].x - minute)) lo -= 1;
-    return lo;
-  };
-  let gedrueckt = false;
-  svg.addEventListener('pointerdown', (e) => { gedrueckt = true; zeige(naechster(e.clientX)); });
-  svg.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || gedrueckt) zeige(naechster(e.clientX)); });
-  svg.addEventListener('pointerup', () => { gedrueckt = false; });
-  svg.addEventListener('pointercancel', () => { gedrueckt = false; verstecke(); });
-  svg.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') verstecke(); });
-  ziel.onkeydown = (e) => {
-    const schritt = Math.max(1, Math.round(15 / ueblich));
-    if (e.key === 'ArrowRight') zeige(index < 0 ? 0 : index + schritt, true);
-    else if (e.key === 'ArrowLeft') zeige(index < 0 ? punkte.length - 1 : index - schritt, true);
-    else if (e.key === 'Home') zeige(0, true);
-    else if (e.key === 'End') zeige(punkte.length - 1, true);
-    else if (e.key === 'Escape') verstecke();
-    else return;
-    e.preventDefault();
-  };
-  ziel.onblur = verstecke;
-}
-
-function balkenPfad(x, y, w, hoehe, radius) {
-  const r = Math.min(radius, w / 2, hoehe);
-  const unten = y + hoehe;
-  return `M${x} ${unten}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${unten}Z`;
-}
-
-function balkenDiagramm(ziel, cfg) {
-  vorbereiteDiagramm(ziel, () => balkenDiagramm(ziel, cfg));
-  const { jahr, monat, tage, schnitt } = cfg;
-  const breite = Math.max(240, Math.round(ziel.clientWidth || 320));
-  ziel._breite = breite;
-  const hoehe = 200;
-  const r = { l: 40, r: 40, o: 22, u: 26 };
-  const pw = breite - r.l - r.r;
-  const ph = hoehe - r.o - r.u;
-  const anzahl = tageImMonat(jahr, monat);
-  const slot = pw / anzahl;
-  const bw = Math.max(3, Math.min(24, slot - 2));
-  const y = schoenesMax(Math.max(...tage.map((t) => n(t.pv_kwh))), 1);
-  const sy = (v) => r.o + ph - (Math.min(Math.max(0, v), y.max) / y.max) * ph;
-  const nachTag = new Map(tage.map((t) => [Number(t.datum.slice(8, 10)), t]));
-
-  const svg = s('svg', { viewBox: `0 0 ${breite} ${hoehe}`, width: breite, height: hoehe, 'aria-hidden': 'true', focusable: 'false' });
-  for (let t = 0; t <= y.max + 1e-9; t += y.schritt) {
-    svg.append(s('line', { class: t === 0 ? 'd-achse' : 'd-raster', x1: r.l, x2: breite - r.r, y1: sy(t).toFixed(1), y2: sy(t).toFixed(1) }));
-    const oberster = t + y.schritt > y.max + 1e-9;
-    svg.append(s('text', { class: 'd-tick', x: r.l - 6, y: sy(t) + 4, 'text-anchor': 'end' }, tickText(t) + (oberster ? `${NBSP}kWh` : '')));
-  }
-  const markierung = s('rect', { class: 'd-auswahl', y: r.o, width: slot, height: ph, rx: 3, visibility: 'hidden' });
-  svg.append(markierung);
-  const balken = s('g');
-  for (let tag = 1; tag <= anzahl; tag += 1) {
-    const x = r.l + (tag - 1) * slot + (slot - bw) / 2;
-    const t = nachTag.get(tag);
-    if ([1, 5, 10, 15, 20, 25, 30].includes(tag)) {
-      svg.append(s('text', { class: 'd-tick', x: r.l + (tag - 0.5) * slot, y: hoehe - 6, 'text-anchor': 'middle' }, String(tag)));
-    }
-    if (!t || !istZahl(t.pv_kwh)) continue;
-    const v = n(t.pv_kwh);
-    const bh = Math.max(2, sy(0) - sy(v));
-    balken.append(s('path', { class: 'd-balken', d: balkenPfad(x, sy(0) - bh, bw, bh, 4), fill: v > 0 ? 'var(--solar-flaeche)' : 'var(--achse)', 'data-tag': tag }));
-  }
-  svg.append(balken);
-  if (istZahl(schnitt) && tage.length >= 2) {
-    const ys = sy(schnitt);
-    svg.append(s('line', { class: 'd-referenz', x1: r.l, x2: breite - r.r + 2, y1: ys, y2: ys }));
-    svg.append(s('text', { class: 'd-referenz-text', x: breite - r.r + 5, y: ys + 4, 'text-anchor': 'start' }, `Ø ${kwhZahl(schnitt)}`));
-  }
-  const wertText = s('text', {
-    class: 'd-balken-wert', visibility: 'hidden',
-    'paint-order': 'stroke', stroke: 'var(--flaeche)', 'stroke-width': 3, 'stroke-linejoin': 'round',
-  });
-  svg.append(wertText);
-
-  ziel.replaceChildren(svg);
-  ziel.tabIndex = 0;
-  ziel.setAttribute('role', 'group');
-  const summeText = tage.length ? `${tage.length} Tage mit Werten, höchster Ertrag ${kwh(Math.max(...tage.map((t) => n(t.pv_kwh))))}.` : '';
-  ziel.setAttribute('aria-label', `Ertrag je Tag. ${summeText} Mit den Pfeiltasten links und rechts wählen Sie einen Tag.`);
-
-  const markiere = () => {
-    const iso = cfg.auswahl();
-    const tag = iso ? Number(iso.slice(8, 10)) : null;
-    const t = tag ? nachTag.get(tag) : null;
-    for (const b of balken.children) b.style.opacity = tag && Number(b.dataset.tag) !== tag ? '.55' : '1';
-    if (!t) { markierung.setAttribute('visibility', 'hidden'); wertText.setAttribute('visibility', 'hidden'); return; }
-    markierung.setAttribute('x', r.l + (tag - 1) * slot);
-    markierung.setAttribute('visibility', 'visible');
-    let xt = r.l + (tag - 0.5) * slot;
-    xt = Math.max(r.l + 14, Math.min(breite - r.r - 14, xt));
-    wertText.setAttribute('x', xt);
-    wertText.setAttribute('y', Math.max(r.o - 5, sy(n(t.pv_kwh)) - 6));
-    wertText.textContent = kwhZahl(t.pv_kwh);
-    wertText.setAttribute('visibility', 'visible');
-  };
-  const waehle = (tag, perTaste) => {
-    const t = nachTag.get(tag);
-    if (!t) return;
-    cfg.beimWaehlen(t.datum, perTaste);
-    markiere();
-  };
-  const tagBei = (clientX) => {
-    const rect = svg.getBoundingClientRect();
-    const x = ((clientX - rect.left) / rect.width) * breite;
-    let tag = Math.floor((x - r.l) / slot) + 1;
-    tag = Math.max(1, Math.min(anzahl, tag));
-    if (nachTag.has(tag)) return tag;
-    // nächster Tag mit Daten
-    let best = null;
-    for (const k of nachTag.keys()) if (best === null || Math.abs(k - tag) < Math.abs(best - tag)) best = k;
-    return best;
-  };
-  let gedrueckt = false;
-  svg.addEventListener('pointerdown', (e) => { gedrueckt = true; const t = tagBei(e.clientX); if (t) waehle(t, false); });
-  svg.addEventListener('pointermove', (e) => { if (gedrueckt) { const t = tagBei(e.clientX); if (t) waehle(t, false); } });
-  svg.addEventListener('pointerup', () => { gedrueckt = false; });
-  svg.addEventListener('pointercancel', () => { gedrueckt = false; });
-  ziel.onkeydown = (e) => {
-    const vorhanden = [...nachTag.keys()].sort((a, b) => a - b);
-    const iso = cfg.auswahl();
-    const jetzt = iso ? Number(iso.slice(8, 10)) : vorhanden[vorhanden.length - 1];
-    const pos = vorhanden.indexOf(jetzt);
-    let neu = null;
-    if (e.key === 'ArrowRight') neu = vorhanden[Math.min(vorhanden.length - 1, pos + 1)];
-    else if (e.key === 'ArrowLeft') neu = vorhanden[Math.max(0, pos - 1)];
-    else if (e.key === 'Home') neu = vorhanden[0];
-    else if (e.key === 'End') neu = vorhanden[vorhanden.length - 1];
-    else if (e.key === 'Enter' && iso) { location.hash = `#heute/${iso}`; e.preventDefault(); return; }
-    else return;
-    e.preventDefault();
-    if (neu) waehle(neu, true);
-  };
-  markiere();
-}
-
 // ======================================================================= Meldungen
 const STUFE_NAME = { stoerung: 'Störung', warnung: 'Warnung', info: 'Info' };
 const STUFE_RANG = { stoerung: 0, warnung: 1, info: 2 };
@@ -1721,7 +1498,9 @@ function meldungElement(m) {
       h('div', { class: 'meldung-kopf' },
         h('p', { class: 'meldung-titel', text: m.titel || STUFE_NAME[stufe] }),
         h('span', { class: 'abzeichen', text: m.erledigt ? 'Erledigt' : 'Offen' })),
-      h('p', { class: 'meldung-zeit' }, `${STUFE_NAME[stufe]} · `, zeit ? h('time', { datetime: zeit.toISOString(), text: meldungZeitText(zeit) }) : ''),
+      // Stufe als Wort (in der Statusfarbe), nicht nur über Farbe und Symbol
+      h('p', { class: 'meldung-zeit' }, h('span', { class: 'meldung-stufe', text: STUFE_NAME[stufe] }),
+        zeit ? [' · ', h('time', { datetime: zeit.toISOString(), text: meldungZeitText(zeit) })] : null),
       m.text ? h('p', { class: 'meldung-text', text: m.text }) : null));
 }
 

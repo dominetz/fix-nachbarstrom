@@ -7,9 +7,11 @@ dem gefälschten Client aus test_huawei_datenquelle.py. Zeit fest: Mittwoch, 17.
 """
 import asyncio
 import json
+import re
 import statistics
 import subprocess
 import sys
+import unicodedata
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -28,7 +30,7 @@ from energie.modelle import (Anlage, LiveWerte, Monatsverlauf, SpeicherPotenzial
 from huawei_beispiele import ANLAGE as HUAWEI_ANLAGE
 from huawei_beispiele import BASIS
 from test_huawei_datenquelle import ANLAGE_2 as HUAWEI_ANLAGE_2
-from test_huawei_datenquelle import FalscherClient, Szenario
+from test_huawei_datenquelle import FalscherClient, Szenario, juni_und_mai
 
 WIEN = vertrag.WIEN
 JETZT = datetime(2026, 6, 17, 13, 7, 30, tzinfo=WIEN)
@@ -211,14 +213,14 @@ def test_annahmen_nennen_beispielpreise_und_co2_quelle(monkeypatch):
     assert (annahmen.bezugspreis_eur_kwh, annahmen.einspeiseverguetung_eur_kwh) == (0.30, 0.08)
     assert (annahmen.co2_kg_kwh, annahmen.co2_quelle) == (0.123, "Umweltbundesamt 2025")
     assert annahmen.hinweis == ("Geschätzt mit 30 ct Bezugspreis und 8 ct Einspeisevergütung je kWh "
-                                "(Beispielwerte) und 123 g CO2 je kWh Netzstrom (Umweltbundesamt 2025).")
+                                "(Beispielwerte) und 123 g CO₂ je kWh Netzstrom (Umweltbundesamt 2025).")
     assert NOCH_GELADEN in einblicke.annahmen(vorlaeufig=True).hinweis
     # eigene Tarife: keine "Beispielwerte" mehr, Cent mit Komma
     monkeypatch.setattr(config, "BEZUGSPREIS_EUR_KWH", 0.285)
     monkeypatch.setattr(config, "EINSPEISEVERGUETUNG_EUR_KWH", 0.07)
     monkeypatch.setattr(config, "PREISE_SIND_BEISPIELWERTE", False)
     assert einblicke.annahmen().hinweis.startswith(
-        "Geschätzt mit 28,5 ct Bezugspreis und 7 ct Einspeisevergütung je kWh und 123 g CO2")
+        "Geschätzt mit 28,5 ct Bezugspreis und 7 ct Einspeisevergütung je kWh und 123 g CO₂")
 
 
 @pytest.mark.parametrize("faktor, quelle", [(None, None), (0.0, "Umweltbundesamt 2025"), (0.2, None)])
@@ -230,7 +232,7 @@ async def test_ohne_belegten_co2_faktor_kein_co2(monkeypatch, faktor, quelle):
     e, _ = await einblicke_fuer(a, daten)
     assert e.co2_heute_kg is None and e.co2_jahr_kg is None
     assert e.annahmen.co2_kg_kwh is None and e.annahmen.co2_quelle is None
-    assert "CO2" not in e.annahmen.hinweis
+    assert "CO₂" not in e.annahmen.hinweis and "CO2" not in e.annahmen.hinweis
     cache = mit_cache(Tagesquelle([a], {"a": daten}))
     rueckblick = await cache.jahresrueckblick("a", 2026)
     assert rueckblick.co2_kg is None and rueckblick.annahmen.co2_kg_kwh is None
@@ -330,6 +332,65 @@ async def test_abzeichen_ohne_daten_und_ohne_leistung_ohne_division_durch_null()
     # Inbetriebnahme erst morgen: nichts zu zeigen, aber kein Fehler
     e, _ = await einblicke_fuer(anlage(seit=HEUTE + timedelta(days=1)), {})
     assert e.rekord_tag is None and all(not a.erreicht for a in e.abzeichen)
+
+
+async def test_meilensteine_sachlich_benannt_ids_und_icons_bleiben():
+    """Design-Runde: sachliche Titel (in der App „Meilensteine“). IDs und Icons bleiben gleich, denn die App
+    merkt sich gesehene Meilensteine je ID (localStorage, „Neu“-Markierung)."""
+    seit = date(2026, 1, 1)
+    e, _ = await einblicke_fuer(anlage(kwp=10, seit=seit), tage(seit, HEUTE, pv=10, verbrauch=10, bezug=2,
+                                                                einspeisung=2))
+    assert [(a.id, a.icon, a.titel) for a in e.abzeichen] == [
+        ("erste_mwh", "blitz", "Erste Megawattstunde"),
+        ("zehn_mwh", "stern", "Zehn Megawattstunden"),
+        ("sonnenkoenig", "krone", "Spitzentag"),
+        ("winterheld", "schneeflocke", "Starker Wintertag"),
+        ("autarkie_tag", "haus", "Autarker Tag"),
+        ("serie_7", "flamme", "7-Tage-Serie"),
+        ("eigenverbrauch_monat", "blatt", "Überwiegend autarker Monat"),
+        ("ein_jahr", "sonne", "Ein Jahr in Betrieb"),
+    ]
+    texte = {a.id: a.text for a in e.abzeichen}
+    assert texte == {
+        "erste_mwh": "1.000 kWh Sonnenstrom erzeugt.",
+        "zehn_mwh": "10.000 kWh Sonnenstrom erzeugt.",
+        "sonnenkoenig": "An einem Tag mindestens 50 kWh erzeugt (5 kWh je kWp).",
+        "winterheld": "An einem Tag im Dezember oder Jänner mindestens 20 kWh erzeugt (2 kWh je kWp).",
+        "autarkie_tag": "An einem Tag mindestens 90 % selbst versorgt.",
+        "serie_7": "7 Tage in Folge mindestens 50 % selbst versorgt.",
+        "eigenverbrauch_monat": "Einen Kalendermonat lang mindestens 50 % selbst versorgt.",
+        "ein_jahr": "Ein Jahr seit der Inbetriebnahme.",
+    }
+
+
+def test_texte_sachlich_in_sie_form_ohne_ausrufezeichen_und_emojis(monkeypatch):
+    """Alle Texte, die die App anzeigt (Meilensteine, Tipps, Annahmen): sachlich, Sie-Form, keine
+    Ausrufezeichen, keine Emojis oder Bildsymbole; Schätzungen heißen „ca.“ bzw. „geschätzt“."""
+    monkeypatch.setattr(config, "NACHBARSTROM_URL", "https://example.org/nachbarstrom")
+    seit = date(2025, 1, 1)
+    alle = list(tage(seit, HEUTE, pv=30, verbrauch=10, bezug=4, einspeisung=20).values())
+    potenzial = einblicke.speicher_potenzial(anlage(kwp=10, seit=seit), alle, HEUTE)
+    alle_tipps = [
+        *tipps(anlage(wallbox=True), live(pv_kw=6, netz_einspeisung_kw=3, wallbox_kw=0.0), False, alle, potenzial),
+        *tipps(anlage(), live(pv_kw=6, netz_einspeisung_kw=3)),
+        *tipps(anlage(speicher=10), live(pv_kw=6, netz_einspeisung_kw=2, speicher_soc=98)),
+        *tipps(anlage(speicher=10), live(pv_kw=0, speicher_entladen_kw=0.8, speicher_soc=60)),
+    ]
+    assert {t.art for t in alle_tipps} == {"jetzt_verbrauchen", "speicher_voll", "speicher_abends",
+                                           "speicher_nachruesten", "nachbarstrom"}
+    texte = [einblicke.annahmen().hinweis, einblicke.annahmen(vorlaeufig=True).hinweis]
+    for a in einblicke.abzeichen(anlage(kwp=10, seit=seit), alle, HEUTE, 3, True):
+        texte += [a.titel, a.text]
+    for t in alle_tipps:
+        texte += [t.titel, t.text, *([t.link_text] if t.link_text else [])]
+    for text in texte:
+        assert text and text == text.strip(), repr(text)
+        assert "!" not in text, f"Ausrufezeichen: {text!r}"
+        assert not any(unicodedata.category(z) in ("So", "Sk") for z in text), f"Symbol oder Emoji: {text!r}"
+        assert not re.search(r"\b(du|dich|dir|dein\w*|euch|euer\w*)\b", text, re.IGNORECASE), f"Du-Form: {text!r}"
+        assert "Abzeichen" not in text, f"in der App heißen sie Meilensteine: {text!r}"
+    nachruesten = nach_id(alle_tipps)["speicher_nachruesten"]
+    assert "ca." in nachruesten.text and "geschätzt" in nachruesten.text
 
 
 # ------------------------------------------------------------------ Speicher-Potenzial
@@ -464,11 +525,47 @@ async def test_jahresrueckblick_regeln():
     assert laufend.vorteil_eur == round(einblicke.vorteil_eur(dieses_jahr), 2)
     assert laufend.co2_kg == round(sum(t.pv_kwh for t in dieses_jahr) * 0.123, 1)
     assert laufend.vorjahr_pv_kwh == 3650.0                                    # 2025 ganz: 365 × 10 kWh
+    # Tagesreihe: ein Wert je Kalendertag vom 1.1. bis heute
+    assert len(laufend.tage) == 168 and laufend.tage[(date(2026, 3, 3) - date(2026, 1, 1)).days] == 40.0
+    assert sorted(set(laufend.tage)) == [10.0, 40.0] and laufend.tage.count(40.0) == 1
     vergangen = await cache.jahresrueckblick("a", 2025)
     vertrag.jahresrueckblick(vergangen.model_dump(mode="json"))
     assert vergangen.bis == date(2025, 12, 31) and vergangen.tage_mit_daten == 365
     assert vergangen.vorjahr_pv_kwh == 3660.0                                  # 2024: Schaltjahr
+    assert vergangen.tage == [10.0] * 365
+    schaltjahr = await cache.jahresrueckblick("a", 2024)
+    vertrag.jahresrueckblick(schaltjahr.model_dump(mode="json"))
+    assert len(schaltjahr.tage) == 366 and schaltjahr.tage[31 + 28] == 10.0     # mit dem 29. Februar
     await cache.schliessen()
+
+
+async def test_jahresrueckblick_tage_ein_wert_je_kalendertag():
+    """tage (Design-Runde): PV-Ertrag je Kalendertag vom 1.1. bis `bis` aus denselben Tagesbilanzen wie die
+    Summen; None für Tage ohne Daten (vor der Inbetriebnahme oder fehlend), 0 kWh bleibt 0, 2 Nachkommastellen."""
+    seit = date(2026, 3, 10)
+    daten = tage(date(2026, 3, 1), HEUTE, pv=10, einspeisung=4)                   # Messwerte schon vor dem 10.3.
+    daten[date(2026, 4, 1)] = bilanz(date(2026, 4, 1), pv=12.3456, einspeisung=4)
+    daten[date(2026, 4, 2)] = bilanz(date(2026, 4, 2), pv=0.004, verbrauch=10, bezug=10, einspeisung=0)
+    daten[date(2026, 4, 3)] = bilanz(date(2026, 4, 3), pv=0, verbrauch=10, bezug=10, einspeisung=0)   # Schnee
+    del daten[date(2026, 5, 5)]                                                    # Datenlücke
+    daten[HEUTE] = bilanz(HEUTE, pv=7.891, einspeisung=1)                          # heute bis 13:07
+    cache = mit_cache(Tagesquelle([anlage(seit=seit)], {"a": daten}))
+    try:
+        r = await cache.jahresrueckblick("a", 2026)
+    finally:
+        await cache.schliessen()
+    vertrag.jahresrueckblick(r.model_dump(mode="json"))
+    erster = date(2026, 1, 1)
+    kalender = [erster + timedelta(days=i) for i in range((HEUTE - erster).days + 1)]
+    assert len(r.tage) == len(kalender) == 168
+    je_tag = dict(zip(kalender, r.tage, strict=True))
+    assert all(je_tag[d] is None for d in kalender if d < seit)                    # Probelauf zählt nicht
+    assert je_tag[date(2026, 5, 5)] is None
+    assert [je_tag[date(2026, 4, tag)] for tag in (1, 2, 3)] == [12.35, 0.0, 0.0]
+    assert r.tage[-1] == je_tag[HEUTE] == 7.89                                     # laufendes Jahr: heute bisher
+    assert r.tage == [round(daten[d].pv_kwh, 2) if d >= seit and d in daten else None for d in kalender]
+    assert sum(w is not None for w in r.tage) == r.tage_mit_daten == 99            # 100 Tage in Betrieb, einer fehlt
+    assert r.bester_tag.datum == date(2026, 4, 1)
 
 
 async def test_vorjahr_nur_wenn_es_vollstaendig_vorliegt():
@@ -641,6 +738,42 @@ def test_jahr_endpunkt_nach_vertrag(demo):
     assert zwei["vorjahr_pv_kwh"] == pytest.approx(zwei_2025["summe"]["pv_kwh"], abs=0.05)
 
 
+def _pv_laut_monatsansicht(client, anlage_id: str, jahr: int, bis: date, seit: date) -> dict[date, float]:
+    """PV-Ertrag je Tag aus /monat (Monate ab der Inbetriebnahme bis `bis`), zum Vergleich mit `tage`."""
+    werte = {}
+    for monat in range(1, bis.month + 1):
+        if (jahr, monat) >= (seit.year, seit.month):
+            antwort = client.get(f"/api/anlagen/{anlage_id}/monat", params={"jahr": jahr, "monat": monat})
+            assert antwort.status_code == 200, antwort.text
+            werte |= {date.fromisoformat(t["datum"]): t["pv_kwh"] for t in antwort.json()["tage"]}
+    return werte
+
+
+@pytest.mark.parametrize("anlage_id, jahr, ohne_daten", [
+    ("demo-1", 2026, 0),
+    ("demo-1", 2025, 112),          # 1.1. bis 22.4.2025: vor der Inbetriebnahme
+    ("demo-2", 2026, 0),
+    ("demo-2", 2024, 246),          # Schaltjahr, 1.1. bis 2.9.2024
+])
+def test_jahr_endpunkt_tage_fuer_beide_demo_anlagen(demo, anlage_id, jahr, ohne_daten):
+    """Tagesreihe für die Story („Sonnenjahr“): ein Wert je Kalendertag vom 1.1. bis `bis`, gleich den
+    Tageswerten der Monatsansicht (2 Nachkommastellen), None nur vor der Inbetriebnahme."""
+    anlagen = {a["id"]: a for a in demo.get("/api/anlagen").json()}
+    seit = date.fromisoformat(anlagen[anlage_id]["inbetriebnahme"])
+    antwort = demo.get(f"/api/anlagen/{anlage_id}/jahr", params={"jahr": jahr})
+    assert antwort.status_code == 200, antwort.text
+    j = antwort.json()
+    vertrag.jahresrueckblick(j)
+    erster, bis = date(jahr, 1, 1), date.fromisoformat(j["bis"])
+    kalender = [erster + timedelta(days=i) for i in range((bis - erster).days + 1)]
+    assert len(j["tage"]) == len(kalender)
+    pv = _pv_laut_monatsansicht(demo, anlage_id, jahr, bis, seit)
+    assert j["tage"] == [round(pv[d], 2) if d in pv else None for d in kalender]
+    assert ohne_daten == max((seit - erster).days, 0)                   # Tage des Jahres vor der Inbetriebnahme
+    assert j["tage"][:ohne_daten] == [None] * ohne_daten and None not in j["tage"][ohne_daten:]
+    assert len(antwort.content) < 8_000, len(antwort.content)          # Zahlen statt Objekten: bleibt klein
+
+
 @pytest.mark.parametrize("anlage_id, jahr, status", [
     ("demo-1", "2027", 422),        # Zukunft
     ("demo-1", "2024", 422),        # vor dem Jahr der Inbetriebnahme (2025)
@@ -789,6 +922,26 @@ async def test_huawei_kalter_einblicke_aufruf_kostet_wenige_monatsabrufe(huawei,
         assert client.anzahl("getKpiStationDay") == erwartet
     assert NOCH_GELADEN not in ergebnis.annahmen.hinweis
     await cache.schliessen()
+
+
+async def test_huawei_jahresrueckblick_tage_mit_datenluecken(huawei, uhr):
+    """Huawei: Tagesreihe aus denselben getKpiStationDay-Werten wie die Summen. Huawei liefert nur Mai und
+    Juni; Jänner bis April und der 3.6. (ohne Ertragsfelder) sind Lücken, obwohl die Anlage seit 2023 läuft."""
+    szenario, _, quelle, zeit = huawei
+    szenario.tageswerte[HUAWEI_ANLAGE] = juni_und_mai()
+    cache = DatenquelleMitCache(quelle, Zwischenspeicher(uhr=uhr), jetzt=zeit)
+    try:
+        r = await cache.jahresrueckblick(HUAWEI_ANLAGE, 2026)
+    finally:
+        await cache.schliessen()
+    vertrag.jahresrueckblick(r.model_dump(mode="json"))
+    erster = date(2026, 1, 1)
+    je_tag = {erster + timedelta(days=i): wert for i, wert in enumerate(r.tage)}
+    assert len(r.tage) == 168 and r.tage_mit_daten == 31 + 16
+    assert all(je_tag[d] is None for d in je_tag if d < date(2026, 5, 1))
+    assert je_tag[date(2026, 6, 3)] is None                     # Datenlücke bei Huawei
+    assert je_tag[date(2026, 6, 5)] == 12.4                     # PVYield
+    assert je_tag[date(2026, 6, 4)] == je_tag[HEUTE] == 32.21   # inverter_power + Laden − Entladen
 
 
 # ------------------------------------------------------------------ Einstellungen (config.py)

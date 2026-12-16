@@ -301,10 +301,12 @@ EINBLICKE = {
 }
 JAHRESRUECKBLICK = {
     "jahr": ganzzahl, "bis": datum, "tage_mit_daten": ganzzahl, "summe": tagesbilanz,
-    "monate": _liste(tagesbilanz), "bester_tag": _oder_none(tagesbilanz), "bester_monat": _oder_none(tagesbilanz),
+    "monate": _liste(tagesbilanz), "tage": _liste(nicht_negativ_oder_none),     # tage: Design-Runde
+    "bester_tag": _oder_none(tagesbilanz), "bester_monat": _oder_none(tagesbilanz),
     "autarkster_tag": _oder_none(tagesbilanz), "vorteil_eur": nicht_negativ, "co2_kg": nicht_negativ_oder_none,
     "vorjahr_pv_kwh": nicht_negativ_oder_none, "annahmen": annahmen,
 }
+TAGESWERT_RUNDUNG = 0.005    # tage: auf 2 Nachkommastellen gerundet
 
 
 def einblicke(objekt, pfad="einblicke"):
@@ -358,3 +360,35 @@ def jahresrueckblick(objekt, pfad="jahr"):
         assert objekt["bester_monat"]["pv_kwh"] == max(m["pv_kwh"] for m in objekt["monate"])
     if objekt["bester_tag"] is not None:
         assert objekt["bester_tag"]["pv_kwh"] <= objekt["summe"]["pv_kwh"] + 1e-9
+    _tagesreihe(objekt, date(jahr, 1, 1), bis, pfad)
+
+
+def _tagesreihe(objekt, erster: date, bis: date, pfad: str) -> None:
+    """tage: genau ein Wert je Kalendertag vom 1.1. bis `bis` (Index i = 1.1. + i Tage), PV-Ertrag in kWh
+    auf 2 Nachkommastellen, None = keine Daten. Passt zu tage_mit_daten, zur Summe, zu den Monaten und
+    zum besten Tag."""
+    tage = objekt["tage"]
+    soll = (bis - erster).days + 1
+    assert len(tage) == soll, f"{pfad}.tage: {len(tage)} Werte statt {soll} (1.1. bis {bis})"
+    for i, wert in enumerate(tage):
+        assert wert is None or round(wert, 2) == wert, f"{pfad}.tage[{i}]: nicht auf 2 Stellen gerundet ({wert})"
+    werte = [w for w in tage if w is not None]
+    assert len(werte) == objekt["tage_mit_daten"], \
+        f"{pfad}.tage: {len(werte)} Tage mit Wert, aber tage_mit_daten {objekt['tage_mit_daten']}"
+    _ungefaehr(sum(werte), objekt["summe"]["pv_kwh"], f"{pfad}.tage (Summe = summe.pv_kwh)",
+               TAGESWERT_RUNDUNG * len(werte) + 1e-6)
+    for i, monat in enumerate(objekt["monate"]):
+        beginn = date.fromisoformat(monat["datum"])
+        ende = date(beginn.year + beginn.month // 12, beginn.month % 12 + 1, 1)
+        im_monat = [w for w in tage[(beginn - erster).days:(ende - erster).days] if w is not None]
+        _ungefaehr(sum(im_monat), monat["pv_kwh"], f"{pfad}.tage (Summe {beginn:%m/%Y} = monate[{i}].pv_kwh)",
+                   TAGESWERT_RUNDUNG * len(im_monat) + 1e-6)
+    if objekt["bester_tag"] is not None:
+        bester = date.fromisoformat(objekt["bester_tag"]["datum"])
+        wert = tage[(bester - erster).days]
+        assert wert is not None, f"{pfad}.tage: kein Wert am besten Tag {bester}"
+        _ungefaehr(wert, objekt["bester_tag"]["pv_kwh"], f"{pfad}.tage am besten Tag {bester}",
+                   TAGESWERT_RUNDUNG + 1e-9)
+        assert max(werte) == wert, f"{pfad}.tage: höherer Wert als am besten Tag {bester}"
+    else:
+        assert all(w == 0 for w in werte), f"{pfad}.tage: Ertrag ohne besten Tag"

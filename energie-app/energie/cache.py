@@ -42,7 +42,7 @@ from . import config
 from . import einblicke as auswertung
 from .datenquelle import Datenquelle
 from .modelle import (VERALTET_NACH, Anlage, Einblicke, Jahresrueckblick, LiveWerte, Meldung, Monatsverlauf,
-                      Tagesverlauf)
+                      Tagesverlauf, bilanz_summe)
 
 T = TypeVar("T")
 log = logging.getLogger(__name__)
@@ -118,6 +118,10 @@ class Zwischenspeicher:
     def enthaelt(self, schluessel: Hashable) -> bool:
         """Liegt ein gültiger Wert vor? Lädt nichts."""
         return self._frisch(schluessel)[0]
+
+    def gemerkt(self, schluessel: Hashable) -> Any:
+        """Gültigen Wert liefern, sonst None. Lädt nichts."""
+        return self._frisch(schluessel)[1]
 
     def _frisch(self, schluessel: Hashable) -> tuple[bool, Any]:
         eintrag = self._eintraege.get(schluessel)
@@ -242,8 +246,26 @@ class DatenquelleMitCache:
                                         lambda: self.quelle.tag(anlage_id, datum))
 
     async def monat(self, anlage_id: str, jahr: int, monat: int) -> Monatsverlauf:
-        return await self.speicher.hole(("monat", anlage_id, jahr, monat), TTL_MONAT,
-                                        lambda: self.quelle.monat(anlage_id, jahr, monat))
+        verlauf = await self.speicher.hole(("monat", anlage_id, jahr, monat), TTL_MONAT,
+                                           lambda: self.quelle.monat(anlage_id, jahr, monat))
+        return self._heute_wie_im_tag(anlage_id, verlauf)
+
+    def _heute_wie_im_tag(self, anlage_id: str, verlauf: Monatsverlauf) -> Monatsverlauf:
+        """Heute zeigt die Monatsansicht dieselbe Bilanz wie die Tagesansicht. Der laufende Monat liegt
+        bis zu TTL_MONAT im Speicher, der heutige Tag nur TTL_TAG_HEUTE; liegt der heutige Tagesverlauf
+        frisch vor, ersetzt seine Bilanz den Monatswert und die Summe wird neu berechnet.
+        Kein zusätzlicher Abruf bei der Datenquelle."""
+        heute = self.jetzt().date()
+        if (verlauf.jahr, verlauf.monat) != (heute.year, heute.month):
+            return verlauf
+        tag = self.speicher.gemerkt(("tag", anlage_id, heute))
+        if tag is None:
+            return verlauf
+        tage = sorted([t for t in verlauf.tage if t.datum != heute] + [tag.bilanz], key=lambda t: t.datum)
+        if tage == verlauf.tage:
+            return verlauf
+        erster = date(verlauf.jahr, verlauf.monat, 1)
+        return verlauf.model_copy(update={"tage": tage, "summe": bilanz_summe(erster, tage)})
 
     async def meldungen(self, anlage_id: str) -> list[Meldung]:
         return await self.speicher.hole(("meldungen", anlage_id), TTL_MELDUNGEN,

@@ -8,7 +8,8 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from energie.cache import DatenquelleMitCache, Zwischenspeicher
-from energie.modelle import Anlage, LiveWerte, Meldung, Monatsverlauf, Tagesverlauf, bilanz_berechnen
+from energie.modelle import (Anlage, LiveWerte, Meldung, Monatsverlauf, Tagesverlauf, bilanz_berechnen,
+                             bilanz_summe)
 from vertrag import WIEN
 
 JETZT = datetime(2026, 6, 17, 13, 7, tzinfo=WIEN)
@@ -190,6 +191,40 @@ async def test_cache_zeiten_laut_vertrag(uhr, art, abfrage, ttl):
     uhr.vor(10)
     await abfrage(cache)
     assert len(quelle.abrufe) == 2, f"{art}: nach {ttl} s nicht neu abgerufen"
+
+
+class QuelleMitMonat(ZaehlendeQuelle):
+    """Monat und heutiger Tag aus denselben Werten; `pv_heute` ändert sich im Lauf des Tages."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pv_heute = 5.0
+
+    async def tag(self, anlage_id, datum):
+        self.abrufe.append(("tag", anlage_id, datum))
+        return Tagesverlauf(datum=datum, punkte=[], bilanz=bilanz_berechnen(datum, self.pv_heute, 4, 1, 2))
+
+    async def monat(self, anlage_id, jahr, monat):
+        self.abrufe.append(("monat", anlage_id, jahr, monat))
+        tage = [bilanz_berechnen(date(jahr, monat, 16), 10, 8, 2, 4)]
+        if (jahr, monat) == (JETZT.year, JETZT.month):
+            tage.append(bilanz_berechnen(JETZT.date(), self.pv_heute, 4, 1, 2))
+        return Monatsverlauf(jahr=jahr, monat=monat, tage=tage, summe=bilanz_summe(date(jahr, monat, 1), tage))
+
+
+async def test_monat_zeigt_heute_dieselbe_bilanz_wie_die_tagesansicht(uhr):
+    cache, quelle, _ = mit_cache(uhr, QuelleMitMonat())
+    vorher = await cache.monat("a", 2026, 6)              # ohne gespeicherten Tag: unverändert
+    assert vorher.tage[-1].pv_kwh == 5.0
+    quelle.pv_heute = 7.5
+    uhr.vor(20 * MINUTE)                                   # Monat (1 h) noch gültig, Tag wird frisch geholt
+    tag = await cache.tag("a", JETZT.date())
+    m = await cache.monat("a", 2026, 6)
+    assert [a for a in quelle.abrufe if a[0] == "monat"] == [("monat", "a", 2026, 6)], "kein neuer Monatsabruf"
+    assert m.tage[-1] == tag.bilanz
+    assert m.summe.pv_kwh == pytest.approx(17.5)
+    assert m.summe.autarkie_prozent == bilanz_summe(date(2026, 6, 1), m.tage).autarkie_prozent
+    assert (await cache.monat("a", 2026, 5)).tage[-1].datum == date(2026, 5, 16), "vergangene Monate unverändert"
 
 
 async def test_tage_und_anlagen_haben_eigene_eintraege(uhr):
