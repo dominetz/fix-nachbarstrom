@@ -254,14 +254,17 @@ class DatenquelleMitCache:
         """Heute zeigt die Monatsansicht dieselbe Bilanz wie die Tagesansicht. Der laufende Monat liegt
         bis zu TTL_MONAT im Speicher, der heutige Tag nur TTL_TAG_HEUTE; liegt der heutige Tagesverlauf
         frisch vor, ersetzt seine Bilanz den Monatswert und die Summe wird neu berechnet.
-        Kein zusätzlicher Abruf bei der Datenquelle."""
+        Kein zusätzlicher Abruf bei der Datenquelle. Nur eine Bilanz mit dem heutigen Datum: Hält sich
+        eine Datenquelle nicht an den Vertrag, bleibt der Monat, wie er ist (kein doppelter oder
+        fremder Tag, kein Fehler in Monatsansicht und Nachladen)."""
         heute = self.jetzt().date()
         if (verlauf.jahr, verlauf.monat) != (heute.year, heute.month):
             return verlauf
         tag = self.speicher.gemerkt(("tag", anlage_id, heute))
-        if tag is None:
+        bilanz = tag.bilanz if isinstance(tag, Tagesverlauf) else None
+        if bilanz is None or bilanz.datum != heute:
             return verlauf
-        tage = sorted([t for t in verlauf.tage if t.datum != heute] + [tag.bilanz], key=lambda t: t.datum)
+        tage = sorted([t for t in verlauf.tage if t.datum != heute] + [bilanz], key=lambda t: t.datum)
         if tage == verlauf.tage:
             return verlauf
         erster = date(verlauf.jahr, verlauf.monat, 1)

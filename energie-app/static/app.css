@@ -131,7 +131,13 @@
 
 /* ------------------------------------------------------------ Grundlagen */
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html {
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+  /* Tastaturfokus nie unter der klebenden Kopfzeile oder der schwebenden Tab-Leiste samt Auslauf (WCAG 2.4.11).
+     Beide wachsen mit der Schriftgröße: app.js misst sie (--kopf-hoehe, --tabs-hoehe). */
+  scroll-padding-top: calc(var(--kopf-hoehe, 58px) + 8px);
+  scroll-padding-bottom: calc(var(--tabs-hoehe, var(--tabs-h)) + max(12px, env(safe-area-inset-bottom)) + 30px);
+}
 body {
   margin: 0;
   font-family: var(--schrift);
@@ -864,6 +870,17 @@ a.karte:active { transform: scale(.99); }
   .banner-offline { box-shadow: 0 16px 40px -16px rgb(0 0 0 / .9); }
   .solarjahr { box-shadow: none; }
   .ios-hinweis { box-shadow: 0 20px 50px -16px rgb(0 0 0 / .9); }
+}
+
+/* ------------------------------------------------------------ Große Schrift */
+/* Schriftgröße im Browser oder Zoom: em in Media Queries rechnet mit der eingestellten Grundschrift, bei
+   Standardschrift greift das erst unter 320 px. Dann untereinander bzw. umbrechen statt abschneiden. */
+@media (max-width: 19.99em) {
+  .kpis { grid-template-columns: minmax(0, 1fr); }
+  .kpi + .kpi { border-left: 0; border-top: 1px solid var(--rand); }
+  .anlage-name, .kopf-unter, .anlage-chip-name, .anlage-chip-info { white-space: normal; overflow-wrap: anywhere; }
+  .tabs-innen { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .tab-text { max-width: 100%; overflow-wrap: anywhere; hyphens: auto; text-align: center; }
 }
 
 /* ------------------------------------------------------------ Weiche Ansichtswechsel (View Transitions) */

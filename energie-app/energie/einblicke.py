@@ -179,8 +179,9 @@ def zeitraum_beginn(anlage: Anlage, heute: date) -> date:
 # ------------------------------------------------------------------ Einblicke
 
 async def einblicke_berechnen(quelle: "DatenquelleMitCache", anlage: Anlage) -> tuple[Einblicke, bool]:
-    """Einblicke für heute. Zweiter Wert: True, wenn alle Monate des Zeitraums geladen waren
-    (sonst ist das Ergebnis vorläufig, cache.py merkt es sich nur kurz)."""
+    """Einblicke für heute. Zweiter Wert: True, wenn alle Monate des Zeitraums geladen waren und die
+    Live-Werte kamen (sonst ist das Ergebnis vorläufig, cache.py merkt es sich nur kurz: ohne Live-Werte
+    fehlen Tipps und der Speicher-Hinweis, die sollen nicht für TTL_EINBLICKE ausbleiben)."""
     heute = quelle.jetzt().date()
     beginn = zeitraum_beginn(anlage, heute)
     monate = _monate_von_bis((beginn.year, beginn.month), (heute.year, heute.month)) if beginn <= heute else []
@@ -230,7 +231,7 @@ async def einblicke_berechnen(quelle: "DatenquelleMitCache", anlage: Anlage) -> 
         speicher_potenzial=potenzial,
         annahmen=annahmen(vorlaeufig=not vollstaendig),
     )
-    return ergebnis, vollstaendig
+    return ergebnis, vollstaendig and live is not None
 
 
 async def _live_oder_none(quelle: "DatenquelleMitCache", anlage_id: str) -> LiveWerte | None:

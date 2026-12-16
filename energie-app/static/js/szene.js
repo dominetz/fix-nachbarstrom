@@ -533,6 +533,9 @@ export class LiveSzene {
     for (const chip of Object.values(this._chips)) this._ro?.observe(chip.el);
     document.fonts?.ready?.then(() => this._ordneHud()).catch(() => {});
     document.addEventListener('visibilitychange', this._beiSichtbarkeit);
+    // Deckt ein Vollbild-Dialog (Story) die App ab, wird sie inert: dann ruht die Schleife wie außer Sicht
+    this._verdeckt = typeof MutationObserver === 'function' ? new MutationObserver(this._beiSichtbarkeit) : null;
+    this._verdeckt?.observe(document.body, { attributes: true, attributeFilter: ['inert'], subtree: true });
     this._mqBewegung?.addEventListener?.('change', this._beiBewegung);
     this._mqDunkel?.addEventListener?.('change', this._beiFarbschema);
     // Himmel läuft weiter, auch wenn gerade keine neuen Werte kommen (jede Minute, nur sichtbar)
@@ -577,6 +580,7 @@ export class LiveSzene {
     clearInterval(this._uhr);
     this._io?.disconnect();
     this._ro?.disconnect();
+    this._verdeckt?.disconnect();
     document.removeEventListener('visibilitychange', this._beiSichtbarkeit);
     this._mqBewegung?.removeEventListener?.('change', this._beiBewegung);
     this._mqDunkel?.removeEventListener?.('change', this._beiFarbschema);
@@ -1590,9 +1594,14 @@ export class LiveSzene {
   }
 
   // --------------------------------------------------------------------- Animation
+  /** Im Bild: im Viewport, Seite im Vordergrund und nicht von einem Vollbild-Dialog verdeckt (inert). */
+  _imBild() {
+    return this._sichtbar === true && document.visibilityState === 'visible' && !this._c.closest('[inert]');
+  }
+
   _pruefeSchleife() {
     if (!this._wurzel) return;
-    const sichtbar = this._sichtbar === true && document.visibilityState === 'visible';
+    const sichtbar = this._imBild();
     const soll = sichtbar && !this._reduziert && (this._aktiv || this._zaehlen !== null);
     if (soll && !this._raf) {
       this._letzte = 0;
@@ -1622,7 +1631,7 @@ export class LiveSzene {
       this._bewege(dt);
       this._zeichne();
     }
-    if (this._sichtbar === true && document.visibilityState === 'visible' && !this._reduziert && (this._aktiv || this._zaehlen !== null)) {
+    if (this._imBild() && !this._reduziert && (this._aktiv || this._zaehlen !== null)) {
       this._raf = requestAnimationFrame(this._schritt);
     }
   }

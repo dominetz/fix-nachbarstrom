@@ -11,6 +11,11 @@ Prüft:
 - NACHBARSTROM_URL nur https:// ohne Zugangsdaten; Sicherheits-Header der neuen Endpunkte.
 - Frontend (statisch bzw. mit Node): kein innerHTML & Co. in den Modulen, keine Inline-Skripte oder
   <style>-Elemente in index.html, Service Worker beantwortet /api nie selbst, Teilbild ohne Anlagendaten.
+- Design-Runde: Monatsansicht übernimmt nur den heutigen Tagesverlauf derselben Anlage (kein fremder,
+  kein gestriger, kein Abruf), Jahresrueckblick.tage begrenzt und nur für eigene Anlagen; app.js setzt
+  HTML nur aus eigenen Symbolen, Schrift selbst gehostet mit Lizenz, keine fremden Adressen in CSS/HTML,
+  Service Worker speichert nur statische Dateien, Teilbild-Kennzahlen nehmen von der Anlage nur die
+  Inbetriebnahme.
 Zeit fest: Dienstag, 15.12.2026, 13:07 (Wien), also in der Rückblick-Zeit.
 """
 import asyncio
@@ -414,3 +419,181 @@ async function anfrage(url, mode = 'cors', method = 'GET') {
     assert ergebnis["einblicke"] is False and ergebnis["jahr"] is False and ergebnis["api_navigation"] is False
     assert ergebnis["modul"] is True and ergebnis["seite"] is True
     assert not [u for u in ergebnis["gespeichert"] if "/api/" in u]
+
+
+# ------------------------------------------------------------------ Design-Runde: Monat übernimmt den heutigen Tag
+
+class QuelleMitHeute(Quelle):
+    """Wie Quelle, aber der Tagesverlauf hat einen eigenen Wert je Anlage (a: 101, b: 102 kWh statt 11/12 im
+    Monat), damit eine Übernahme in den Monat und eine Verwechslung der Anlagen auffiele.
+    `vertragsbruch`: "datum" liefert die Bilanz mit dem Datum von gestern, "typ" gar keinen Tagesverlauf."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.vertragsbruch: str | None = None
+
+    async def tag(self, anlage_id, datum):
+        verlauf = await super().tag(anlage_id, datum)
+        if self.vertragsbruch == "typ":
+            return {"datum": datum.isoformat(), "bilanz": {"pv_kwh": 999.0}}
+        tag = datum - timedelta(days=1) if self.vertragsbruch == "datum" else datum
+        bilanz = bilanz_berechnen(tag, 100.0 + self.nummer[anlage_id], 8.0, 2.0, 4.0)
+        return verlauf.model_copy(update={"bilanz": bilanz})
+
+
+def _monatswerte(verlauf: Monatsverlauf) -> dict[date, float]:
+    datumsliste = [t.datum for t in verlauf.tage]
+    assert len(datumsliste) == len(set(datumsliste)), f"Tag doppelt im Monat: {datumsliste}"
+    assert all((d.year, d.month) == (verlauf.jahr, verlauf.monat) for d in datumsliste), "Tag aus fremdem Monat"
+    assert verlauf.summe.pv_kwh == pytest.approx(sum(t.pv_kwh for t in verlauf.tage))
+    return {t.datum: t.pv_kwh for t in verlauf.tage}
+
+
+async def test_monat_uebernimmt_nur_den_heutigen_tag_derselben_anlage_ohne_abruf(uhr):
+    """Schlüssel ("tag", Anlage, heute): Der Monat von a bekommt nie den Tagesverlauf von b oder von gestern,
+    und die Übernahme fragt die Datenquelle nicht (Huawei-Kontingent)."""
+    quelle = QuelleMitHeute({"a": date(2024, 1, 1), "b": date(2024, 1, 1)})
+    cache = mit_cache(quelle, uhr)
+    for anlage in ("a", "b"):
+        await cache.monat(anlage, HEUTE.year, HEUTE.month)
+    await cache.tag("b", HEUTE)                                   # nur b hat den heutigen Tag im Speicher
+    await cache.tag("a", HEUTE - timedelta(days=1))               # a nur gestern
+    vorher = len(quelle.abrufe)
+
+    a = _monatswerte(await cache.monat("a", HEUTE.year, HEUTE.month))
+    assert set(a.values()) == {11.0}, "Tagesverlauf von b oder von gestern im Monat von a"
+    b = _monatswerte(await cache.monat("b", HEUTE.year, HEUTE.month))
+    assert b[HEUTE] == 102.0 and [w for d, w in b.items() if d != HEUTE] == [12.0] * (HEUTE.day - 1)
+    assert quelle.abrufe[vorher:] == [], "Übernahme hat die Datenquelle gefragt"
+
+    await cache.tag("a", HEUTE)
+    a = _monatswerte(await cache.monat("a", HEUTE.year, HEUTE.month))
+    assert a[HEUTE] == 101.0 and 102.0 not in a.values()
+    vormonat = _monatswerte(await cache.monat("a", 2026, 11))
+    assert set(vormonat.values()) == {11.0}, "vergangener Monat verändert"
+
+
+async def test_monat_nach_mitternacht_und_monatswechsel_ohne_tag_von_gestern(uhr):
+    """Der gestern als „heute“ gespeicherte Tagesverlauf (gilt noch bis zu 15 min) landet nach Mitternacht
+    weder als neuer Tag noch im Vormonat; ein Tag erscheint nie doppelt."""
+    quelle = QuelleMitHeute({"a": date(2024, 1, 1)}, jetzt=datetime(2026, 12, 31, 23, 55, tzinfo=WIEN))
+    cache = mit_cache(quelle, uhr)
+    silvester = date(2026, 12, 31)
+    await cache.tag("a", silvester)
+    dezember = _monatswerte(await cache.monat("a", 2026, 12))
+    assert dezember[silvester] == 101.0 and len(dezember) == 31
+
+    quelle.jetzt = datetime(2027, 1, 1, 0, 5, tzinfo=WIEN)
+    uhr.vor(10 * 60)                                              # Tag und Monat liegen noch im Speicher
+    assert cache.speicher.enthaelt(("tag", "a", silvester))
+    dezember = _monatswerte(await cache.monat("a", 2026, 12))
+    assert sorted(dezember) == [date(2026, 12, t) for t in range(1, 32)]
+    jaenner = _monatswerte(await cache.monat("a", 2027, 1))
+    assert set(jaenner) <= {date(2027, 1, 1)} and 101.0 not in jaenner.values(), "Silvester als Neujahr übernommen"
+    await cache.tag("a", date(2027, 1, 1))
+    assert _monatswerte(await cache.monat("a", 2027, 1)) == {date(2027, 1, 1): 101.0}
+
+
+@pytest.mark.parametrize("vertragsbruch", ["datum", "typ"])
+async def test_monat_bleibt_bei_fremdem_tagesverlauf_unveraendert(uhr, vertragsbruch):
+    """Liefert die Datenquelle für heute eine Bilanz mit anderem Datum oder keinen Tagesverlauf, bleibt der
+    Monat unverändert: kein doppelter Tag, kein Fehler (sonst 503 in der Monatsansicht und im Nachladen)."""
+    quelle = QuelleMitHeute({"a": date(2024, 1, 1)})
+    quelle.vertragsbruch = vertragsbruch
+    cache = mit_cache(quelle, uhr)
+    unveraendert = await cache.monat("a", HEUTE.year, HEUTE.month)
+    await cache.tag("a", HEUTE)
+    verlauf = await cache.monat("a", HEUTE.year, HEUTE.month)
+    assert set(_monatswerte(verlauf).values()) == {11.0}
+    assert verlauf == unveraendert
+    assert (await cache.monat_archiv("a", HEUTE.year, HEUTE.month)) == unveraendert
+
+
+# ------------------------------------------------------------------ Design-Runde: Jahresrueckblick.tage
+
+def test_jahr_tagesreihe_nur_eigene_werte_begrenzt_und_ohne_zusatzabrufe(betrieb):
+    """tage: ein Wert je Kalendertag (höchstens 366), nur Werte der eigenen Anlage, None vor der
+    Inbetriebnahme; die Reihe kostet keinen Tages-Abruf bei der Datenquelle."""
+    quelle, als = betrieb
+    anna = als("anna")
+    vorher = len(quelle.abrufe)
+    schaltjahr = anna.get("/api/anlagen/a/jahr", params={"jahr": 2024})
+    laufend = anna.get("/api/anlagen/a/jahr")
+    assert schaltjahr.status_code == laufend.status_code == 200
+    assert [a for a in quelle.abrufe[vorher:] if a[0] != "monat"] == [], "Tagesreihe hat Tage abgerufen"
+    tage = schaltjahr.json()["tage"]
+    assert len(tage) == 366 and set(tage) == {11.0}
+    assert len(laufend.json()["tage"]) == HEUTE.timetuple().tm_yday and set(laufend.json()["tage"]) == {11.0}
+    assert anna.get("/api/anlagen/b/jahr", params={"jahr": 2024}).status_code == 404
+
+    fremd = als("intern").get("/api/anlagen/b/jahr", params={"jahr": 2024}).json()["tage"]
+    seit = (date(2024, 5, 1) - date(2024, 1, 1)).days
+    assert fremd[:seit] == [None] * seit and set(fremd[seit:]) == {12.0}
+
+
+# ------------------------------------------------------------------ Design-Runde: Frontend (statisch)
+
+def test_app_js_setzt_html_nur_aus_eigenen_symbolen():
+    """app.js hat (anders als die Module) innerHTML, aber nur für die eigenen SVG-Symbole: Jede HTML-Senke
+    bekommt icon(...), icon() setzt nur PFADE[name] ein, die Pfade sind feste Texte (PUNKT nur mit Zahlen)."""
+    text = (STATIC / "app.js").read_text(encoding="utf-8")
+    code = [re.sub(r"(^|\s)//.*$", r"\1", z) for z in text.splitlines()]   # Zeilenkommentare weg, URLs bleiben
+    for zeile in code:
+        for treffer in re.finditer(r"\.(?:innerHTML|outerHTML)\s*\+?=\s*([^;]+)", zeile):
+            wert = treffer.group(1).strip()
+            assert wert.startswith("icon(") or (wert == "v" and "k === 'html'" in zeile), zeile.strip()
+        for treffer in re.finditer(r"\bhtml:\s*([^,}]+)", zeile):
+            assert treffer.group(1).strip().startswith("icon("), zeile.strip()
+        assert not re.search(r"insertAdjacentHTML|document\.write|\beval\s*\(|new\s+Function\s*\(", zeile), zeile.strip()
+    icon_funktion = _funktion(text, "function icon(")
+    assert re.findall(r"\$\{([^}]*)\}", icon_funktion) == ["PFADE[name] || ''"], icon_funktion
+    pfade = _funktion(text, "const PFADE = ")
+    assert "${" not in pfade and "`" not in pfade, "Symbolpfade mit eingesetzten Werten"
+    for argumente in re.findall(r"PUNKT\(([^)]*)\)", pfade):
+        assert re.fullmatch(r"\s*[\d.]+\s*,\s*[\d.]+\s*", argumente), argumente
+
+
+def _ohne_kommentare(css: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+
+def test_schrift_selbst_gehostet_mit_lizenz_und_keine_fremden_adressen():
+    """CSP default-src 'self': Schrift unter static/fonts mit OFL, CSS lädt nichts von außen (kein @import,
+    url() nur eigene Dateien oder #Verweise), index.html bindet nur eigene Dateien ein."""
+    schriften = sorted((STATIC / "fonts").glob("*.woff2"))
+    lizenz = STATIC / "fonts" / "OFL.txt"
+    assert schriften and lizenz.is_file()
+    assert "SIL Open Font License" in lizenz.read_text(encoding="utf-8")
+    for css in [STATIC / "app.css", *sorted((STATIC / "css").glob("*.css"))]:
+        text = _ohne_kommentare(css.read_text(encoding="utf-8"))
+        assert "@import" not in text, css.name
+        for ziel in re.findall(r"url\(\s*['\"]?([^'\")\s]*)", text):
+            assert ziel.startswith("#") or (ziel.startswith("/static/") and (STATIC / ziel[len("/static/"):]).is_file()), \
+                f"{css.name}: url({ziel})"
+    html = re.sub(r"<!--.*?-->", "", (STATIC / "index.html").read_text(encoding="utf-8"), flags=re.S)
+    for ziel in re.findall(r"\b(?:src|href|srcset)\s*=\s*['\"]([^'\"]+)", html):
+        assert ziel.startswith("#") or (ziel.startswith("/") and not ziel.startswith("//")), ziel
+    for vorladen in re.findall(r"<link\b[^>]*\brel=\"preload\"[^>]*>", html):
+        assert 'as="font"' in vorladen and 'href="/static/fonts/' in vorladen and "use-credentials" not in vorladen
+
+
+def test_service_worker_speichert_nur_statische_app_dateien():
+    """Vorab-Cache nur aus App-Dateien unter /static/ (keine API-Antworten, nichts Kundenbezogenes)."""
+    text = (STATIC / "sw.js").read_text(encoding="utf-8")
+    shell = re.search(r"const SHELL = \[(.*?)\];", text, re.S)
+    assert shell is not None
+    pfade = re.findall(r"'([^']+)'", shell.group(1))
+    assert pfade and all(p.startswith("/static/") for p in pfade), pfade
+    for pfad in pfade:
+        assert (STATIC / pfad[len("/static/"):]).is_file(), pfad
+    assert re.search(r"const VERSION = 'fixpv-shell-v\d+';", text)
+
+
+def test_teilbild_kennzahlen_nehmen_von_der_anlage_nur_die_inbetriebnahme():
+    """kennzahlen() liefert die Werte für Folien und Teilbild: von der Anlage nur die Inbetriebnahme
+    (Zeitraum, Lücke im Sonnenjahr), nie Name, Ort, ID, Leistung oder Koordinaten."""
+    text = (STATIC / "js" / "rueckblick.js").read_text(encoding="utf-8")
+    kennzahlen = _funktion(text, "function kennzahlen(")
+    assert set(re.findall(r"\banlage\??\.(\w+)", kennzahlen)) == {"inbetriebnahme"}
+    sonnenjahr = _funktion(text, "function sonnenjahr(")
+    assert not re.search(r"\banlage\b|\bname\b|\bort\b|breitengrad|laengengrad", sonnenjahr)

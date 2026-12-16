@@ -6,6 +6,14 @@
 // offline/online, abgelaufene Sitzung beim Anlagenwechsel und beim Öffnen der Story, Abmelden.
 // Kontext B (Uhr auf 15.1.2026, Gerät in New York): Jänner zeigt das Vorjahr (Knopf, Abruf, Zeitraum bei
 // Inbetriebnahme mitten im Jahr), Einblicke werden nach 10 Minuten neu geholt.
+// Kontext C (neues Design, Uhr fest auf 15.12.2026 13:30 in Wien): Passwort-Umschalter, Fokus nach der Anmeldung,
+// Szene mit Sonnenbahn und Werte-Chips wie die Live-Antwort, ihre Bildschleife ruht außer Sicht, im Hintergrund
+// und unter der Story, Story-Ring mit `tage` und Rückfall auf Monate, Meilenstein-Blatt per Tastatur, deckende
+// Tab-Leiste (hell/dunkel).
+// Kontext D (neues Design, echte Uhr, Bewegung reduziert): keine laufenden Animationen und Bildschleifen,
+// „Meilensteine“ statt „Abzeichen“ in allen Ansichten, Monat zeigt für heute dieselben Werte wie Heute,
+// gesperrter Blätterknopf gibt den Fokus weiter, Tastatur-Rundgang vor- und rückwärts (Fokus sichtbar, nie unter
+// Kopfzeile oder Tab-Leiste; auch bei 150 % Schrift). C und D laufen gleichzeitig.
 // Ausgabe JSON auf stdout: {ereignisse: [{art, phase, text, url, status}], <Szenario>: {...}, ...}
 // Exit 0: durchgelaufen (bewertet wird in Python), 2: Chromium startet nicht (Test wird übersprungen).
 'use strict';
@@ -119,6 +127,141 @@ async function rueckblickGrenzen() {
   return ergebnis;
 }
 
+// ---------------------------------------------------------------------- Neues Design (Kontexte C und D)
+const TITEL = { live: 'live-titel', heute: 'tag-titel', monat: 'monat-titel', meldungen: 'meldungen-titel' };
+
+// Vor den Skripten der Seite: requestAnimationFrame je Modul zählen (szene.js, rueckblick.js, …) und die
+// Sichtbarkeit der Seite steuerbar machen (wie der Wechsel in eine andere App)
+function zaehlerEinbauen() {
+  window.__raf = {};
+  const original = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (rueckruf) => {
+    const aufrufer = (new Error().stack || '').split('\n')[2] || '';
+    const modul = (aufrufer.match(/\/([\w.-]+\.js)(?:\?[^:]*)?:\d+:\d+/) || [])[1] || 'andere';
+    window.__raf[modul] = (window.__raf[modul] || 0) + 1;
+    return original(rueckruf);
+  };
+  let verborgen = false;
+  Object.defineProperty(Document.prototype, 'visibilityState', { configurable: true, get: () => (verborgen ? 'hidden' : 'visible') });
+  Object.defineProperty(Document.prototype, 'hidden', { configurable: true, get: () => verborgen });
+  window.__verbergen = (wert) => { verborgen = wert; document.dispatchEvent(new Event('visibilitychange')); };
+}
+
+/** Bewegung in einem Zeitfenster: Aufrufe von requestAnimationFrame je Modul und laufende Animationen. */
+async function bewegung(seite, ms = 1000) {
+  await seite.evaluate(() => { window.__raf = {}; });
+  await seite.waitForTimeout(ms);
+  return seite.evaluate(() => ({
+    raf: { ...window.__raf },
+    animationen: document.getAnimations().filter((a) => a.playState === 'running').map((a) => {
+      const ziel = a.effect?.target;
+      return `${a.animationName || a.transitionProperty || 'Animation'} an ${ziel?.id || ziel?.getAttribute?.('class') || '?'}`;
+    }),
+  }));
+}
+
+// Live-Szene: Werte-Chips (Zahl und Einheit, verborgene als null), Sonnenbahn mit Auf- und Untergang, Sonne
+function szeneLesen() {
+  const c = document.querySelector('#live-szene');
+  const chips = {};
+  for (const art of ['solar', 'netz', 'wallbox', 'haus', 'speicher']) {
+    const el = c.querySelector(`.sz-chip-${art}`);
+    chips[art] = !el || el.hidden ? null : `${el.querySelector('.sz-zahl').textContent} ${el.querySelector('.sz-einheit').textContent}`;
+  }
+  const zeit = (art) => { const e = c.querySelector(`.sz-zeit-${art}`); return e && !e.hidden ? e.textContent.trim() : null; };
+  const punkte = (sel) => ((c.querySelector(sel)?.getAttribute('d') || '').match(/[ML]/g) || []).length;
+  return {
+    rolle: c.getAttribute('role') || '',
+    label: c.getAttribute('aria-label') || '',
+    chips,
+    bahn: punkte('.sz-bahn'),
+    bahn_gelaufen: punkte('.sz-bahn-lauf'),
+    bahn_sichtbar: c.querySelector('.sz-bahn-gruppe')?.getAttribute('visibility') || '',
+    sonne: c.querySelector('.sz-sonne')?.getAttribute('visibility') || '',
+    aufgang: zeit('auf'),
+    untergang: zeit('unter'),
+  };
+}
+
+// Story, erste Folie: sichtbare Legende des Sonnenjahr-Rings, Beschreibung für Bildschirmleser, gemalte Punkte
+function ringLesen() {
+  const rahmen = document.querySelector('.rb-rahmen[data-folie="intro"]');
+  const legende = [...(rahmen?.querySelectorAll('.rb-legende-lang, .rb-legende-kurz') || [])]
+    .filter((el) => getComputedStyle(el).display !== 'none').map((el) => el.textContent.trim());
+  const leinwand = document.querySelector('.rb-ring-leinwand');
+  let gemalt = 0;
+  if (leinwand?.width && leinwand.height) {
+    const daten = leinwand.getContext('2d').getImageData(0, 0, leinwand.width, leinwand.height).data;
+    for (let i = 3; i < daten.length; i += 16) if (daten[i] > 0) gemalt += 1;
+  }
+  return {
+    legende,
+    beschreibung: [...(rahmen?.querySelectorAll('.rb-sr') || [])].map((el) => el.textContent.trim())
+      .find((t) => t.startsWith('Grafik')) || '',
+    ring_an: !!document.querySelector('.rb-ring:not(.ist-aus)'),
+    gemalt,
+  };
+}
+
+// „Meilensteine“ statt „Abzeichen“: sichtbarer Text (samt Text nur für Bildschirmleser) und Namen
+function woerter() {
+  const merkmale = ['aria-label', 'title', 'alt', 'aria-description', 'aria-roledescription'];
+  const namen = [...document.querySelectorAll(merkmale.map((m) => `[${m}]`).join(', '))]
+    .map((el) => merkmale.map((m) => el.getAttribute(m) || '').join(' '));
+  return {
+    abzeichen_text: /Abzeichen/i.test(document.body.innerText),
+    abzeichen_namen: namen.filter((t) => /Abzeichen/i.test(t)),
+    ueberschriften: [...document.querySelectorAll('#einblicke h2, #einblicke h3')].map((el) => el.textContent.trim()),
+  };
+}
+
+function tabLeiste() {
+  const stil = getComputedStyle(document.querySelector('nav.tabs'));
+  return { hintergrund: stil.backgroundColor, weichzeichner: stil.backdropFilter || 'none', deckkraft: stil.opacity };
+}
+
+// Heute: Kacheln (Ertrag, Autarkie …) und Bilanz (Erzeugt, Verbraucht …) des angezeigten Tags
+function heuteWerte() {
+  const kpis = Object.fromEntries([...document.querySelectorAll('#tag-kpis .kpi')]
+    .map((k) => [k.dataset.kpi.replace(/­/g, ''), k.querySelector('.zahl').textContent.trim()]));
+  const bilanz = Object.fromEntries([...document.querySelectorAll('#tag-bilanz .bilanz-zeile')]
+    .map((z) => [z.querySelector('dt').textContent.trim(), z.querySelector('dd').textContent.trim()]));
+  return { iso: document.querySelector('#tag-inhalt')?.dataset.iso || '', kpis, bilanz };
+}
+
+// Monat: gewählter Tag (beim Öffnen heute), seine Werte unter dem Diagramm und seine Zeile in der Tabelle
+function monatWerte() {
+  const auswahl = document.querySelector('#monat-auswahl');
+  const tag = document.querySelector('#monat-diagramm .d-balken.ist-auswahl')?.dataset.tag || '';
+  const werte = Object.fromEntries([...auswahl.querySelectorAll('.tag-detail-werte > span')]
+    .map((s) => [s.firstChild.textContent.trim(), s.querySelector('strong').textContent.trim()]));
+  const zeile = [...document.querySelectorAll('#monat-tabelle tbody tr')]
+    .find((z) => (z.querySelector('th').textContent.match(/(\d+)\./) || [])[1] === tag);
+  return {
+    titel: (auswahl.querySelector('.tag-detail-titel')?.textContent || '').trim(),
+    tag,
+    werte,
+    tabelle: zeile ? [...zeile.children].map((c) => c.textContent.trim()) : [],
+  };
+}
+
+// Ein Halt des Tastatur-Rundgangs: sichtbar fokussiert? Anteil zwischen Kopfzeile und Tab-Leiste in Prozent
+function fokusHalt() {
+  const a = document.activeElement;
+  const kopf = document.querySelector('.kopf');
+  const tabs = document.querySelector('nav.tabs');
+  if (!a || a === document.body || kopf.contains(a) || tabs.contains(a)) return { rand: true };
+  const b = a.getBoundingClientRect();
+  const frei = Math.min(b.bottom, tabs.getBoundingClientRect().top) - Math.max(b.top, kopf.getBoundingClientRect().bottom);
+  const stil = getComputedStyle(a);
+  const ring = (stil.outlineStyle !== 'none' && parseFloat(stil.outlineWidth) > 0) || stil.boxShadow !== 'none';
+  return {
+    el: `${a.tagName.toLowerCase()}${a.id ? `#${a.id}` : ''}.${String(a.className?.baseVal ?? a.className ?? '').split(' ')[0]}`,
+    fokus_sichtbar: a.matches(':focus-visible') && ring,
+    frei: b.height ? Math.round((Math.max(0, frei) / b.height) * 100) : 0,
+  };
+}
+
 async function anmelden(seite) {
   await seite.fill('#login-benutzer', 'demo');
   await seite.fill('#login-passwort', 'demo');
@@ -147,6 +290,85 @@ async function storyIntro(seite) {
 async function storyZu(seite) {
   await seite.keyboard.press('Escape');
   await seite.waitForSelector('.rb', { state: 'detached' });
+}
+
+/** Story per Skript öffnen (ohne Scrollen: die Szene bleibt im Bild) und auf die erste Folie warten. */
+async function storyAuf(seite) {
+  await seite.evaluate(() => document.querySelector('#solarjahr').click());
+  await seite.waitForSelector('.rb[role="dialog"] .rb-rahmen[data-folie="intro"]');
+}
+
+async function ansicht(seite, name) {
+  await seite.click(`.tab[data-ansicht="${name}"]`);
+  await seite.waitForSelector(`#ansicht-${name}:not([hidden])`);
+  if (name === 'live') await ruhig(seite);
+  else {
+    await seite.waitForFunction(() => !document.documentElement.dataset.richtung);
+    await seite.waitForFunction(bereit, name);
+  }
+}
+
+/** Tastatur-Rundgang durch eine Ansicht: vorwärts ab ihrem Titel bzw. rückwärts ab der Tab-Leiste. */
+async function fokusRundgang(seite, name, richtung) {
+  if (richtung === 'Tab') {
+    await seite.evaluate(() => window.scrollTo(0, 0));
+    await seite.focus(`#${TITEL[name]}`);
+  } else {
+    await seite.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await seite.focus('nav.tabs .tab');
+  }
+  const stopps = [];
+  for (let i = 0; i < 80; i += 1) {
+    await seite.keyboard.press(richtung);
+    const halt = await seite.evaluate(fokusHalt);
+    if (halt.rand) break;
+    stopps.push(halt);
+  }
+  return stopps;
+}
+
+/** Heute/Monat per Tastatur zurück und wieder vor: Der dabei gesperrte Knopf gibt den Fokus an den Gegenknopf. */
+async function blaettern(seite, name, kurz) {
+  await ansicht(seite, name);
+  const merkmal = name === 'heute' ? ['#tag-inhalt', 'iso'] : ['#monat-inhalt', 'monat'];
+  const start = await seite.evaluate(([sel, k]) => document.querySelector(sel).dataset[k] || '', merkmal);
+  const warte = (gleich) => seite.waitForFunction(([[sel, k], wert, soll]) => {
+    const jetzt = document.querySelector(sel).dataset[k] || '';
+    return soll ? jetzt === wert : jetzt !== '' && jetzt !== wert;
+  }, [merkmal, start, gleich]);
+  await seite.focus(`#${kurz}-zurueck`);
+  await seite.keyboard.press('Enter');
+  await warte(false);
+  await seite.focus(`#${kurz}-vor`);
+  await seite.keyboard.press('Enter');
+  await warte(true);
+  return seite.evaluate((k) => ({
+    vor_gesperrt: document.querySelector(`#${k}-vor`).disabled,
+    fokus: document.activeElement?.id || document.activeElement?.tagName || '',
+  }), kurz);
+}
+
+/** Meilenstein-Details per Tastatur: Enter öffnet das Blatt, Fokus darin, Esc schließt, Fokus zurück. */
+async function meilensteinBlatt(seite) {
+  const knopf = seite.locator('#einblicke .eb-abz').first();
+  await knopf.scrollIntoViewIfNeeded();
+  await knopf.focus();
+  await seite.evaluate(() => { document.activeElement.dataset.qaAusloeser = 'ja'; });
+  await seite.keyboard.press('Enter');
+  await seite.waitForSelector('dialog.eb-blatt[open]');
+  await seite.waitForTimeout(400);   // Einblenden
+  const blatt = await seite.evaluate(() => {
+    const d = document.querySelector('dialog.eb-blatt[open]');
+    return {
+      fokus_drin: d.contains(document.activeElement),
+      titel: (document.getElementById(d.getAttribute('aria-labelledby'))?.textContent || '').trim(),
+      abzeichen: /Abzeichen/i.test(d.innerText),
+    };
+  });
+  await seite.keyboard.press('Escape');
+  await seite.waitForSelector('dialog.eb-blatt[open]', { state: 'detached' });
+  blatt.fokus_zurueck = await seite.evaluate(() => document.activeElement?.dataset.qaAusloeser === 'ja');
+  return blatt;
 }
 
 function beobachte(seite, ergebnis, zustand, kontext) {
@@ -314,6 +536,139 @@ async function kontextB(browser, basis, ergebnis) {
   }
 }
 
+async function kontextC(browser, basis, ergebnis) {
+  const zustand = { phase: 'start' };
+  const kontext = await browser.newContext({ viewport: ANSICHT });
+  await kontext.clock.setFixedTime(new Date('2026-12-15T13:30:00+01:00'));   // Wien: Dienstag, 15. Dezember, 13:30
+  await kontext.addInitScript(zaehlerEinbauen);
+  const seite = await kontext.newPage();
+  beobachte(seite, ergebnis, zustand, 'C');
+  const antworten = {};
+  seite.on('response', async (r) => {
+    const pfad = new URL(r.url()).pathname;
+    if (r.status() !== 200 || !/^\/api\/anlagen\/[^/]+\/(live|jahr)$/.test(pfad)) return;
+    try { antworten[pfad] = await r.json(); } catch { /* Seite schon weiter */ }
+  });
+  const d = {};
+  ergebnis.design = d;
+  try {
+    await seite.goto(`${basis}/`);
+    await seite.waitForSelector('#login:not([hidden])');
+    // Passwort-Umschalter: fester Name, der Zustand steckt in aria-pressed
+    const umschalter = () => seite.evaluate(() => {
+      const k = document.querySelector('#passwort-zeigen');
+      return { typ: document.querySelector('#login-passwort').type, gedrueckt: k.getAttribute('aria-pressed'), name: k.getAttribute('aria-label') };
+    });
+    d.passwort = [await umschalter()];
+    for (let i = 0; i < 2; i += 1) {
+      await seite.click('#passwort-zeigen');
+      d.passwort.push(await umschalter());
+    }
+    zustand.phase = 'angemeldet';
+    await anmelden(seite);
+    d.fokus_nach_login = await seite.evaluate(() => document.activeElement?.id || document.activeElement?.tagName || '');
+
+    // Szene: Sonnenbahn und Werte-Chips (neue Werte zählen 0,9 s hoch)
+    await seite.waitForTimeout(1500);
+    d.szene = await seite.evaluate(szeneLesen);
+    d.live = antworten['/api/anlagen/demo-1/live'] || null;
+
+    // Bildschleife der Szene: läuft im Bild, ruht außer Sicht, im Hintergrund und unter der Story
+    const schleife = {};
+    d.schleife = schleife;
+    schleife.sichtbar = await bewegung(seite);
+    await seite.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await seite.waitForTimeout(500);
+    schleife.ausser_sicht = await bewegung(seite);
+    await seite.evaluate(() => window.scrollTo(0, 0));
+    await seite.waitForTimeout(500);
+    await seite.evaluate(() => window.__verbergen(true));
+    schleife.verborgen = await bewegung(seite);
+    await seite.evaluate(() => window.__verbergen(false));
+    await seite.waitForTimeout(300);
+
+    // Story: Sonnenjahr-Ring aus `tage` (ein Strahl je Tag), die Szene darunter ruht
+    await storyAuf(seite);
+    schleife.unter_story = await bewegung(seite, 1500);
+    d.ring = { tage: (antworten['/api/anlagen/demo-1/jahr']?.tage || []).length, mit_tagen: await seite.evaluate(ringLesen) };
+    await storyZu(seite);
+    await seite.evaluate(() => window.scrollTo(0, 0));
+    await seite.waitForTimeout(500);
+    schleife.danach = await bewegung(seite);
+
+    // Rückfall ohne `tage` (z. B. älterer Server): je Monat ein Bogen
+    const jahrPfad = /\/api\/anlagen\/[^/]+\/jahr(\?|$)/;
+    await seite.route(jahrPfad, async (route) => {
+      const antwort = await route.fetch();
+      const daten = await antwort.json();
+      delete daten.tage;
+      await route.fulfill({ response: antwort, json: daten });
+    });
+    await storyAuf(seite);
+    await seite.waitForTimeout(1500);
+    d.ring.ohne_tage = await seite.evaluate(ringLesen);
+    await storyZu(seite);
+    await seite.unroute(jahrPfad);
+
+    // Meilensteine: Überschrift, Details als Blatt per Tastatur
+    d.woerter = await seite.evaluate(woerter);
+    d.meilenstein_blatt = await meilensteinBlatt(seite);
+
+    // Tab-Leiste deckend (nichts Lesbares hängt an backdrop-filter), hell und dunkel
+    d.tab_leiste = { hell: await seite.evaluate(tabLeiste) };
+    await seite.emulateMedia({ colorScheme: 'dark' });
+    d.tab_leiste.dunkel = await seite.evaluate(tabLeiste);
+  } catch (fehler) {
+    ergebnis.ablauf_fehler ||= `C/${zustand.phase}: ${fehler}`;
+  } finally {
+    await kontext.close();
+  }
+}
+
+async function kontextD(browser, basis, ergebnis) {
+  const zustand = { phase: 'start' };
+  const kontext = await browser.newContext({ viewport: ANSICHT, reducedMotion: 'reduce' });
+  await kontext.addInitScript(zaehlerEinbauen);
+  const seite = await kontext.newPage();
+  beobachte(seite, ergebnis, zustand, 'D');
+  const r = { fokus: { normal: {}, gross: {} } };
+  ergebnis.ruhig = r;
+  try {
+    await seite.goto(`${basis}/`);
+    await seite.waitForSelector('#login:not([hidden])');
+    zustand.phase = 'angemeldet';
+    await anmelden(seite);
+    for (const name of ['live', 'heute', 'monat', 'meldungen']) {
+      if (name !== 'live') await ansicht(seite, name);   // erst Heute, dann Monat: wie beim Kunden
+      await seite.waitForTimeout(500);
+      r[name] = { bewegung: await bewegung(seite), woerter: await seite.evaluate(woerter) };
+      if (name === 'heute') r.heute.werte = await seite.evaluate(heuteWerte);
+      if (name === 'monat') r.monat.werte = await seite.evaluate(monatWerte);
+      for (const richtung of ['Tab', 'Shift+Tab']) r.fokus.normal[`${name} ${richtung}`] = await fokusRundgang(seite, name, richtung);
+    }
+    r.blaettern = { heute: await blaettern(seite, 'heute', 'tag'), monat: await blaettern(seite, 'monat', 'monat') };
+
+    await ansicht(seite, 'live');
+    await storyAuf(seite);
+    await seite.waitForTimeout(500);
+    r.story = { bewegung: await bewegung(seite) };
+    await storyZu(seite);
+
+    // Große Schrift (Browser-Einstellung 150 %): Kopfzeile und Tab-Leiste wachsen mit
+    const cdp = await kontext.newCDPSession(seite);
+    await cdp.send('Page.setFontSizes', { fontSizes: { standard: 24, fixed: 20 } });
+    for (const name of ['live', 'heute']) {
+      if (name !== 'live') await ansicht(seite, name);
+      await seite.waitForTimeout(300);
+      for (const richtung of ['Tab', 'Shift+Tab']) r.fokus.gross[`${name} ${richtung}`] = await fokusRundgang(seite, name, richtung);
+    }
+  } catch (fehler) {
+    ergebnis.ablauf_fehler ||= `D/${zustand.phase}: ${fehler}`;
+  } finally {
+    await kontext.close();
+  }
+}
+
 async function main(basis) {
   let browser;
   try {
@@ -326,6 +681,8 @@ async function main(basis) {
   try {
     await kontextA(browser, basis, ergebnis);
     if (!ergebnis.ablauf_fehler) await kontextB(browser, basis, ergebnis);
+    // C und D sind unabhängig voneinander: gleichzeitig (spart rund 15 s)
+    if (!ergebnis.ablauf_fehler) await Promise.all([kontextC(browser, basis, ergebnis), kontextD(browser, basis, ergebnis)]);
   } finally {
     await browser.close();
   }

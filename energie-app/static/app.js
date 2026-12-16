@@ -92,6 +92,12 @@ function fuelle(el, eig, kinder) {
 function lesen(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function schreiben(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* privat */ } }
 function ansagen(text) { const a = $('#ansage'); a.textContent = ''; setTimeout(() => { a.textContent = text; }, 30); }
+// Blättern: wird der Knopf mit dem Tastaturfokus gesperrt, wandert der Fokus zum Gegenknopf (sonst auf <body>)
+function sperre(knopf, gesperrt, ersatz, titel) {
+  const hatteFokus = gesperrt && document.activeElement === knopf;
+  knopf.disabled = gesperrt;
+  if (hatteFokus) (ersatz.disabled ? titel : ersatz).focus();
+}
 
 // ======================================================================= Symbole (eigene Zeichnungen, 24 × 24)
 // Feine Linien (Strich 1,5 px über .ikon, runde Enden), Fläche etwa 3–21. Status unterscheidet sich auch in
@@ -314,6 +320,8 @@ async function beimLogin(ereignis) {
     }
     feldP.value = '';
     await starteApp();
+    // Der Anmeldeknopf ist jetzt verborgen: Fokus auf den Titel der Ansicht statt ins Leere (<body>)
+    if (!$('#app').hidden && z.ansicht) $(`#${TITEL_ID[z.ansicht]}`)?.focus({ preventScroll: true });
   } catch (e) {
     zeigeLoginFehler(loginFehlerText(e));
     if (e.status === 401 || e.status === 403) {
@@ -1043,8 +1051,8 @@ async function zeigeTag({ still = false } = {}) {
   const heute = heuteIso();
   $('#tag-titel').textContent = iso === heute ? 'Heute' : iso === isoPlus(heute, -1) ? 'Gestern' : fWochentag.format(isoZuUtc(iso));
   $('#tag-datum').textContent = fDatumLang.format(isoZuUtc(iso));
-  $('#tag-zurueck').disabled = !!(a.inbetriebnahme && iso <= a.inbetriebnahme);
-  $('#tag-vor').disabled = iso >= heute;
+  sperre($('#tag-zurueck'), !!(a.inbetriebnahme && iso <= a.inbetriebnahme), $('#tag-vor'), $('#tag-titel'));
+  sperre($('#tag-vor'), iso >= heute, $('#tag-zurueck'), $('#tag-titel'));
   const rahmen = $('#tag-inhalt');
   const fehlerEl = $('#tag-fehler');
   const schluessel = `${a.id}|tag|${iso}`;
@@ -1312,8 +1320,8 @@ async function zeigeMonat({ still = false } = {}) {
   const datum = new Date(Date.UTC(jahr, monat - 1, 1, 12));
   $('#monat-titel').textContent = fMonatJahr.format(datum);
   $('#monat-unter').textContent = kennung === heute.slice(0, 7) ? 'laufender Monat' : '';
-  $('#monat-zurueck').disabled = !!(a.inbetriebnahme && kennung <= a.inbetriebnahme.slice(0, 7));
-  $('#monat-vor').disabled = kennung >= heute.slice(0, 7);
+  sperre($('#monat-zurueck'), !!(a.inbetriebnahme && kennung <= a.inbetriebnahme.slice(0, 7)), $('#monat-vor'), $('#monat-titel'));
+  sperre($('#monat-vor'), kennung >= heute.slice(0, 7), $('#monat-zurueck'), $('#monat-titel'));
   const rahmen = $('#monat-inhalt');
   const fehlerEl = $('#monat-fehler');
   const aktuell = () => a === z.anlage && kennung === monatIso(z.monat.jahr, z.monat.monat);
@@ -1687,8 +1695,9 @@ function bindeEreignisse() {
     const zeigen = feld.type === 'password';
     feld.type = zeigen ? 'text' : 'password';
     const knopf = $('#passwort-zeigen');
+    // Umschalter: fester Name „Passwort anzeigen“, der Zustand steckt in aria-pressed (sonst hieße es
+    // „Passwort verbergen, gedrückt“ – doppelt verneint)
     knopf.setAttribute('aria-pressed', String(zeigen));
-    knopf.setAttribute('aria-label', zeigen ? 'Passwort verbergen' : 'Passwort anzeigen');
     knopf.innerHTML = icon(zeigen ? 'augeZu' : 'auge');
   });
   $('#demo-ausfuellen').addEventListener('click', () => {
@@ -1751,6 +1760,18 @@ function bindeEreignisse() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
   const kopf = $('.kopf');
   window.addEventListener('scroll', () => { kopf.style.setProperty('--kopf-linie', window.scrollY > 4 ? '1' : '0'); }, { passive: true });
+  // Kopfzeile und Tab-Leiste wachsen mit der Schriftgröße: ihre Höhen speisen scroll-padding (app.css),
+  // damit der Tastaturfokus auch bei großer Schrift nie ganz darunter verschwindet
+  if (typeof ResizeObserver === 'function') {
+    const tabs = $('nav.tabs');
+    const wurzel = document.documentElement.style;
+    const leisten = new ResizeObserver(() => {
+      wurzel.setProperty('--kopf-hoehe', `${kopf.offsetHeight}px`);
+      wurzel.setProperty('--tabs-hoehe', `${tabs.offsetHeight}px`);
+    });
+    leisten.observe(kopf);
+    leisten.observe(tabs);
+  }
   document.addEventListener('keydown', (e) => {
     // Pfeiltasten blättern Tag/Monat – nur wenn nichts Bedienbares den Fokus hat
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;

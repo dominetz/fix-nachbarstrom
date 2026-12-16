@@ -508,6 +508,28 @@ async def test_ohne_live_werte_trotzdem_einblicke_nur_ohne_tipps():
     assert e.tipps == [] and e.rekord_tag is not None
 
 
+async def test_ohne_live_werte_nur_kurz_gespeichert_dann_mit_speicher_hinweis(uhr):
+    """Kamen die Live-Werte nicht rechtzeitig (kalter Start, Huawei langsam), fehlen Tipps und der
+    Speicher-Hinweis. Das gilt dann nur kurz (TTL_VORLAEUFIG), nicht für TTL_EINBLICKE."""
+    seit = date(2026, 5, 8)
+    daten = tage(seit, HEUTE, pv=15, verbrauch=10, bezug=4, einspeisung=3)
+    quelle = Tagesquelle([anlage(kwp=7.2, seit=seit)], {"a": daten}, {"a": RuntimeError("Huawei langsam")})
+    cache = mit_cache(quelle, uhr)
+    ohne = await cache.einblicke("a")
+    assert ohne.speicher_potenzial is None and ohne.tipps == []
+    assert NOCH_GELADEN not in ohne.annahmen.hinweis           # die Monate sind vollständig
+    quelle.live_werte["a"] = live()
+    uhr.vor(TTL_VORLAEUFIG - 1)
+    assert (await cache.einblicke("a")).speicher_potenzial is None   # noch gespeichert ...
+    uhr.vor(2)                                                         # ... aber nur kurz
+    mit = await cache.einblicke("a")
+    assert mit.speicher_potenzial is not None and "speicher_nachruesten" in nach_id(mit.tipps)
+    uhr.vor(TTL_VORLAEUFIG + 1)                                        # mit Live-Werten wieder TTL_EINBLICKE
+    quelle.live_werte["a"] = RuntimeError("weg")
+    assert (await cache.einblicke("a")).speicher_potenzial is not None
+    await cache.schliessen()
+
+
 # ------------------------------------------------------------------ Jahresrückblick (Regeln)
 
 async def test_jahresrueckblick_regeln():

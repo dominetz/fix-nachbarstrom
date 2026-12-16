@@ -6,13 +6,20 @@ Live-Szene ohne/mit veralteten Werten (Speicher und Wallbox aus den Live-Werten 
 Text der Rekord-Feier passend zum Zeitraum des Servers, Rückblick-Zeitraum in Wiener Zeit, Story bei 503,
 offline/online, Abmelden, Jänner zeigt das Vorjahr (Uhr per Playwright clock, Gerät in New York) und
 Einblicke werden nach 10 Minuten neu geholt.
+Neues Design: Szene mit Sonnenbahn und Werte-Chips wie die Live-Antwort, ihre Bildschleife ruht außer Sicht,
+im Hintergrund und unter der Story; Story-Ring mit `tage` und Rückfall auf Monate; „Meilensteine“ statt
+„Abzeichen“, Meilenstein-Blatt per Tastatur; deckende Tab-Leiste; Monat zeigt für heute dieselben Werte wie
+Heute; reduzierte Bewegung ohne laufende Animationen; Tastaturfokus sichtbar und nie unter Kopfzeile oder
+Tab-Leiste (auch bei 150 % Schrift); gesperrter Blätterknopf, Anmeldung und Passwort-Umschalter.
 Nur der Node-Weg (require('playwright')); fehlt er oder startet Chromium nicht, wird übersprungen.
 Nur die Browser-Tests:  pytest -m browser
 """
 import json
+import math
 import shutil
 import subprocess
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 
@@ -174,3 +181,142 @@ def test_jaenner_zeigt_das_vorjahr(ergebnis):
 
 def test_einblicke_nach_zehn_minuten_neu(ergebnis):
     assert ergebnis["jaenner"]["einblicke_neu_geholt"] is True
+
+
+# ---------------------------------------------------------------------------------------- Neues Design
+
+def _zahl(wert: float, stellen: int) -> str:
+    """Wie Intl.NumberFormat('de-AT') für Werte unter 1000: kaufmännisch gerundet, Dezimalkomma."""
+    return str(Decimal(wert).quantize(Decimal(1).scaleb(-stellen), rounding=ROUND_HALF_UP)).replace(".", ",")
+
+
+def _kw(wert: float | None) -> str:
+    """Wert-Chip der Szene: unter 10 kW eine Nachkommastelle, unter 0,05 kW „0“ (wie szene.js)."""
+    wert = max(0.0, wert or 0.0)
+    return "0 kW" if wert < 0.05 else f"{_zahl(wert, 1 if wert < 9.95 else 0)} kW"
+
+
+def _deckkraft(farbe: str) -> float:
+    """Alpha einer berechneten CSS-Farbe: rgb(…) = 1, rgba(…, a) bzw. color(… / a) = a."""
+    if "/" in farbe:
+        return float(farbe.rsplit("/", 1)[1].strip(" )"))
+    if farbe.startswith("rgba("):
+        return float(farbe[5:-1].split(",")[3])
+    return 1.0
+
+
+def test_szene_sonnenbahn_und_werte_chips_wie_die_live_antwort(ergebnis):
+    """Uhr fest auf 15.12.2026, 13:30 in Wien: Sonnenbahn mit Auf- und Untergang (Rankweil im Dezember etwa
+    8:00 und 16:30), die Sonne steht darauf. demo-1 hat Speicher und Wallbox: alle fünf Chips, Werte wie in
+    der Live-Antwort (Netz zeigt Einspeisung oder Bezug)."""
+    sz, live = ergebnis["design"]["szene"], ergebnis["design"]["live"]
+    assert sz["rolle"] == "img" and sz["label"].startswith("Ihre Anlage erzeugt"), sz
+    assert sz["bahn"] >= 10 and sz["bahn_gelaufen"] >= 2 and sz["bahn_sichtbar"] == "visible", sz
+    assert sz["sonne"] == "visible", sz
+    assert "07:45" <= sz["aufgang"] <= "08:15" and "16:15" <= sz["untergang"] <= "16:45", sz
+    assert live is not None, "keine Live-Antwort mitgeschnitten"
+    einspeisung, bezug = live["netz_einspeisung_kw"] or 0, live["netz_bezug_kw"] or 0
+    soc = live["speicher_soc"]
+    assert sz["chips"] == {
+        "solar": _kw(live["pv_kw"]),
+        "netz": _kw(einspeisung if einspeisung >= 0.05 else bezug if bezug >= 0.05 else 0),
+        "wallbox": _kw(live["wallbox_kw"]),
+        "haus": _kw(live["haus_kw"]),
+        "speicher": "– %" if soc is None else f"{math.floor(min(max(soc, 0), 100) + 0.5)} %",
+    }, (sz, live)
+
+
+def test_bildschleife_der_szene_ruht_ausser_sicht_im_hintergrund_und_unter_der_story(ergebnis):
+    """Aufrufe von requestAnimationFrame aus szene.js je Sekunde: im Bild rund 60, sonst keine. Unter der Story
+    (Hintergrund inert) zeichnet nur die Story; danach läuft die Szene wieder."""
+    s = ergebnis["design"]["schleife"]
+    szene = {name: fenster["raf"].get("szene.js", 0) for name, fenster in s.items()}
+    assert szene["sichtbar"] >= 20 and szene["danach"] >= 20, szene
+    assert szene["ausser_sicht"] == szene["verborgen"] == szene["unter_story"] == 0, szene
+    assert s["unter_story"]["raf"].get("rueckblick.js", 0) > 0, s["unter_story"]
+
+
+def test_story_ring_mit_tageswerten_und_rueckfall_auf_monate(ergebnis):
+    ring = ergebnis["design"]["ring"]
+    assert ring["tage"] > 0, ring                          # der Server liefert die Tagesreihe
+    mit, ohne = ring["mit_tagen"], ring["ohne_tage"]
+    assert mit["legende"] in (["Ein Lichtstrahl je Tag"], ["Ein Strahl je Tag"]), mit
+    assert "ein Lichtstrahl je Tag" in mit["beschreibung"], mit
+    assert ohne["legende"] == ["Ein Bogen je Monat"] and "je Monat ein Bogen" in ohne["beschreibung"], ohne
+    for zustand in (mit, ohne):
+        assert zustand["ring_an"] and zustand["gemalt"] > 500, zustand
+
+
+def test_meilensteine_statt_abzeichen_und_blatt_per_tastatur(ergebnis):
+    """IDs und API heißen weiter „abzeichen“, sichtbar und vorgelesen nur „Meilensteine“ (VERTRAG-DESIGN.md)."""
+    assert "Meilensteine" in ergebnis["design"]["woerter"]["ueberschriften"]
+    for ansicht in ("live", "heute", "monat", "meldungen"):
+        w = ergebnis["ruhig"][ansicht]["woerter"]
+        assert not w["abzeichen_text"] and w["abzeichen_namen"] == [], (ansicht, w)
+    blatt = ergebnis["design"]["meilenstein_blatt"]
+    assert blatt["fokus_drin"] and blatt["titel"] and not blatt["abzeichen"], blatt
+    assert blatt["fokus_zurueck"], blatt                   # Esc schließt, Fokus wieder auf dem Meilenstein
+
+
+def test_tab_leiste_deckend_ohne_weichzeichner(ergebnis):
+    for schema, leiste in ergebnis["design"]["tab_leiste"].items():
+        assert _deckkraft(leiste["hintergrund"]) == 1, (schema, leiste)
+        assert leiste["weichzeichner"] == "none" and leiste["deckkraft"] == "1", (schema, leiste)
+
+
+def test_monat_zeigt_fuer_heute_dieselben_werte_wie_heute(ergebnis):
+    """Echte Uhr: erst Heute, dann Monat öffnen. Der Monat wählt heute vor; Werte unter dem Diagramm und in der
+    Tabelle wie Kacheln und Bilanz der Tagesansicht."""
+    heute, monat = ergebnis["ruhig"]["heute"]["werte"], ergebnis["ruhig"]["monat"]["werte"]
+
+    def zahl(text: str) -> str:
+        return text.split()[0]                             # "7,9 kWh" → "7,9", "58 %" → "58"
+
+    assert monat["titel"] == "Heute" and monat["tag"] == str(int(heute["iso"][8:])), (heute, monat)
+    assert monat["werte"]["Erzeugt"] == heute["bilanz"]["Erzeugt"], (heute, monat)
+    assert monat["werte"]["Verbraucht"] == heute["bilanz"]["Verbraucht"], (heute, monat)
+    assert zahl(monat["werte"]["Autarkie"]) == heute["kpis"]["Autarkie"], (heute, monat)
+    assert heute["kpis"]["Ertrag"] == zahl(heute["bilanz"]["Erzeugt"]), heute
+    assert monat["tabelle"][1:] == [zahl(heute["bilanz"]["Erzeugt"]), zahl(heute["bilanz"]["Verbraucht"]),
+                                    zahl(heute["bilanz"]["davon aus dem Netz"]), monat["werte"]["Autarkie"]], (heute, monat)
+
+
+def test_reduzierte_bewegung_ohne_laufende_animationen(ergebnis):
+    r = ergebnis["ruhig"]
+    for name in ("live", "heute", "monat", "meldungen", "story"):
+        b = r[name]["bewegung"]
+        assert b["animationen"] == [] and sum(b["raf"].values()) <= 2, (name, b)
+
+
+def test_tastaturfokus_sichtbar_und_nie_unter_kopfzeile_oder_tab_leiste(ergebnis):
+    """Vorwärts ab dem Titel jeder Ansicht und rückwärts ab der Tab-Leiste: jeder Halt sichtbar fokussiert und
+    ganz zwischen klebender Kopfzeile und schwebender Tab-Leiste (WCAG 2.4.7, 2.4.11). Bei 150 % Schrift
+    wachsen beide Leisten mit, der Fokus bleibt dennoch nie ganz verdeckt."""
+    fokus = ergebnis["ruhig"]["fokus"]
+    assert len(fokus["normal"]) == 8 and len(fokus["gross"]) == 4, fokus
+    for name, stopps in fokus["normal"].items():
+        assert stopps, name
+        schlecht = [s for s in stopps if not s["fokus_sichtbar"] or s["frei"] < 100]
+        assert schlecht == [], (name, schlecht)
+    for name, stopps in fokus["gross"].items():
+        assert stopps and all(s["frei"] > 0 for s in stopps), (name, stopps)
+
+
+def test_gesperrter_blaetterknopf_gibt_den_fokus_weiter(ergebnis):
+    """Zurück und wieder vor bis heute bzw. zum laufenden Monat: „Nächster …“ wird gesperrt, der Fokus wandert
+    zum Gegenknopf statt verloren zu gehen."""
+    assert ergebnis["ruhig"]["blaettern"] == {
+        "heute": {"vor_gesperrt": True, "fokus": "tag-zurueck"},
+        "monat": {"vor_gesperrt": True, "fokus": "monat-zurueck"},
+    }
+
+
+def test_anmeldung_fokus_auf_den_titel_und_passwort_umschalter(ergebnis):
+    d = ergebnis["design"]
+    assert d["fokus_nach_login"] == "live-titel"           # nicht ins Leere (<body>)
+    name = "Passwort anzeigen"                             # fester Name, Zustand in aria-pressed
+    assert d["passwort"] == [
+        {"typ": "password", "gedrueckt": "false", "name": name},
+        {"typ": "text", "gedrueckt": "true", "name": name},
+        {"typ": "password", "gedrueckt": "false", "name": name},
+    ]

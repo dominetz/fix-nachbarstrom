@@ -199,6 +199,11 @@
 .eb-kachel-neben .eb-kachel-unter { margin-top: 4px; }
 .eb-breit .eb-kachel-inhalt { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .eb-breit .eb-kachel-block + .eb-kachel-block { padding-left: 18px; border-left: 1px solid var(--rand); }
+/* Große Schrift (em-Abfrage wie in app.css, bei Standardschrift erst unter 320 px): untereinander statt abgeschnitten */
+@media (max-width: 19.99em) {
+  .eb-kacheln, .eb-breit .eb-kachel-inhalt, .eb-zeitraeume { grid-template-columns: minmax(0, 1fr); }
+  .eb-breit .eb-kachel-block + .eb-kachel-block, .eb-zeitraum + .eb-zeitraum { padding-left: 0; border-left: 0; margin-top: 12px; }
+}
 
 /* Serie: ein feiner Leuchtstrich je Tag */
 .eb-kette { display: flex; align-items: center; gap: 4px; margin-top: 14px; }
