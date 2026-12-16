@@ -6,8 +6,13 @@
    ein gemeinsames Bühnenelement: Er baut sich im Intro in einer Umdrehung auf, trägt dann die Jahreszahl,
    die Jahressumme und den stärksten Tag (beschriftet) und tritt danach zurück. Die übrigen Folien sind
    typografisch: zwölf schlanke Monatsbalken, ein präziser Ring für die Autarkie, der Vorteil in Euro mit
-   seinen zwei Quellen, das eingesparte CO₂ als Lichtpunkte (jeder Punkt eine feste Menge). Zum Schluss
-   Dank, Zahlen und ein Teilbild (dunkles Poster mit dem Sonnenjahr, ohne Name und Ort).
+   seinen zwei Quellen, das eingesparte CO₂ als ruhige Punktmatrix (zwölf Spalten, jeder Punkt gleich groß
+   und eine feste, runde Menge). Zum Schluss Dank, Zahlen und ein Teilbild (dunkles Poster mit dem
+   Sonnenjahr, ohne Name und Ort).
+
+   Feinschliff (VERTRAG-DESIGN.md): Glühen nur am Sonnenjahr-Ring; eine Achse (alles mittig); Schrift nur aus
+   der Skala (Token --fs-… und --fw-…, in rem); „geschätzt“ einmal statt „ca.“ vor jeder Zahl derselben Folie;
+   Wert und Einheit mit geschütztem Leerzeichen.
 
    Daten: `tage` (PV-kWh je Tag vom 1.1. bis `bis`, VERTRAG-DESIGN.md) ergibt einen Strahl je Tag. Fehlt
    die Reihe, zeigt der Kreis zwölf Monatsfelder aus feinen Höhenlinien (mittlerer Tagesertrag je Monat)
@@ -23,7 +28,7 @@
    gezeichnet und als Datei geteilt bzw. über <a download> mit Blob-URL gespeichert (kein <img src="blob:…">
    nötig). static/css/rueckblick.css lädt das Modul selbst, falls die Seite es nicht schon verlinkt.
    Bewegung: eine einzige requestAnimationFrame-Schleife (Bühne), sie läuft nur, solange sich etwas bewegt,
-   und hält beim Festhalten bzw. in verborgenen Tabs an. Zahlen: alles Geschätzte mit „ca.“ und Annahme. */
+   und hält beim Festhalten bzw. in verborgenen Tabs an. Zahlen: alles Geschätzte gekennzeichnet, mit Annahme. */
 
 import { h, s, zahl, euro, monatName, datumLang, hochzaehlen, reduzierteBewegung, tippen, TZ } from './format.js';
 
@@ -38,6 +43,9 @@ const WOCHENTAGE = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', '
 const MONATSKUERZEL = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 const SCHRIFT = '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 const FOKUSSIERBAR = 'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+const NB = '\u00a0';                   // geschütztes Leerzeichen: Wert und Einheit nie getrennt
+const MATRIX_SPALTEN = 12;             // CO₂-Folie: Punktmatrix mit zwölf Spalten
+const MATRIX_MAX = 150;                // höchstens so viele Punkte (die 1-2-5-Reihe ergibt dann mindestens 60)
 
 // Farben für Canvas: Dunkel-Token aus app.css (die Story ist immer dunkel), Markengrün #57B33E
 const F = {
@@ -95,7 +103,14 @@ const klemme = (x, a, b) => Math.min(b, Math.max(a, x));
 const fFaktor = new Intl.NumberFormat('de-AT', { maximumFractionDigits: 3 });
 /** CO₂-Faktor je kWh: 0,123 kg → „123 g“, 1,25 kg → „1,25 kg“. */
 const co2Faktor = (kg) => (kg < 1 ? `${fFaktor.format(Math.round(kg * 1000))} g` : `${fFaktor.format(kg)} kg`);
+/** Menge je Matrixpunkt: 5 g, 10 kg, 2 t … (Werte der 1-2-5-Reihe, daher immer glatt). */
+const mengeText = (kg) => (kg >= 1000 ? `${zahl(kg / 1000)}${NB}t` : kg >= 1 ? `${zahl(kg)}${NB}kg` : `${zahl(Math.round(kg * 1000))}${NB}g`);
 const mitCo2Zeichen = (text) => String(text || '').replace(/CO2/g, 'CO₂');
+/** Annahmen fürs Teilbild: ohne Klammerzusatz „(Beispielwerte)“ – das geteilte Bild nennt die Werte „geschätzt“. */
+const ohneBeispielZusatz = (text) => String(text || '').replace(/\s*\(\s*Beispielwerte?\s*\)/gi, '').replace(/\s+([.,;])/g, '$1').trim();
+/** Vorteil-Folie: Der CO₂-Teil der Annahmen („und 123 g CO₂ je kWh Netzstrom (Quelle)“) gehört zur Klima-Folie. */
+const ohneCo2Teil = (text) => String(text || '')
+  .replace(/\s+und\s+[\d.,\s\u00a0\u202f]+g\s+CO₂ je kWh Netzstrom(?:\s*\([^)]*\))?/, '').trim();
 const isoMonat = (iso) => Number(String(iso || '').slice(5, 7));
 function wochentag(iso) {
   const [j, m, t] = String(iso || '').slice(0, 10).split('-').map(Number);
@@ -419,19 +434,26 @@ function zeichneSonnenjahr(g, sj, D, { auf = 1, hervor = 0, dimmen = hervor } = 
   g.restore();
 }
 
-/** Monatsbuchstaben außen am Kranz und die Marke des stärksten Tags (neben ihr weichen die Buchstaben aus). */
-function zeichneKranz(g, sj, D, { auf = 1, hervor = 0, marke = '' } = {}) {
+/**
+ * Monatsbuchstaben außen am Kranz und die Marke des stärksten Tags (neben ihr weichen die Buchstaben aus).
+ * In der App ist die Marke eine Beschriftung in Satzschreibung; nur das Teilbild setzt sie `versal`
+ * (gesperrte Großbuchstaben wie alle seine Beschriftungen).
+ */
+function zeichneKranz(g, sj, D, { auf = 1, hervor = 0, marke = '', versal = false } = {}) {
   const R = RING.kranz * D;
   const fs = D * 0.029;
+  const markeText = versal ? marke.toLocaleUpperCase('de-AT') : marke;
+  const markeSchrift = `${versal ? 600 : 500} ${(versal ? fs : fs * 1.08).toFixed(2)}px ${SCHRIFT}`;
+  const markeSperr = versal ? fs * 0.12 : 0;
   g.save();
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   let mw = null;
   let halb = 0;
   if (marke && hervor > 0.01 && sj.bester >= 0) {
-    g.font = `600 ${fs.toFixed(2)}px ${SCHRIFT}`;
+    g.font = markeSchrift;
     mw = tagWinkel(sj.bester, sj.n);
-    halb = (sperrBreite(g, marke, fs * 0.12) / 2 + fs * 0.9) / R;
+    halb = (sperrBreite(g, markeText, markeSperr) / 2 + fs * 0.9) / R;
   }
   g.font = `500 ${fs.toFixed(2)}px ${SCHRIFT}`;
   for (let m = 0; m < 12; m += 1) {
@@ -443,9 +465,9 @@ function zeichneKranz(g, sj, D, { auf = 1, hervor = 0, marke = '' } = {}) {
     g.fillText(MONATSKUERZEL[m], Math.cos(w) * R, Math.sin(w) * R);
   }
   if (mw !== null) {
-    g.font = `600 ${fs.toFixed(2)}px ${SCHRIFT}`;
+    g.font = markeSchrift;
     g.fillStyle = `rgba(242, 255, 236, ${hervor.toFixed(3)})`;
-    sperrText(g, marke, Math.cos(mw) * R, Math.sin(mw) * R, fs * 0.12, 'center');
+    sperrText(g, markeText, Math.cos(mw) * R, Math.sin(mw) * R, markeSperr, 'center');
   }
   g.restore();
 }
@@ -499,10 +521,20 @@ function vorteilTeile(d) {
   return { selbst, netz, bezug: a.bezugspreis_eur_kwh, verguetung: a.einspeiseverguetung_eur_kwh };
 }
 
-/** Wie viel CO₂ ein Lichtpunkt bedeutet: eine runde Menge, sodass 40 bis 240 Punkte entstehen. */
+/**
+ * Wie viel CO₂ ein Matrixpunkt bedeutet: die kleinste runde Menge der 1-2-5-Reihe (… 5 g, 10 kg, 20 kg, 50 kg …),
+ * mit der höchstens MATRIX_MAX Punkte entstehen. Weil zwei Stufen höchstens 2,5-fach auseinanderliegen, sind es
+ * immer mindestens 60 Punkte (1 246 kg → 10 kg je Punkt, 125 Punkte; 8 t → 100 kg, 80 Punkte).
+ */
 function punktMenge(kg) {
-  for (const e of [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000]) if (kg / e <= 240) return e;
-  return Math.ceil(kg / 240 / 1000) * 1000;
+  let stufe = 10 ** Math.floor(Math.log10(kg / MATRIX_MAX));
+  for (let runde = 0; runde < 4; runde += 1, stufe *= 10) {
+    for (const f of [1, 2, 5]) {
+      const menge = Number((stufe * f).toPrecision(1));   // 0.1 * 5 → 0,5 statt 0,5000000000000001
+      if (kg / menge <= MATRIX_MAX) return menge;
+    }
+  }
+  return stufe;
 }
 
 function kennzahlen(d, anlage, jahr) {
@@ -572,7 +604,7 @@ function sonnenjahrText(k) {
   return `Grafik „Sonnenjahr“: ${art}.${tag}${monat}`;
 }
 
-// ====================================================================== Bühne (Lichtfelder und Sonnenjahr, eine Bildschleife)
+// ====================================================================== Bühne (Lichtfelder und Sonnenjahr, eine Bildschleife nur für den Ring)
 
 class Buehne {
   constructor(reduziert) {
@@ -590,7 +622,6 @@ class Buehne {
     this.hervor = 0;
     this.zielHervor = 0;
     this.aufbauSeit = null;
-    this.laeufer = new Set();
     this.raf = 0;
     this.letzt = 0;
     this.angehalten = false;
@@ -650,13 +681,6 @@ class Buehne {
     this.wecke();
   }
 
-  /** Bewegung je Bild anmelden (z. B. Lichtpunkte); fn(t, dt) → false, wenn nichts mehr läuft. */
-  laufe(fn) {
-    this.laeufer.add(fn);
-    this.wecke();
-    return () => this.laeufer.delete(fn);
-  }
-
   anhalten(an) {
     if (an === this.angehalten) return;
     this.angehalten = an;
@@ -696,7 +720,6 @@ class Buehne {
       neu = true;
     }
     if (neu) this.zeichne();
-    for (const fn of this.laeufer) if (fn(t, dt) !== false) weiter = true;
     if (weiter) this.wecke(); else this.letzt = 0;
   }
 
@@ -719,71 +742,20 @@ class Buehne {
   zerstoere() {
     this.zerstoert = true;
     cancelAnimationFrame(this.raf);
-    this.laeufer.clear();
   }
 }
 
-/** Lichtpunkte (CO₂-Folie): je Punkt eine feste Menge, ruhig aufsteigend; bei reduzierter Bewegung still. */
-function lichtpunkte(anzahl, reduziert) {
-  const leinwand = h('canvas', { class: 'rb-partikel' });
-  let z = 20261;
-  const zufall = () => ((z = (z * 16807) % 2147483647) / 2147483647);
-  const punkte = Array.from({ length: anzahl }, (_, i) => ({
-    x: 0.03 + zufall() * 0.94, y: zufall(), v: 0.016 + zufall() * 0.026, p: zufall() * VOLL,
-    r: 0.7 + zufall() * zufall() * 1.6, a: 0.5 + zufall() * 0.5, ein: i / Math.max(1, anzahl),
-  }));
-  let b = 0;
-  let hh = 0;
-  let dpr = 1;
-  let seit = null;
-  let sprite = null;
-  const mass = () => {
-    b = leinwand.clientWidth;
-    hh = leinwand.clientHeight;
-    dpr = Math.min(3, window.devicePixelRatio || 1);
-    leinwand.width = Math.max(1, Math.round(b * dpr));
-    leinwand.height = Math.max(1, Math.round(hh * dpr));
-    // Glühender Punkt als vorberechnetes Bild (statt Filter)
-    const r = Math.round(7 * dpr);
-    sprite = document.createElement('canvas');
-    sprite.width = sprite.height = r * 2;
-    const sg = sprite.getContext('2d');
-    const v = sg.createRadialGradient(r, r, 0, r, r, r);
-    v.addColorStop(0, 'rgba(242, 255, 236, 1)');
-    v.addColorStop(0.16, 'rgba(214, 247, 200, 0.9)');
-    v.addColorStop(0.42, 'rgba(124, 219, 92, 0.22)');
-    v.addColorStop(1, 'rgba(124, 219, 92, 0)');
-    sg.fillStyle = v;
-    sg.fillRect(0, 0, r * 2, r * 2);
-  };
-  const bild = (t, dt) => {
-    if (!leinwand.isConnected) return false;
-    if (!b || !sprite) mass();
-    if (!b || !hh) return !reduziert;
-    if (seit === null) seit = t;
-    const g = leinwand.getContext('2d');
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, leinwand.width, leinwand.height);
-    const alter = t - seit;
-    for (const q of punkte) {
-      if (!reduziert) {
-        q.y -= (q.v * dt) / 1000;
-        if (q.y < -0.03) { q.y = 1.03; q.x = 0.03 + zufall() * 0.94; }
-      }
-      const sichtbar = reduziert ? 1 : klemme((alter / 1700 - q.ein) * 5, 0, 1);
-      const rand = klemme(Math.min((q.y + 0.03) / 0.2, (1.03 - q.y) / 0.08), 0, 1);
-      const a = q.a * sichtbar * rand;
-      if (a <= 0.01) continue;
-      const x = (q.x + (reduziert ? 0 : Math.sin(t / 2600 + q.p) * 0.01)) * b;
-      const y = q.y * hh;
-      const gr = q.r * 4.2;
-      g.globalAlpha = a;
-      g.drawImage(sprite, (x - gr) * dpr, (y - gr) * dpr, gr * 2 * dpr, gr * 2 * dpr);
-    }
-    g.globalAlpha = 1;
-    return !reduziert;
-  };
-  return { leinwand, bild, mass };
+/**
+ * Punktmatrix (CO₂-Folie): zwölf Spalten, jeder Punkt gleich groß und steht für dieselbe Menge, gelesen wie
+ * Text (links oben beginnend). Die Punkte erscheinen ruhig nacheinander (CSS, keine Bildschleife); bei
+ * reduzierter Bewegung stehen sie sofort da. Die Zellgröße folgt dem freien Platz (Container-Abfrage).
+ */
+function punktMatrix(anzahl) {
+  const zeilen = Math.ceil(anzahl / MATRIX_SPALTEN);
+  const takt = Math.min(14, 1400 / anzahl);              // ganze Matrix in höchstens ~1,4 s
+  return h('div', { class: 'rb-matrix-feld', 'aria-hidden': 'true' },
+    h('div', { class: 'rb-matrix', style: `--spalten:${MATRIX_SPALTEN};--zeilen:${zeilen}` },
+      ...Array.from({ length: anzahl }, (_, i) => h('span', { class: 'rb-punkt', style: `--t:${Math.round(i * takt)}ms` }))));
 }
 
 // ====================================================================== Folien
@@ -802,13 +774,13 @@ function ringPlatz(mitte, ...extra) {
 
 function folieIntro(ctx, meta) {
   const { anlage, jahr, k } = ctx;
-  const kwp = istZahl(anlage?.leistung_kwp) ? `${ganzOderKomma(anlage.leistung_kwp)} kWp` : '';
+  const kwp = istZahl(anlage?.leistung_kwp) ? `${ganzOderKomma(anlage.leistung_kwp)}${NB}kWp` : '';
   const zeiger = window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
   // lange und kurze Fassung: auf kleinen Ringen passt „Ein Strahl je Tag“ in eine Zeile
   const legende = k.sj ? (k.sj.art === 'tage' ? ['Ein Lichtstrahl je Tag', 'Ein Strahl je Tag'] : ['Ein Bogen je Monat', 'Ein Bogen je Monat']) : null;
   const el = folie('intro', meta,
     h('div', { class: 'rb-inhalt' },
-      h('h2', { ...ein(0, 'rb-ueber rb-ueber--mitte') }, 'Ihr Solarjahr', h('span', { class: 'rb-sr', text: ` ${jahr}` })),
+      h('h2', { ...ein(0, 'rb-ueber') }, 'Ihr Solarjahr', h('span', { class: 'rb-sr', text: ` ${jahr}` })),
       ringPlatz([
         h('span', { ...ein(2, 'rb-jahr'), text: String(jahr) }),
         legende ? h('span', ein(4, 'rb-ring-legende'),
@@ -841,22 +813,23 @@ function folieGesamt(ctx, meta) {
   }
   const km = zaehler(k.km, (x) => zahl(x, 0), { dauer: 2200, klasse: 'rb-km' });
   const erde = k.km >= ERDUMFANG_KM;
+  const annahme = `Annahme: ${AUTO_KWH_JE_100KM}${NB}kWh je 100${NB}km.`;
   const el = folie('gesamt', meta,
     h('div', { class: 'rb-inhalt' },
-      h('h2', { ...ein(0, 'rb-ueber rb-ueber--mitte'), text: 'Ihr Jahresertrag' }),
+      h('h2', { ...ein(0, 'rb-ueber'), text: 'Ihr Jahresertrag' }),
       ringPlatz([zeile, h('span', { ...ein(3, 'rb-ring-einheit'), text: 'kWh' })]),
       h('div', { class: 'rb-fuss' },
-        h('p', { ...ein(4, 'rb-unter') }, h('span', { class: 'rb-sr', text: `${k.pvText} kWh ` }),
+        h('p', { ...ein(4, 'rb-unter') }, h('span', { class: 'rb-sr', text: `${k.pvText}${NB}kWh ` }),
           `Sonnenstrom hat Ihre Anlage ${jahr} erzeugt.`),
         vjBlock,
         h('div', ein(6, 'rb-vergleich'),
-          h('p', { class: 'rb-vergleich-haupt' }, 'Das reicht für ', h('span', { class: 'rb-vergleich-zahl' }, 'ca. ', km.el, ' km'),
-            h('span', { class: 'rb-sr', text: `ca. ${zahl(k.km)} km` }), ' im E-Auto.'),
-          h('p', { class: 'rb-annahme', text: `${erde ? 'Weiter als einmal um die Erde. ' : ''}Annahme: ${AUTO_KWH_JE_100KM} kWh je 100 km.` })))));
+          h('p', { class: 'rb-vergleich-haupt' }, 'Das reicht für ', h('span', { class: 'rb-vergleich-zahl' }, `ca.${NB}`, km.el, `${NB}km`),
+            h('span', { class: 'rb-sr', text: `ca.${NB}${zahl(k.km)}${NB}km` }), ' im E-Auto.'),
+          h('p', { class: 'rb-annahme', text: `${erde ? 'Weiter als einmal um die Erde. ' : ''}${annahme}` })))));
   return {
     el,
-    ansage: `${k.pvText} kWh Sonnenstrom hat Ihre Anlage ${jahr} erzeugt. ${vj ? `${vj.text} ` : ''}Das reicht für ca. ${zahl(k.km)} km im E-Auto, `
-      + `Annahme ${AUTO_KWH_JE_100KM} kWh je 100 km.${erde ? ' Weiter als einmal um die Erde.' : ''}`,
+    ansage: `${k.pvText}${NB}kWh Sonnenstrom hat Ihre Anlage ${jahr} erzeugt. ${vj ? `${vj.text} ` : ''}Das reicht für ca.${NB}${zahl(k.km)}${NB}km im E-Auto. `
+      + `${annahme}${erde ? ' Weiter als einmal um die Erde.' : ''}`,
     start() { passeEin(zeile, RING_ZAHL); z.start(350); km.start(1000); },
     anpassen() { passeEin(zeile, RING_ZAHL); },
   };
@@ -873,15 +846,15 @@ function folieTag(ctx, meta) {
   const datum = `${wochentag(t.datum)}, ${datumLang(t.datum, { jahr: false })}`;
   const el = folie('tag', meta,
     h('div', { class: 'rb-inhalt' },
-      h('h2', { ...ein(0, 'rb-ueber rb-ueber--mitte'), text: 'Ihr stärkster Tag' }),
+      h('h2', { ...ein(0, 'rb-ueber'), text: 'Ihr stärkster Tag' }),
       ringPlatz([zeile, h('span', { ...ein(3, 'rb-ring-einheit'), text: 'kWh' })]),
       h('div', { class: 'rb-fuss' },
         h('p', { ...ein(4, 'rb-datum'), text: datum }),
-        h('p', { ...ein(5, 'rb-unter') }, h('span', { class: 'rb-sr', text: `${zahl(t.pv_kwh, 1)} kWh ` }), 'an einem einzigen Tag.'),
+        h('p', { ...ein(5, 'rb-unter') }, h('span', { class: 'rb-sr', text: `${zahl(t.pv_kwh, 1)}${NB}kWh ` }), 'an einem einzigen Tag.'),
         faktorText ? h('p', { ...ein(6, 'rb-zusatz'), text: faktorText }) : null)));
   return {
     el,
-    ansage: `Ihr stärkster Tag: ${datum} mit ${zahl(t.pv_kwh, 1)} kWh. ${faktorText}`,
+    ansage: `Ihr stärkster Tag: ${datum} mit ${zahl(t.pv_kwh, 1)}${NB}kWh. ${faktorText}`,
     start() { passeEin(zeile, RING_ZAHL); z.start(300); },
     anpassen() { passeEin(zeile, RING_ZAHL); },
   };
@@ -902,7 +875,7 @@ function folieMonat(ctx, meta) {
           hat ? h('span', { class: 'rb-saeule-balken' }) : null,
           i === bi ? h('span', { class: 'rb-saeule-wert', text: zahl(wert) }) : null),
         h('span', { class: 'rb-saeule-name', 'aria-hidden': 'true', text: MONATSKUERZEL[i] }),
-        h('span', { class: 'rb-sr', text: `${monatName(i + 1)}: ${hat ? `${zahl(wert)} kWh` : 'keine Daten'}` }));
+        h('span', { class: 'rb-sr', text: `${monatName(i + 1)}: ${hat ? `${zahl(wert)}${NB}kWh` : 'keine Daten'}` }));
     }));
   const name = bm ? monatName(bi + 1) : '';
   const held = h('p', { ...ein(1, 'rb-held rb-held--wort'), text: name });
@@ -910,18 +883,18 @@ function folieMonat(ctx, meta) {
     h('div', { class: 'rb-inhalt' },
       h('h2', { ...ein(0, 'rb-ueber'), text: 'Ihr Sonnenmonat' }),
       held,
-      h('p', { ...ein(2, 'rb-unter') }, h('span', { class: 'rb-wert', text: `${zahl(bm.pv_kwh)} kWh` }),
-        anteil ? ` – ${anteil} % Ihres Jahresertrags.` : '.'),
+      h('p', { ...ein(2, 'rb-unter') }, h('span', { class: 'rb-wert', text: `${zahl(bm.pv_kwh)}${NB}kWh` }),
+        anteil ? ` – ${anteil}${NB}% Ihres Jahresertrags.` : '.'),
       h('div', ein(3, 'rb-diagramm'), liste, h('p', { class: 'rb-diagramm-notiz', 'aria-hidden': 'true', text: 'kWh je Monat' }))));
   return {
     el,
-    ansage: `Ihr Sonnenmonat: ${name} mit ${zahl(bm.pv_kwh)} kWh${anteil ? `, ${anteil} % Ihres Jahresertrags` : ''}.`,
+    ansage: `Ihr Sonnenmonat: ${name} mit ${zahl(bm.pv_kwh)}${NB}kWh${anteil ? `, ${anteil}${NB}% Ihres Jahresertrags` : ''}.`,
     start() { passeEin(held); },
     anpassen() { passeEin(held); },
   };
 }
 
-/** Präziser Ring für einen Anteil (0–100): Skala mit 100 Teilstrichen, Lichtbogen, Kopf mit Glühen. */
+/** Präziser Ring für einen Anteil (0–100): Skala mit 100 Teilstrichen, feiner Bogen, Kopf als Lichtpunkt (ohne Glühen). */
 function messring(wert) {
   const v = klemme(wert, 0, 100).toFixed(2);
   const skala = Array.from({ length: 100 }, (_, i) => {
@@ -932,11 +905,9 @@ function messring(wert) {
     s('g', { class: 'rb-mess-skala' }, ...skala),
     s('g', { transform: 'rotate(-90)' },
       s('circle', { class: 'rb-mess-spur', r: 78, pathLength: 100 }),
-      s('circle', { class: 'rb-mess-hof', r: 78, pathLength: 100 }),
       s('circle', { class: 'rb-mess-bogen', r: 78, pathLength: 100 })),
     s('g', { class: 'rb-mess-kopf' },
-      s('circle', { class: 'rb-mess-kopf-hof', cx: 0, cy: -78, r: 6 }),
-      s('circle', { class: 'rb-mess-kopf-punkt', cx: 0, cy: -78, r: 2.1 })));
+      s('circle', { class: 'rb-mess-kopf-punkt', cx: 0, cy: -78, r: 2.4 })));
 }
 
 function folieAutarkie(ctx, meta) {
@@ -947,38 +918,40 @@ function folieAutarkie(ctx, meta) {
   const at = d.autarkster_tag;
   const el = folie('autarkie', meta,
     h('div', { class: 'rb-inhalt' },
-      h('h2', { ...ein(0, 'rb-ueber rb-ueber--mitte'), text: 'Selbst versorgt' }),
+      h('h2', { ...ein(0, 'rb-ueber'), text: 'Selbst versorgt' }),
       ringPlatz([h('span', { ...ein(2, 'rb-ring-zeile') }, z.el, h('span', { class: 'rb-ring-prozent', text: '%' }))],
         h('div', { class: 'rb-messring-halter' }, messring(autarkie))),
       h('div', { class: 'rb-fuss' },
-        h('p', { ...ein(3, 'rb-unter') }, h('span', { class: 'rb-sr', text: `${zahl(autarkie, 0)} % ` }), 'Ihres Strombedarfs hat die Sonne gedeckt.'),
+        h('p', { ...ein(3, 'rb-unter') }, h('span', { class: 'rb-sr', text: `${zahl(autarkie, 0)}${NB}% ` }), 'Ihres Strombedarfs hat die Sonne gedeckt.'),
         ev !== null ? h('div', ein(5, 'rb-anteil'),
           h('p', { class: 'rb-anteil-titel', 'aria-hidden': 'true', text: 'Ihr Sonnenstrom' }),
           h('div', { class: 'rb-anteil-balken', 'aria-hidden': 'true' },
             h('span', { class: 'rb-anteil-selbst', style: `--w:${(ev / 100).toFixed(3)}` }),
             h('span', { class: 'rb-anteil-netz' })),
           h('p', { class: 'rb-anteil-text' },
-            h('span', { class: 'rb-anteil-eintrag rb-anteil-eintrag--selbst' }, h('span', { class: 'rb-wert', text: `${zahl(ev, 0)} %` }), ' selbst genutzt'),
-            h('span', { class: 'rb-anteil-eintrag rb-anteil-eintrag--netz' }, h('span', { class: 'rb-wert', text: `${zahl(100 - ev, 0)} %` }), ' ins Netz')),
-          h('p', { class: 'rb-sr', text: `${zahl(ev, 0)} % Ihres Sonnenstroms haben Sie selbst genutzt, ${zahl(100 - ev, 0)} % gingen ins Netz.` })) : null,
+            h('span', { class: 'rb-anteil-eintrag rb-anteil-eintrag--selbst' }, h('span', { class: 'rb-wert', text: `${zahl(ev, 0)}${NB}%` }), ' selbst genutzt'),
+            h('span', { class: 'rb-anteil-eintrag rb-anteil-eintrag--netz' }, h('span', { class: 'rb-wert', text: `${zahl(100 - ev, 0)}${NB}%` }), ' ins Netz')),
+          h('p', { class: 'rb-sr', text: `${zahl(ev, 0)}${NB}% Ihres Sonnenstroms haben Sie selbst genutzt, ${zahl(100 - ev, 0)}${NB}% gingen ins Netz.` })) : null,
         at && istZahl(at.autarkie_prozent) && at.autarkie_prozent >= 90
-          ? h('p', { ...ein(6, 'rb-chip'), text: `Unabhängigster Tag: ${datumLang(at.datum, { jahr: false })} mit ${zahl(at.autarkie_prozent, 0)} %` })
+          ? h('p', { ...ein(6, 'rb-chip'), text: `Unabhängigster Tag: ${datumLang(at.datum, { jahr: false })} mit ${zahl(at.autarkie_prozent, 0)}${NB}%` })
           : null)));
   return {
     el,
-    ansage: `${zahl(autarkie, 0)} % Ihres Strombedarfs hat die Sonne gedeckt.${ev !== null ? ` ${zahl(ev, 0)} % Ihres Sonnenstroms haben Sie selbst genutzt.` : ''}`,
+    ansage: `${zahl(autarkie, 0)}${NB}% Ihres Strombedarfs hat die Sonne gedeckt.${ev !== null ? ` ${zahl(ev, 0)}${NB}% Ihres Sonnenstroms haben Sie selbst genutzt.` : ''}`,
     start() { z.start(250); },
   };
 }
 
+/** Vorteil: mehrere geschätzte Beträge auf einer Folie – daher einmal „Geschätzt“ statt „ca.“ vor jeder Zahl. */
 function folieVorteil(ctx, meta) {
   const { k, jahr } = ctx;
   const z = zaehler(k.vorteil, (x) => zahl(x, 0), { dauer: 1800 });
-  const held = h('p', ein(1, 'rb-held'), h('span', { class: 'rb-ca', text: 'ca.' }), z.el, h('span', { class: 'rb-einheit', text: '€' }));
+  const held = h('p', ein(1, 'rb-held'), z.el, h('span', { class: 'rb-einheit', text: '€' }));
   const proTag = k.tage ? k.vorteil / k.tage : null;
-  const hinweis = mitCo2Zeichen(k.annahmen.hinweis) || 'Geschätzt aus Eigenverbrauch und Einspeisung.';
+  const hinweis = ohneCo2Teil(mitCo2Zeichen(k.annahmen.hinweis)) || 'Geschätzt aus Eigenverbrauch und Einspeisung.';
   const t = k.teile;
-  const cent = (eur) => `${zahl(eur * 100, 0)} ct`;
+  const cent = (eur) => `${zahl(eur * 100, 0)}${NB}ct`;
+  const euroGanz = (eur) => `${zahl(eur, 0)}${NB}€`;
   const teile = t ? h('div', ein(3, 'rb-teile'),
     h('div', { class: 'rb-teile-balken', 'aria-hidden': 'true' },
       h('span', { class: 'rb-teil rb-teil--selbst', style: `--a:${t.selbst.toFixed(1)}` }),
@@ -986,29 +959,30 @@ function folieVorteil(ctx, meta) {
     h('ul', { class: 'rb-teile-liste' },
       h('li', { class: 'rb-teil-zeile rb-teil-zeile--selbst' },
         h('span', { class: 'rb-teil-name', text: 'Weniger Strom gekauft' }),
-        h('span', { class: 'rb-teil-wert', text: `ca. ${zahl(t.selbst, 0)} €` }),
+        h('span', { class: 'rb-teil-wert', text: euroGanz(t.selbst) }),
         h('span', { class: 'rb-teil-notiz', text: `selbst genutzt, je kWh ${cent(t.bezug)}` })),
       h('li', { class: 'rb-teil-zeile rb-teil-zeile--netz' },
         h('span', { class: 'rb-teil-name', text: 'Einspeisevergütung' }),
-        h('span', { class: 'rb-teil-wert', text: `ca. ${zahl(t.netz, 0)} €` }),
+        h('span', { class: 'rb-teil-wert', text: euroGanz(t.netz) }),
         h('span', { class: 'rb-teil-notiz', text: `ins Netz, je kWh ${cent(t.verguetung)}` })))) : null;
+  const unter = proTag ? `Geschätzt – das sind ${euro(proTag)} an jedem Tag.` : 'Geschätzt aus Eigenverbrauch und Einspeisung.';
   const el = folie('vorteil', meta,
     h('div', { class: 'rb-inhalt' },
       h('h2', { ...ein(0, 'rb-ueber'), text: `Ihr Vorteil ${jahr}` }),
       held,
-      h('p', { ...ein(2, 'rb-unter') }, h('span', { class: 'rb-sr', text: `Ca. ${zahl(k.vorteil, 0)} €. ` }),
-        proTag ? `Geschätzt – das sind ca. ${euro(proTag)} an jedem Tag.` : 'Geschätzt aus Eigenverbrauch und Einspeisung.'),
+      h('p', { ...ein(2, 'rb-unter') }, h('span', { class: 'rb-sr', text: `${euroGanz(k.vorteil)}. ` }), h('span', { class: 'rb-unter-text', text: unter })),
       teile,
       h('p', { ...ein(4, 'rb-annahme'), text: hinweis })));
-  const teileText = t ? ` Davon ca. ${zahl(t.selbst, 0)} € durch weniger gekauften Strom und ca. ${zahl(t.netz, 0)} € Einspeisevergütung.` : '';
+  const teileText = t ? ` Davon ${euroGanz(t.selbst)} durch weniger gekauften Strom und ${euroGanz(t.netz)} Einspeisevergütung.` : '';
   return {
     el,
-    ansage: `Ihr geschätzter Vorteil ${jahr}: ca. ${zahl(k.vorteil, 0)} €.${proTag ? ` Das sind ca. ${euro(proTag)} an jedem Tag.` : ''}${teileText} ${hinweis}`,
+    ansage: `Ihr geschätzter Vorteil ${jahr}: ${euroGanz(k.vorteil)}.${proTag ? ` Das sind ${euro(proTag)} an jedem Tag.` : ''}${teileText} ${hinweis}`,
     start() { passeEin(held); z.start(450); },
     anpassen() { passeEin(held); },
   };
 }
 
+/** Klima: eingespartes CO₂ als ruhige Punktmatrix – jeder Punkt gleich groß, jeder dieselbe runde Menge. */
 function folieCo2(ctx, meta) {
   const { k, jahr } = ctx;
   const tonnen = k.co2Tonnen;
@@ -1018,38 +992,36 @@ function folieCo2(ctx, meta) {
   const a = k.annahmen;
   const quelle = [
     istZahl(a.co2_kg_kwh) && a.co2_kg_kwh > 0 ? `Geschätzt mit ${co2Faktor(a.co2_kg_kwh)} CO₂ je kWh Netzstrom.` : 'Geschätzt.',
-    a.co2_quelle ? `Quelle: ${a.co2_quelle}` : '',
+    a.co2_quelle ? `Quelle: ${String(a.co2_quelle).replace(/\.?$/, '.')}` : '',
   ].filter(Boolean).join(' ');
   const menge = punktMenge(k.co2);
   const anzahl = Math.max(1, Math.round(k.co2 / menge));
-  const punkte = lichtpunkte(anzahl, ctx.reduziert);
-  const legende = `Jeder Lichtpunkt steht für ${zahl(menge)} kg CO₂.`;
+  const legende = `Jeder Punkt steht für ${mengeText(menge)} CO₂.`;
   const el = folie('co2', meta,
     h('div', { class: 'rb-inhalt' },
       h('h2', { ...ein(0, 'rb-ueber'), text: 'Gut fürs Klima' }),
       held,
       h('p', { ...ein(2, 'rb-unter') }, h('span', { class: 'rb-sr', text: `${tonnen ? `${zahl(wert, 1)} Tonnen` : `${zahl(wert, 0)} Kilogramm`} ` }),
         'CO', h('sub', { text: '2' }), ` hat Ihr Sonnenstrom ${jahr} eingespart.`),
-      h('p', { ...ein(3, 'rb-annahme'), text: quelle }),
-      h('div', { class: 'rb-partikel-feld', 'aria-hidden': 'true' }, punkte.leinwand),
-      h('p', { ...ein(5, 'rb-partikel-legende'), text: legende })));
-  let weg = null;
+      punktMatrix(anzahl),
+      h('p', { ...ein(3, 'rb-matrix-legende'), text: legende }),
+      h('p', { ...ein(4, 'rb-annahme'), text: quelle })));
   return {
     el,
-    ansage: `Ca. ${zahl(wert, tonnen ? 1 : 0)} ${tonnen ? 'Tonnen' : 'Kilogramm'} CO2 hat Ihr Sonnenstrom ${jahr} eingespart. ${quelle} ${legende}`,
-    start() { passeEin(held); z.start(300); punkte.mass(); weg = ctx.buehne.laufe(punkte.bild); },
-    stopp() { weg?.(); weg = null; },
-    anpassen() { passeEin(held); punkte.mass(); if (ctx.reduziert) punkte.bild(performance.now(), 0); },
+    ansage: `Ca. ${zahl(wert, tonnen ? 1 : 0)} ${tonnen ? 'Tonnen' : 'Kilogramm'} CO2 hat Ihr Sonnenstrom ${jahr} eingespart. ${legende} ${quelle}`,
+    start() { passeEin(held); z.start(300); },
+    anpassen() { passeEin(held); },
   };
 }
 
 function folieDanke(ctx, meta) {
   const { k, jahr, kontakt, story } = ctx;
-  const ca = (text) => [h('span', { class: 'rb-ca-klein', text: 'ca.' }), ` ${text}`];
+  const ca = (text) => [h('span', { class: 'rb-ca-klein', text: 'ca.' }), `${NB}${text}`];
+  // „geschätzt“ steht beim Vorteil im Namen, daher dort ohne „ca.“; das CO₂ ist ein einzelner Schätzwert
   const kacheln = [
-    ['Sonnenstrom', [`${k.pvText} kWh`]],
-    k.hatVerbrauch ? ['Selbst versorgt', [`${zahl(k.autarkie, 0)} %`]] : null,
-    k.vorteil ? ['Vorteil, geschätzt', ca(`${zahl(k.vorteil, 0)} €`)] : null,
+    ['Sonnenstrom', [`${k.pvText}${NB}kWh`]],
+    k.hatVerbrauch ? ['Selbst versorgt', [`${zahl(k.autarkie, 0)}${NB}%`]] : null,
+    k.vorteil ? ['Vorteil, geschätzt', [`${zahl(k.vorteil, 0)}${NB}€`]] : null,
     k.co2 ? ['CO₂ eingespart', ca(k.co2Text)] : k.besterMonat ? ['Sonnenmonat', [monatName(k.besterMonatIndex + 1)]] : null,
   ].filter(Boolean);
   const status = h('p', { class: 'rb-teilen-status', role: 'status' });
@@ -1061,7 +1033,7 @@ function folieDanke(ctx, meta) {
   siegel.classList.add('rb-ring-platz--siegel');
   const el = folie('danke', meta,
     h('div', { class: 'rb-inhalt' },
-      h('p', { ...ein(0, 'rb-ueber rb-ueber--mitte'), text: `Ihr Solarjahr ${jahr}` }),
+      h('p', { ...ein(0, 'rb-ueber'), text: `Ihr Solarjahr ${jahr}` }),
       siegel,
       h('h2', { ...ein(1, 'rb-danke-titel'), text: 'Danke für Ihr Vertrauen.' }),
       h('p', { ...ein(2, 'rb-danke-gruss') },
@@ -1140,8 +1112,11 @@ class Story {
     this.balken = h('div', { class: 'rb-fortschritt', 'aria-hidden': 'true' });
     this.knopfPause = h('button', { type: 'button', class: 'rb-rund rb-pause', onclick: () => this.umschaltenAuto() });
     this.knopfZu = h('button', { type: 'button', class: 'rb-rund', 'aria-label': 'Rückblick schließen', title: 'Schließen', onclick: () => this.schliessen() }, ikon('zu'));
-    this.zoneZurueck = h('button', { type: 'button', class: 'rb-zone rb-zone--zurueck', 'aria-label': 'Vorherige Folie', onclick: () => this.tippZone(-1) });
-    this.zoneWeiter = h('button', { type: 'button', class: 'rb-zone rb-zone--weiter', 'aria-label': 'Nächste Folie', onclick: () => this.tippZone(1) });
+    // Tippzonen: Mit der Tastatur zeigt eine schlanke Lichtkante am Rand samt Pfeilmarke den Fokus (CSS),
+    // statt die halbe Folie zu umrahmen; mit feinem Zeiger erscheint die Marke beim Überfahren.
+    const marke = () => h('span', { class: 'rb-zone-marke', 'aria-hidden': 'true' }, ikon('weiter'));
+    this.zoneZurueck = h('button', { type: 'button', class: 'rb-zone rb-zone--zurueck', 'aria-label': 'Vorherige Folie', onclick: () => this.tippZone(-1) }, marke());
+    this.zoneWeiter = h('button', { type: 'button', class: 'rb-zone rb-zone--weiter', 'aria-label': 'Nächste Folie', onclick: () => this.tippZone(1) }, marke());
     this.ebene = h('div', { class: 'rb-folien' });
     this.rahmen = h('div', { class: 'rb-rahmen ist-laden' },
       this.buehne.el,
@@ -1255,7 +1230,7 @@ class Story {
     this.ctx = { d: daten, k, anlage: this.anlage, jahr: this.jahr, kontakt: this.kontakt, reduziert: this.reduziert, story: this, buehne: this.buehne };
     this.teilbild = null;
     this.zeigeStatus(null);
-    this.buehne.daten(k.sj, k.besterTagKurz.toLocaleUpperCase('de-AT'));
+    this.buehne.daten(k.sj, k.besterTagKurz);
     this.folien = folienFuer(this.ctx);
     this.rahmen.classList.remove('ist-laden');
     this.zoneZurueck.hidden = false;
@@ -1645,7 +1620,7 @@ async function zeichneTeilbild(ctx) {
     ebene.width = D;
     ebene.height = D;
     const eg = ebene.getContext('2d');
-    const zustand = { hervor: 1, dimmen: 0, marke: k.besterTagKurz.toLocaleUpperCase('de-AT') };
+    const zustand = { hervor: 1, dimmen: 0, marke: k.besterTagKurz, versal: true };
     eg.translate(D / 2, D / 2);
     zeichneSonnenjahr(eg, k.sj, D, zustand);
     leuchten(ebene);
@@ -1666,7 +1641,7 @@ async function zeichneTeilbild(ctx) {
   // Kennzahlen: drei Spalten mit Haarlinien
   const zahlen = [
     k.hatVerbrauch ? { wert: `${zahl(k.autarkie, 0)} %`, name: 'SELBST VERSORGT' } : null,
-    k.vorteil ? { ca: true, wert: `${zahl(k.vorteil, 0)} €`, name: 'VORTEIL, GESCHÄTZT' } : null,
+    k.vorteil ? { wert: `${zahl(k.vorteil, 0)}${NB}€`, name: 'VORTEIL, GESCHÄTZT' } : null,   // „geschätzt“ im Namen statt „ca.“
     k.co2 ? { ca: true, wert: k.co2Text, name: 'CO₂ EINGESPART' }
       : { ca: true, wert: `${zahl(k.km)} km`, name: 'IM E-AUTO' },
   ].filter(Boolean);
@@ -1697,7 +1672,7 @@ async function zeichneTeilbild(ctx) {
 
   // Fußnote mit Annahmen (ehrlich, auch im geteilten Bild)
   const a = k.annahmen;
-  const hinweis = mitCo2Zeichen(a.hinweis).trim();
+  const hinweis = ohneBeispielZusatz(mitCo2Zeichen(a.hinweis));
   const notiz = [`${k.zeitraum}.`, /geschätzt/i.test(hinweis) ? '' : 'Werte mit „ca.“ sind geschätzt.', hinweis,
     k.co2 && istZahl(a.co2_kg_kwh) && !/CO₂/.test(hinweis) ? `CO₂: ${co2Faktor(a.co2_kg_kwh)} je kWh${a.co2_quelle ? ` (${a.co2_quelle})` : ''}.` : '',
     !k.co2 ? `E-Auto: ${AUTO_KWH_JE_100KM} kWh je 100 km.` : ''].filter(Boolean).join(' ');

@@ -39,9 +39,11 @@ Benutzernamen oder Messwerte. Huawei-Zugangsdaten stehen nur in der Server-Umgeb
 - **FIX PV intern:** Zugänge mit `"anlagen": ["*"]` sehen alle Anlagen aller Kunden.
 - **E-Mail an FIX PV** (Link in der App): übergibt Anlagenname und -ID an das Mailprogramm des
   Kunden, die Speicher-Beratung zusätzlich die geschätzten Speicherwerte. Der Kunde löst das selbst aus.
-- **Teilen** (Rekord, Abzeichen, Bild „Mein Solarjahr“): nur auf Knopfdruck, über das Teilen-Menü
+- **Teilen** (Rekord, Meilenstein, Bild „Mein Solarjahr“): nur auf Knopfdruck, über das Teilen-Menü
   des Geräts oder als Bilddatei. Inhalt: Kennzahlen, Annahmen, Logo und Webadresse von FIX PV; kein
-  Anlagenname, kein Ort, keine Anlagen-ID (Test: `tests/test_sicherheit_wow.py`).
+  Anlagenname, kein Ort, keine Anlagen-ID (Test: `tests/test_sicherheit_wow.py`). Das Jahresbild zeigt
+  zusätzlich den Ring der Tageserträge, das Datum des besten Tages und den Zeitraum; im ersten Jahr
+  beginnt der Zeitraum mit dem Tag der Inbetriebnahme.
 - **Nachbarstrom-Seite** (`NACHBARSTROM_URL`, nur https): Link in einem Tipp. Beim Öffnen sieht diese
   Seite die IP-Adresse; die App gibt keine Daten mit (kein Referrer, keine Parameter).
 

@@ -159,7 +159,7 @@ export async function oeffneRueckblick({ anlage, jahr, holeJson /* async (pfad) 
  "co2_heute_kg":3.1,"co2_jahr_kg":2210.0,
  "rekord_tag":{"datum":"2026-06-21","pv_kwh":71.3,"verbrauch_kwh":24.1,"netz_bezug_kwh":0.4,"einspeisung_kwh":49.0,"eigenverbrauch_kwh":22.3,"autarkie_prozent":98.3,"eigenverbrauch_prozent":31.3},
  "heute_ist_rekord":false,"serie_tage":4,
- "abzeichen":[{"id":"erste_mwh","titel":"Erste Megawattstunde","text":"1.000 kWh Sonnenstrom erzeugt.","icon":"blitz","erreicht":true,"erreicht_am":"2025-07-02","fortschritt":1.0},
+ "abzeichen":[{"id":"erste_mwh","titel":"Erste Megawattstunde","text":"1 000 kWh Sonnenstrom erzeugt.","icon":"blitz","erreicht":true,"erreicht_am":"2025-07-02","fortschritt":1.0},
               {"id":"serie_7","titel":"7-Tage-Serie","text":"7 Tage in Folge mindestens 50 % selbst versorgt.","icon":"flamme","erreicht":false,"erreicht_am":null,"fortschritt":0.57}],
  "tipps":[{"id":"jetzt_verbrauchen","art":"jetzt_verbrauchen","titel":"Überschuss jetzt nutzen","text":"Derzeit werden 3,1 kW ins Netz eingespeist. Ein guter Zeitpunkt für Waschmaschine, Geschirrspüler oder Trockner.","link":null,"link_text":null}],
  "speicher_potenzial":null,
@@ -204,8 +204,8 @@ merkt sich gesehene Meilensteine je ID). Titel ohne Prozentzahl, das genaue Krit
 
 | ID | Icon | bisher | jetzt | Text (Beispiel 10 kWp) |
 |---|---|---|---|---|
-| `erste_mwh` | blitz | Erste Megawattstunde | Erste Megawattstunde | 1.000 kWh Sonnenstrom erzeugt. |
-| `zehn_mwh` | stern | Zehn Megawattstunden | Zehn Megawattstunden | 10.000 kWh Sonnenstrom erzeugt. |
+| `erste_mwh` | blitz | Erste Megawattstunde | Erste Megawattstunde | 1 000 kWh Sonnenstrom erzeugt. |
+| `zehn_mwh` | stern | Zehn Megawattstunden | Zehn Megawattstunden | 10 000 kWh Sonnenstrom erzeugt. |
 | `sonnenkoenig` | krone | Sonnenkönig | Spitzentag | An einem Tag mindestens 50 kWh erzeugt (5 kWh je kWp). |
 | `winterheld` | schneeflocke | Winterheld | Starker Wintertag | An einem Tag im Dezember oder Jänner mindestens 20 kWh erzeugt (2 kWh je kWp). |
 | `autarkie_tag` | haus | Selbstversorger-Tag | Autarker Tag | An einem Tag mindestens 90 % selbst versorgt. |
@@ -218,3 +218,13 @@ bzw. „geschätzt“ (geprüft in `tests/test_einblicke.py`). Tipp-Titel „Son
 nutzen“, „Sonnenstrom vom Tag“ → „Speicher versorgt das Haus“; „gerade gehen … ins Netz“ → „derzeit werden …
 ins Netz eingespeist“. Der Hinweis schreibt „CO₂“ (U+2082) statt „CO2“. Leerzeichen vor Einheiten bleiben
 normale Leerzeichen, die App macht daraus geschützte (`fest()` in einblicke.js).
+
+**Feinschliff (VERTRAG-DESIGN.md, Punkte 5 und 8):**
+- Zahlen in allen Texten vom Server wie `Intl.NumberFormat('de-AT')` in der App: Tausender mit geschütztem
+  Leerzeichen U+00A0 („1 550“, „10 000 kWh“, auch in der JSON-Antwort als Zeichen U+00A0), Dezimalkomma („10 136,5“), gerundet wie
+  Intl (kürzeste Dezimaldarstellung, …5 vom Nullpunkt weg: 96,5 % → „97 %“). `_zahl()`/`_kurz()` in
+  `energie/einblicke.py`, gegen Node-Intl abgeglichen und in `tests/test_einblicke.py` festgehalten.
+- Speicher-Tipp: „geschätzt“ einmal für beide Ergebnisse, „ca.“ nur vor der vorgeschlagenen Größe
+  („Mit einem Speicher von ca. 7 kWh könnten Sie pro Jahr geschätzt 1 460 kWh mehr Sonnenstrom selbst
+  nutzen und 321 € sparen.“).
+- Demo-Meldungen schreiben das Datum wie die App über dem Text („Am 5. Juni“, „Am 4. Jänner“), nicht „05.06.“.

@@ -6,6 +6,7 @@ Fehlerfälle und den Huawei-Betrieb eine einfache Datenquelle mit Huawei-artigen
 """
 import json
 import re
+import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from http.cookies import SimpleCookie
@@ -280,6 +281,34 @@ def test_alle_endpunkte_liefern_das_vertragsschema(demo):
     vertrag.felder(kontakt, vertrag.KONTAKT, "kontakt")
     assert kontakt == config.KONTAKT
     vertrag.felder(demo.get("/api/ich").json(), vertrag.ICH, "ich")
+
+
+MONATE_DE_AT = ("Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+                "November", "Dezember")
+
+
+@pytest.mark.parametrize("zeit", [JETZT, datetime(2026, 12, 15, 13, 30, tzinfo=WIEN),
+                                  datetime(2027, 1, 30, 9, 0, tzinfo=WIEN)])
+def test_meldungstexte_der_demo_sachlich_und_mit_datum_wie_in_der_app(feste_zeit, starten, zeit):
+    """Demo-Meldungen (VERTRAG-DESIGN.md, Sprache und Feinschliff 8): Sie-Form, sachlich, ohne Ausrufezeichen
+    und Emojis. Datum und Uhrzeit im Text so, wie die App sie über dem Text zeigt („5. Juni, 14:20“): Tag ohne
+    führende Null, Monat als Wort (de-AT „Jänner“), also keine Zahl mit Punkt wie „05.06.“."""
+    feste_zeit(zeit)
+    client = starten(DemoDatenquelle())
+    anmelden(client)
+    for anlage_id in ("demo-1", "demo-2"):
+        meldungen = client.get(f"/api/anlagen/{anlage_id}/meldungen").json()
+        vertrag.meldungen(meldungen)
+        for meldung in meldungen:
+            for text in (meldung["titel"], meldung["text"]):
+                assert text == text.strip() and "!" not in text, text
+                assert not any(unicodedata.category(z) in ("So", "Sk") for z in text), f"Symbol oder Emoji: {text!r}"
+                assert not re.search(r"\b(du|dich|dir|dein\w*|euch|euer\w*)\b", text, re.IGNORECASE), text
+                assert not re.search(r"\d\.\d", text), f"Zahl oder Datum nicht wie in der App: {text!r}"
+        verbindung = next(m for m in meldungen if "-verbindung-" in m["id"])
+        beginn = datetime.fromisoformat(verbindung["zeit"]).astimezone(WIEN)
+        assert verbindung["text"].startswith(
+            f"Am {beginn.day}. {MONATE_DE_AT[beginn.month - 1]} war die Anlage von {beginn:%H:%M} bis "), verbindung
 
 
 @pytest.mark.parametrize("endpunkt", ANLAGEN_ENDPUNKTE)

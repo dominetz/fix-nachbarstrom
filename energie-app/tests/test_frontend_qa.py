@@ -168,6 +168,23 @@ def test_abmelden_ohne_hinweis_und_ohne_reste(ergebnis):
     assert not a["story"] and a["inert"] == [], a
 
 
+def test_abmelden_und_abgelaufene_sitzung_raeumen_die_merker_auf(ergebnis):
+    """Gemeinsam genutztes Gerät: Abmelden und abgelaufene Sitzung löschen die eigenen Merker („fixpv.*“:
+    gewählte Anlage, gezeigte Feier, Meilensteine, weggeklickte Tipps). Nur der einmalige iOS-Hinweis bleibt,
+    fremde Schlüssel bleiben unberührt (Kontext E)."""
+    m = ergebnis["merker"]
+    assert m["abmelden"] == ["andere.app", "fixpv.ios-hinweis"], m
+    assert m["abgelaufen"] == ["andere.app", "fixpv.ios-hinweis"], m
+
+
+def test_nach_dem_abmelden_beginnt_die_app_wieder_bei_live(ergebnis):
+    """Abmelden unter „Meldungen“ und gleich wieder anmelden (ohne Neuladen): Die Adresse verliert „#meldungen“,
+    die App startet bei „Live“ (Kontext E)."""
+    m = ergebnis["merker"]
+    assert m["adresse_nach_abmelden"] == "", m
+    assert m["ansicht_nach_anmelden"] == "live", m
+
+
 def test_jaenner_zeigt_das_vorjahr(ergebnis):
     """15.1.2026 in Wien (Gerät in New York): Knopf, Abruf und Story gelten 2025. demo-1 ging am 23.4.2025
     in Betrieb (Zeitraum ab dann), demo-2 schon 2024 (ganzes Jahr)."""

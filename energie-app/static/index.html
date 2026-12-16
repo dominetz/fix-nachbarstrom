@@ -63,18 +63,13 @@
               <stop offset="0" stop-color="#7CDB5C" stop-opacity="0"/>
               <stop offset="1" stop-color="#9BE07F" stop-opacity=".95"/>
             </linearGradient>
-            <radialGradient id="login-glut">
-              <stop offset="0" stop-color="#7CDB5C" stop-opacity=".42"/>
-              <stop offset=".45" stop-color="#7CDB5C" stop-opacity=".12"/>
-              <stop offset="1" stop-color="#7CDB5C" stop-opacity="0"/>
-            </radialGradient>
           </defs>
           <path class="login-bahn" d="M72 172a128 128 0 0 1 256 0"/>
           <path class="login-spur" d="M72 172A128 128 0 0 1 141.9 57.9" stroke="url(#login-spur)"/>
           <path class="login-horizont" d="M0 172h400" stroke="url(#login-horizont)"/>
           <path class="login-marken" d="M72 177v5M136 177v3M200 177v5M264 177v3M328 177v5"/>
-          <circle cx="141.9" cy="57.9" r="40" fill="url(#login-glut)"/>
-          <circle class="login-sonne" cx="141.9" cy="57.9" r="3.4"/>
+          <circle class="login-sonne-ring" cx="141.9" cy="57.9" r="7.5"/>
+          <circle class="login-sonne" cx="141.9" cy="57.9" r="3.2"/>
         </svg>
         <img src="/static/icons/logo-dunkel.png" alt="FIX PV" width="600" height="172" class="login-logo">
       </div>
@@ -162,33 +157,29 @@
         <div id="tipps" class="tipps" hidden></div>
 
         <!-- Einstieg Jahresrückblick („Ihr Solarjahr“, js/rueckblick.js): Sonnenbahn des Jahres als feine Linie,
-             der Lichtpunkt steht beim heutigen Tag (app.js setzt Spur und Punkt) -->
+             der Punkt steht beim heutigen Tag (app.js setzt Spur und Punkt). Ruhend, ohne Glühen; Farben der
+             Verläufe kommen aus app.css (.sj-*-stop), damit die Karte hell und dunkel passt. -->
         <button type="button" id="solarjahr" class="solarjahr" hidden>
           <svg class="solarjahr-bild" viewBox="0 0 350 176" preserveAspectRatio="xMaxYMax meet" aria-hidden="true" focusable="false">
             <defs>
               <linearGradient id="sj-horizont" gradientUnits="userSpaceOnUse" x1="140" y1="0" x2="350" y2="0">
-                <stop offset="0" stop-color="#EEF3F0" stop-opacity="0"/>
-                <stop offset=".6" stop-color="#EEF3F0" stop-opacity=".32"/>
-                <stop offset="1" stop-color="#EEF3F0" stop-opacity=".1"/>
+                <stop class="sj-linie-stop" offset="0" stop-opacity="0"/>
+                <stop class="sj-linie-stop" offset=".6" stop-opacity=".32"/>
+                <stop class="sj-linie-stop" offset="1" stop-opacity=".1"/>
               </linearGradient>
               <linearGradient id="sj-spur" gradientUnits="userSpaceOnUse" x1="190" y1="0" x2="334" y2="0">
-                <stop offset="0" stop-color="#7CDB5C" stop-opacity=".12"/>
-                <stop offset="1" stop-color="#9BE07F" stop-opacity=".95"/>
+                <stop class="sj-spur-stop" offset="0" stop-opacity=".1"/>
+                <stop class="sj-spur-stop" offset="1" stop-opacity="1"/>
               </linearGradient>
-              <radialGradient id="sj-glut">
-                <stop offset="0" stop-color="#9BE07F" stop-opacity=".55"/>
-                <stop offset=".4" stop-color="#7CDB5C" stop-opacity=".14"/>
-                <stop offset="1" stop-color="#7CDB5C" stop-opacity="0"/>
-              </radialGradient>
             </defs>
             <path class="solarjahr-horizont" d="M140 128H350" stroke="url(#sj-horizont)"/>
             <path class="solarjahr-bahn" d="M190 128A72 72 0 0 1 334 128"/>
             <path id="solarjahr-spur" class="solarjahr-spur" d="M190 128A72 72 0 0 1 334 128" pathLength="100" stroke-dasharray="96 100" stroke="url(#sj-spur)"/>
             <path class="solarjahr-teilung" d="M190 124v8M334 124v8M211.1 77.1l-4.2-4.2M262 56v-6M312.9 77.1l4.2-4.2"/>
-            <text class="solarjahr-monat" x="190" y="149" text-anchor="middle">JÄN</text>
-            <text class="solarjahr-monat" x="334" y="149" text-anchor="middle">DEZ</text>
+            <text class="solarjahr-monat" x="190" y="151" text-anchor="middle">Jän</text>
+            <text class="solarjahr-monat" x="334" y="151" text-anchor="middle">Dez</text>
             <g id="solarjahr-sonne" class="solarjahr-sonne" transform="translate(333.4 119)">
-              <circle class="solarjahr-glut" r="30" fill="url(#sj-glut)"/>
+              <circle class="solarjahr-ring" r="7"/>
               <circle class="solarjahr-kern" r="3.2"/>
             </g>
           </svg>
@@ -206,7 +197,7 @@
             <span class="heute-kurz-pfeil" data-icon="rechts" aria-hidden="true"></span>
           </span>
           <span class="heute-kurz-werte">
-            <span class="heute-kurz-wert"><span class="heute-kurz-zahl"><strong id="live-heute-ertrag">–</strong><span class="einheit"> kWh</span></span> <span class="heute-kurz-name">erzeugt</span></span>
+            <span class="heute-kurz-wert"><span class="heute-kurz-zahl"><strong id="live-heute-ertrag">–</strong><span class="einheit"> kWh</span></span> <span class="heute-kurz-name">Erzeugt</span></span>
             <span class="heute-kurz-wert"><span class="heute-kurz-zahl"><strong id="live-heute-autarkie">–</strong><span class="einheit"> %</span></span> <span class="heute-kurz-name">Autarkie</span></span>
           </span>
         </a>
@@ -237,6 +228,10 @@
               <dt>Ertrag</dt><dd>Strom, den Ihre Anlage erzeugt hat.</dd>
               <dt>Autarkie</dt><dd>So viel Ihres Verbrauchs haben Sie mit eigenem Strom gedeckt.</dd>
               <dt>Eigenverbrauch</dt><dd>So viel Ihres Solarstroms haben Sie selbst genutzt statt eingespeist.</dd>
+              <!-- nur bei Anlagen mit Speicher (app.js) -->
+              <dt class="erklaerung-speicher" hidden>Speicher</dt>
+              <dd class="erklaerung-speicher" hidden>Was Ihr Speicher an diesem Tag unterm Strich geladen (oder abgegeben) hat.
+                Um genau diesen Wert unterscheiden sich „selbst genutzt“ und „aus eigener Anlage“.</dd>
             </dl>
           </details>
 
@@ -284,7 +279,7 @@
 
         <div id="monat-inhalt" class="laedt-rahmen">
           <section class="karte monat-summe" aria-labelledby="monat-summe-titel">
-            <h3 id="monat-summe-titel" class="kpi-label">Ertrag</h3>
+            <h3 id="monat-summe-titel" class="karte-titel">Ertrag</h3>
             <p class="held"><span id="monat-ertrag">–</span></p>
             <p id="monat-schnitt" class="unterzeile"></p>
           </section>
@@ -330,7 +325,7 @@
         <ul id="meldungen-offen" class="meldungen-liste" aria-label="Offene Meldungen"></ul>
 
         <div class="kontakt">
-          <button type="button" id="kontakt-knopf" class="knopf knopf-primaer" aria-expanded="false" aria-controls="kontakt-optionen">
+          <button type="button" id="kontakt-knopf" class="knopf knopf-zweit knopf-breit" aria-expanded="false" aria-controls="kontakt-optionen">
             <span data-icon="telefon" aria-hidden="true"></span>FIX PV kontaktieren
           </button>
           <div id="kontakt-optionen" class="kontakt-optionen" hidden>

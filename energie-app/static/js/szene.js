@@ -9,10 +9,14 @@
    nachts steht der Mond in seiner echten Phase am Himmel.
    Dunkel ist das Modell Graphit auf fast schwarzer Bühne, hell weiß und matt wie ein Architekturmodell.
 
-   Energie ist das Einzige, was leuchtet: Lichtimpulse mit Schweif laufen entlang der Leitungen am
-   Gebäude, in der Farbe ihrer Quelle (Sonne, Speicher, Netz). Breite, Helligkeit und Tempo wachsen
-   logarithmisch mit der Leistung; Leitungen ohne Fluss sind kaum zu sehen. Die Werte stehen als
-   HUD-Etiketten am Rand, mit feinen Bezugslinien zu ihrem Objekt.
+   Hell in Dämmerung und Nacht: dasselbe weiße Modell im Blaulicht (blaugrauer Himmel, Materialien zur
+   Blaustunde gemischt, Sonnenbahn gedämpft), die Fenster zart warm erleuchtet.
+
+   Energie ist das Einzige, was leuchtet: kleine Lichtpunkte mit kurzem Kometenschweif laufen entlang der
+   Leitungen am Gebäude, in der Farbe ihrer Quelle (Sonne, Speicher, Netz). Breite, Helligkeit und Tempo
+   wachsen logarithmisch mit der Leistung; Leitungen ohne Fluss sind kaum zu sehen. Sonst glüht nur der
+   kleine Sonnenpunkt. Die Werte stehen als fünf gleich große HUD-Etiketten an festen Plätzen ohne
+   Bezugslinien: die Quellen oben (Sonne, Netz), Wallbox, Haus und Speicher unten unter ihren Objekten.
 
    Technik: Modell, Himmelskörper und Linien als ein SVG (ändert sich nur bei neuen Werten bzw. jede
    Minute), Farben als CSS-Variablen (szene.css, je Hell/Dunkel), Himmelsverlauf als CSS-Hintergrund.
@@ -62,6 +66,9 @@ const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
 const punkte = (...p) => p.map(([x, y]) => `${r1(x)},${r1(y)}`).join(' ');
 const linie = (liste, zu = false) => `M${liste.map(([x, y]) => `${r1(x)} ${r1(y)}`).join('L')}${zu ? 'Z' : ''}`;
+const linear = (v) => { const k = v / 255; return k <= 0.04045 ? k / 12.92 : ((k + 0.055) / 1.055) ** 2.4; };
+/** Relative Leuchtdichte nach WCAG (0 … 1) einer Farbe [r, g, b] 0 … 255. */
+const leuchtdichte = (c) => 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]);
 const istZahl = (w) => typeof w === 'number' && Number.isFinite(w);
 const n0 = (w) => (istZahl(w) ? Math.max(0, w) : 0);
 
@@ -270,7 +277,8 @@ function einpassen(mitCarport) {
 // ======================================================================= Himmel
 // [Sonnenhöhe in Grad, oben, Mitte, Horizont]. Dunkel: Nacht fast schwarz-blau, Dämmerung tiefes
 // Indigo mit gedämpftem Bernstein am Horizont, Tag dunkler Schiefer (nie Bilderbuchblau).
-// Hell: blasser Verlauf wie hinter einem Architekturmodell, nachts kühler, in der Dämmerung pfirsichfarben.
+// Hell: blasser Verlauf wie hinter einem Architekturmodell; in Dämmerung und Nacht ein ruhiges Blaugrau
+// (Modell in der Blaustunde), am Horizont kurz ein zarter Pfirsichton.
 const HIMMEL = {
   dunkel: {
     morgen: tabelle([
@@ -304,27 +312,28 @@ const HIMMEL = {
   },
   hell: {
     morgen: tabelle([
-      [-90, '#D2D9E1', '#DCE2E8', '#E6EAEE'],
-      [-12, '#D2D9E1', '#DCE2E8', '#E6EAEE'],
-      [-6, '#D4DAE5', '#E0E3EB', '#EBE6EA'],
-      [-2, '#D9DEE8', '#E7E7EE', '#F2E5E0'],
-      [2, '#DEE4EC', '#ECEDF0', '#F5E9DF'],
-      [8, '#E1E8EE', '#EEF1F3', '#F6F1EB'],
+      [-90, '#76839A', '#8D99AE', '#A9B3C3'],
+      [-12, '#76839A', '#8D99AE', '#A9B3C3'],
+      [-6, '#7E8BA2', '#9AA4B8', '#BFBDC8'],
+      [-2, '#91A0B6', '#B2B8C8', '#DACBC6'],
+      [2, '#B8C4D2', '#D3D8E1', '#EEDDD3'],
+      [8, '#D9E1E9', '#E9EDF0', '#F5EDE6'],
       [16, '#E2E9EE', '#EDF2F4', '#F5F7F6'],
       [90, '#E1E8ED', '#ECF1F3', '#F5F7F6'],
     ]),
     abend: tabelle([
-      [-90, '#D2D9E1', '#DCE2E8', '#E6EAEE'],
-      [-12, '#D2D9E1', '#DCE2E8', '#E6EAEE'],
-      [-6, '#D5D9E4', '#E2E2EA', '#EDE4E4'],
-      [-2, '#DADDE7', '#E9E6EA', '#F3E2D7'],
-      [2, '#DFE4EB', '#EEECEC', '#F6E6D6'],
-      [8, '#E1E8EE', '#EFF1F2', '#F6EFE6'],
+      [-90, '#76839A', '#8D99AE', '#A9B3C3'],
+      [-12, '#76839A', '#8D99AE', '#A9B3C3'],
+      [-6, '#7F8AA1', '#9DA4B6', '#C6BCC0'],
+      [-2, '#93A0B4', '#B6B8C5', '#E0C9BB'],
+      [2, '#BAC4D1', '#D6D8DE', '#F1DBCB'],
+      [8, '#DAE2E9', '#EBEDEF', '#F6ECE2'],
       [16, '#E2E9EE', '#EDF2F4', '#F5F7F6'],
       [90, '#E1E8ED', '#ECF1F3', '#F5F7F6'],
     ]),
     grau: [rgb('#DADFE3'), rgb('#E3E7EA'), rgb('#ECEEEF')],
     boden: rgb('#E7EBE9'),
+    blau: rgb('#8390A6'),              // Blaustunde: Boden und Modell (szene.css) mischen nachts dorthin
   },
 };
 
@@ -470,8 +479,8 @@ const LEITUNG = { dach: 'dach', speicherLaden: 'speicher', speicherEntladen: 'sp
 
 /** Stärke 0..1 einer Leistung, logarithmisch: 0,05 kW kaum, 1 kW deutlich, ab ca. 12 kW voll. */
 const staerke = (kw) => klemme(Math.log1p(Math.max(0, kw) / 0.3) / Math.log1p(12 / 0.3));
-const tempo = (f) => 24 + 44 * f;                 // Bildeinheiten je Sekunde (ruhig)
-const abstand = (f) => 74 - 32 * f;              // Abstand der Impulse entlang der Leitung
+const tempo = (f) => 20 + 34 * f;                 // Bildeinheiten je Sekunde (ruhig)
+const abstand = (f) => 92 - 30 * f;              // Abstand der Impulse entlang der Leitung (keine Lichterkette)
 
 function hauptfarbe(mix) {
   let beste = mix[0]?.[0] || 'solar';
@@ -497,7 +506,6 @@ export class LiveSzene {
     this._sichtbar = null;           // unbekannt, bis der IntersectionObserver meldet
     this._raf = 0;
     this._letzte = 0;
-    this._zeit = 0;
     this._groesse = { b: 0, h: 0, dpr: 1 };
     this._sprites = new Map();
     this._tokens = new Map();
@@ -506,9 +514,6 @@ export class LiveSzene {
     this._stroeme = {};
     this._zaehlen = null;
     this._aktiv = false;
-    this._laedtAuto = false;
-    this._speicherTun = 0;           // +1 lädt, −1 entlädt (Schimmer im Lichtband)
-    this._soc = 0;
 
     this._mqBewegung = window.matchMedia?.('(prefers-reduced-motion: reduce)') || null;
     this._mqDunkel = window.matchMedia?.('(prefers-color-scheme: dark)') || null;
@@ -527,10 +532,10 @@ export class LiveSzene {
       this._pruefeSchleife();
     }) : null;
     if (this._io) this._io.observe(this._wurzel); else this._sichtbar = true;
-    // Größe der Szene und der Etiketten: Canvas anpassen, Bezugslinien neu führen
+    // Größe der Szene und der Uhrzeiten (Schriftgröße): Canvas anpassen, Uhrzeiten neu setzen
     this._ro = 'ResizeObserver' in window ? new ResizeObserver(() => { this._passeCanvasAn(); this._ordneHud(); }) : null;
     this._ro?.observe(this._wurzel);
-    for (const chip of Object.values(this._chips)) this._ro?.observe(chip.el);
+    for (const z of [this._zeitAuf, this._zeitUnter]) this._ro?.observe(z.el);
     document.fonts?.ready?.then(() => this._ordneHud()).catch(() => {});
     document.addEventListener('visibilitychange', this._beiSichtbarkeit);
     // Deckt ein Vollbild-Dialog (Story) die App ab, wird sie inert: dann ruht die Schleife wie außer Sicht
@@ -610,14 +615,15 @@ export class LiveSzene {
     this._ctx = this._canvas.getContext('2d');
     this._bild.append(this._himmel, this._svg, this._canvas);
 
-    // HUD: Werte-Etiketten, Uhrzeiten der Sonnenbahn, Stand-Hinweis
+    // HUD: Werte-Etiketten (feste Plätze: Quellen oben, Wallbox/Haus/Speicher unten unter ihren Objekten),
+    // Uhrzeiten der Sonnenbahn, Stand-Hinweis
     this._hud = h('div', { class: 'sz-hud', 'aria-hidden': 'true' });
     this._chips = {
-      solar: this._baueChip('solar', 'Solar', 'oben', 'sz-lage-ol'),
-      netz: this._baueChip('netz', 'Netz', 'oben', 'sz-lage-or'),
-      wallbox: this._baueChip('wallbox', 'Wallbox', 'unten', 'sz-lage-ul'),
-      haus: this._baueChip('haus', 'Haus', 'unten', 'sz-lage-um'),
-      speicher: this._baueChip('speicher', 'Speicher', 'unten', 'sz-lage-ur'),
+      solar: this._baueChip('solar', 'Solar', 'sz-lage-ol'),
+      netz: this._baueChip('netz', 'Netz', 'sz-lage-or'),
+      wallbox: this._baueChip('wallbox', 'Wallbox', 'sz-lage-ul'),
+      haus: this._baueChip('haus', 'Haus', 'sz-lage-um'),
+      speicher: this._baueChip('speicher', 'Speicher', 'sz-lage-ur'),
     };
     this._zeitAuf = this._baueZeit('auf');
     this._zeitUnter = this._baueZeit('unter');
@@ -647,7 +653,8 @@ export class LiveSzene {
     return { el, zeit };
   }
 
-  _baueChip(k, name, lage, klasse) {
+  /** Werte-Etikett: Augenbraue (Farbpunkt + Name), Zahl mit Einheit, Unterzeile (Platz immer reserviert). */
+  _baueChip(k, name, klasse) {
     const zahlEl = h('span', { class: 'sz-zahl', text: '–' });
     const einheit = h('span', { class: 'sz-einheit', text: k === 'speicher' ? '%' : 'kW' });
     const unter = h('span', { class: 'sz-chip-unter' });
@@ -655,7 +662,7 @@ export class LiveSzene {
       h('span', { class: 'sz-chip-kopf' }, h('span', { class: 'sz-marke' }), h('span', { class: 'sz-chip-name', text: name })),
       h('span', { class: 'sz-chip-wert' }, zahlEl, einheit),
       unter);
-    return { el, zahl: zahlEl, einheit, unter, lage, wert: NaN, ziel: NaN, von: NaN, text: '–' };
+    return { el, zahl: zahlEl, einheit, unter, wert: NaN, ziel: NaN, von: NaN, text: '–' };
   }
 
   // --------------------------------------------------------------------- Modell (SVG)
@@ -694,7 +701,6 @@ export class LiveSzene {
       s('linearGradient', { id: `${id}-glut`, x1: 0, y1: 0, x2: 0, y2: 1 },
         stop('0', 'st-glut-a'), stop('1', 'st-glut-b')),
       s('radialGradient', { id: `${id}-sonne` }, stop('0', 'st-sonne-a'), stop('0.35', 'st-sonne-b'), stop('1', 'st-sonne-c')),
-      s('radialGradient', { id: `${id}-mond` }, stop('0', 'st-mond-a'), stop('1', 'st-mond-b')),
       s('radialGradient', { id: `${id}-schein` }, stop('0', 'st-schein-a'), stop('1', 'st-schein-b')),
       // Himmel über dem Grat: der Mond geht hinter den Bergen auf und unter
       s('clipPath', { id: `${id}-himmel` }, s('path', { d: `M0 0H${B}${linie([...BERGE.grat].reverse()).replace('M', 'L')}Z` })),
@@ -713,7 +719,7 @@ export class LiveSzene {
     this._bahnGanz = s('path', { class: 'sz-bahn' });
     this._bahnLauf = s('path', { class: 'sz-bahn-lauf' });
     this._sonne = s('g', { class: 'sz-sonne', visibility: 'hidden' },
-      s('circle', { class: 'sz-sonne-schein', r: 17, fill: ref('sonne') }),
+      s('circle', { class: 'sz-sonne-schein', r: 13, fill: ref('sonne') }),
       s('circle', { class: 'sz-sonne-ring', r: 5.2 }),
       s('circle', { class: 'sz-sonne-kern', r: 2.5 }));
     this._mond = s('g', { class: 'sz-mond', visibility: 'hidden' });
@@ -745,7 +751,14 @@ export class LiveSzene {
     svg.append(this._baueHaus());
     if (this._mitWallbox) svg.append(this._baueWallbox());
 
-    // --- Leitungen, Knoten, Pfeile (ohne Bewegung), Bezugslinien der Etiketten
+    // Umriss des Dachs (West- und Nordkante), damit die Uhrzeiten der Sonnenbahn frei davon stehen
+    {
+      const { ue, dachZ } = HAUS;
+      this._dachKanten = [P(-ue, -ue, dachZ(-ue)), P(-ue, D + ue, dachZ(D + ue)), P(L + ue, D + ue, dachZ(D + ue))];
+      this._dachPunkte = null;
+    }
+
+    // --- Leitungen, Knoten, Pfeile (ohne Bewegung)
     this._pfade = this._bauePfade();
     const leitungen = s('g', { class: 'sz-leitungen' });
     const ruhe = new Set();
@@ -771,20 +784,6 @@ export class LiveSzene {
       s('circle', { class: 'sz-knoten-ring', r: 3.4 }), s('circle', { class: 'sz-knoten-kern', r: 1.5 }));
     leitungen.append(this._knoten);
     svg.append(leitungen);
-
-    this._ziele = this._bezugsziele();
-    this._bezug = {};
-    const bezugGruppe = s('g', { class: 'sz-bezuege' });
-    for (const k of Object.keys(this._chips)) {
-      const g = s('g', { class: `sz-bezug sz-bezug-${k}`, style: `--sz-farbe: var(--${k}, ${ERSATZ[k]})`, visibility: 'hidden' });
-      const weg = s('path', { class: 'sz-bezug-linie' });
-      const ring = s('circle', { class: 'sz-bezug-ring', r: 2.7 });
-      const punkt = s('circle', { class: 'sz-bezug-punkt', r: 1.15 });
-      g.append(weg, ring, punkt);
-      bezugGruppe.append(g);
-      this._bezug[k] = { g, weg, ring, punkt };
-    }
-    svg.append(bezugGruppe);
     this._stroeme = {};
     this._vorgelaufen = false;
     this._ordneHud();
@@ -1102,85 +1101,44 @@ export class LiveSzene {
     return linienzug(P3([dachPunkt(u, w, 0.08), dachPunkt(u, 0.2, 0.02), ...this._pfade.dachRest]));
   }
 
-  /** Punkte, auf die die Bezugslinien der Etiketten zeigen. */
-  _bezugsziele() {
-    const { P } = this._proj;
-    const f = this._feld;
-    const { L } = HAUS;
-    const ziele = {
-      // Solar: im zweiten Modul von links, oben im Feld (kurzer Weg vom Etikett links oben)
-      solar: P(...dachPunkt(f.u0 + Math.min(1.5 * (f.mb + f.fuge), (f.u1 - f.u0) * 0.3), f.w0 + (f.w1 - f.w0) * 0.72, 0.08)),
-      haus: P(5.3, -0.02, 1.45),
-      netz: [MAST.x, MAST.y],
-    };
-    // Speicher und Wallbox: Ring neben dem Lichtband bzw. am Fuß des Geräts, damit Band und LED frei bleiben
-    if (this._mitSpeicher) ziele.speicher = P(L + SPEICHER.tiefe, SPEICHER.y0 + 0.16, 1.35);
-    if (this._mitWallbox) ziele.wallbox = P((WALLBOX.x0 + WALLBOX.x1) / 2, -WALLBOX.tiefe, WALLBOX.z0 + 0.04);
-    return ziele;
-  }
-
-  // --------------------------------------------------------------------- HUD: Bezugslinien
-  /** Führt die Bezugslinien von den Etiketten (gemessen) zu ihren Objekten: senkrecht aus dem Etikett,
-      dann im 45°-Knick zum Ziel; liegt das Ziel weit seitlich, im Bogen waagrecht hinein. Rückt außerdem
-      die Uhrzeiten der Sonnenbahn so, dass sie im Bild bleiben und die Netzleitung frei lassen. */
+  // --------------------------------------------------------------------- HUD: Uhrzeiten der Sonnenbahn
+  /** Setzt die Uhrzeiten mittig unter die Enden der Sonnenbahn, aber im Bild, links der Netzleitung und
+      frei vom Dach (die Etiketten selbst stehen per CSS an festen Plätzen, ohne Bezugslinien). */
   _ordneHud() {
-    if (!this._wurzel || !this._bezug) return;
+    if (!this._wurzel) return;
     const r = this._wurzel.getBoundingClientRect();
     if (!(r.width > 0) || !(r.height > 0)) return;
     const m = Math.max(r.width / B, r.height / H);
-    const ox = r.left + (r.width - B * m) / 2;
-    const oy = r.top + (r.height - H * m) / 2;
-    const senkrecht = [];             // senkrechte Stücke der Bezugslinien: [x, y oben, y unten]
-    for (const [k, chip] of Object.entries(this._chips)) {
-      const b = this._bezug[k];
-      const ziel = this._ziele?.[k];
-      if (!b) continue;
-      if (chip.el.hidden || !ziel) { b.g.setAttribute('visibility', 'hidden'); continue; }
-      const c = chip.el.getBoundingClientRect();
-      if (!(c.width > 0)) { b.g.setAttribute('visibility', 'hidden'); continue; }
-      const links = (c.left - ox) / m;
-      const rechts = (c.right - ox) / m;
-      const y0 = ((chip.lage === 'oben' ? c.bottom : c.top) - oy) / m;
-      const x0 = klemme(ziel[0], links + 12, rechts - 12);
-      const [zx, zy] = ziel;
-      const dy = zy - y0;
-      const dx = zx - x0;
-      const sy = Math.sign(dy) || 1;
-      const sx = Math.sign(dx) || 1;
-      // oben: lange Wege senkrecht, dann waagrecht hinein (bleibt im Himmel am Rand); unten: kurzer 45°-Knick
-      const knick = chip.lage === 'oben' ? Math.abs(dx) <= 24 : Math.abs(dx) <= Math.abs(dy) - 8;
-      let d;
-      let knie;
-      if (Math.abs(dx) < 0.5) { d = linie([[x0, y0], ziel]); knie = zy; }
-      else if (knick) { knie = zy - sy * Math.abs(dx); d = linie([[x0, y0], [x0, knie], ziel]); }
-      else {
-        const bogen = Math.min(6, Math.abs(dy) / 2, Math.abs(dx) / 2);
-        knie = zy;
-        d = `M${r1(x0)} ${r1(y0)}V${r1(zy - sy * bogen)}Q${r1(x0)} ${r1(zy)} ${r1(x0 + sx * bogen)} ${r1(zy)}H${r1(zx)}`;
-      }
-      senkrecht.push([x0, Math.min(y0, knie), Math.max(y0, knie)]);
-      b.weg.setAttribute('d', d);
-      for (const el of [b.ring, b.punkt]) { el.setAttribute('cx', r1(zx)); el.setAttribute('cy', r1(zy)); }
-      b.g.setAttribute('visibility', 'visible');
+    // Dachkante (West- und Nordkante) als dichte Punktfolge, einmal je Modell
+    if (!this._dachPunkte && this._dachKanten) {
+      const [a, b, c] = this._dachKanten;
+      const zug = linienzug([a, b, c]);
+      this._dachPunkte = [];
+      for (let s0 = 0; s0 <= zug.laenge; s0 += 2) this._dachPunkte.push(zug.punkt(s0, [0, 0]).slice());
+      this._dachFirst = b[0];
     }
-    // Uhrzeiten: mittig unter dem Ende der Bahn, aber im Bild, links der Netzleitung und neben
-    // (nicht auf) einer senkrechten Bezugslinie
+    const oben = BAHN.grund + 4;
     for (const z of [this._zeitAuf, this._zeitUnter]) {
       if (z.el.hidden || !istZahl(z.x)) continue;
       const rz = z.el.getBoundingClientRect();
       const w = rz.width / m || 46;
       const hz = rz.height / m || 13;
-      const oben = BAHN.grund + 4;
       let grenze = B - 6;
       for (const [px, py] of this._freileitung || []) {
         if (py > oben - 4 && py < oben + hz + 4) grenze = Math.min(grenze, px - 6);
       }
       let links = klemme(z.x - w / 2, 6, Math.max(6, grenze - w));
-      for (const [sx, sy0, sy1] of senkrecht) {
-        if (sy1 < oben || sy0 > oben + hz || sx < links - 4 || sx > links + w + 4) continue;
-        links = sx < z.x ? sx + 5 : sx - 5 - w;
+      // Dach im Weg? Links der Firstecke nach links ausweichen, rechts davon nach rechts
+      const nachLinks = z.x < (this._dachFirst ?? B / 2);
+      for (let runde = 0; runde < 2; runde++) {
+        let stoss = null;
+        for (const [px, py] of this._dachPunkte || []) {
+          if (py < oben - 2 || py > oben + hz + 3 || px < links - 3 || px > links + w + 3) continue;
+          stoss = stoss === null ? px : nachLinks ? Math.min(stoss, px) : Math.max(stoss, px);
+        }
+        if (stoss === null) break;
+        links = klemme(nachLinks ? stoss - 3 - w : stoss + 3, 6, Math.max(6, grenze - w));
       }
-      links = klemme(links, 6, Math.max(6, grenze - w));
       z.el.setAttribute('style', `left: ${r2((links / B) * 100)}%; top: ${r2((oben / H) * 100)}%`);
     }
   }
@@ -1235,7 +1193,8 @@ export class LiveSzene {
       } else {
         this._bahnLauf.setAttribute('d', anteil >= 1 ? linie(bahn.pts) : 'M0 0');
       }
-      this._bahnGruppe.setAttribute('style', `opacity: ${r2(0.42 + 0.58 * tag)}`);
+      // nachts gedämpft: die Bahn ist dann nur noch eine leise Erinnerung an den Tag
+      this._bahnGruppe.setAttribute('style', `opacity: ${r2(0.3 + 0.7 * tag)}`);
       this._bahnGruppe.setAttribute('visibility', 'visible');
       this._setzeZeit(this._zeitAuf, bahn.x0, bahn.zeiten.aufgang);
       this._setzeZeit(this._zeitUnter, bahn.x1, bahn.zeiten.untergang);
@@ -1275,15 +1234,18 @@ export class LiveSzene {
     // --- Himmel als CSS-Verlauf: Grundverlauf, Schein am Horizont (Dämmerung), Licht um die Sonne
     const schichten = [];
     const daemmerung = stufe(-10, -1, hoehe) * (1 - stufe(3, 14, hoehe)) * (1 - wolken * 0.7);
+    let horizont = unten;              // Grund unter den Uhrzeiten (mit Dämmerungsschein), für ihre Farbe
     if (daemmerung > 0.01 && bahn) {
       const x = abend > 0.5 ? bahn.x1 : bahn.x0;
       const f = dunkel ? rgb(abend > 0.5 ? '#B4693A' : '#A0605A') : rgb(abend > 0.5 ? '#F1C29A' : '#EFC3B4');
-      schichten.push(`radial-gradient(ellipse 62% 16% at ${r1((x / B) * 100)}% ${r1((HORIZONT / H) * 100)}%, ${text(f, (dunkel ? 0.34 : 0.4) * daemmerung)} 0%, ${text(f, 0)} 100%)`);
+      const a = (dunkel ? 0.34 : 0.4) * daemmerung;
+      schichten.push(`radial-gradient(ellipse 62% 16% at ${r1((x / B) * 100)}% ${r1((HORIZONT / H) * 100)}%, ${text(f, a)} 0%, ${text(f, 0)} 100%)`);
+      horizont = mische(unten, f, a);
     }
     if (sonnenPunkt && hoehe > -1) {
       const f = dunkel ? rgb('#F2D2A0') : rgb('#FFF6E4');
-      const a = (dunkel ? 0.1 : 0.55) * stufe(-1, 4, hoehe) * (1 - wolken * 0.7);
-      schichten.push(`radial-gradient(circle at ${r1((sonnenPunkt[0] / B) * 100)}% ${r1((sonnenPunkt[1] / H) * 100)}%, ${text(f, a)} 0%, ${text(f, 0)} 26%)`);
+      const a = (dunkel ? 0.1 : 0.4) * stufe(-1, 4, hoehe) * (1 - wolken * 0.7);
+      schichten.push(`radial-gradient(circle at ${r1((sonnenPunkt[0] / B) * 100)}% ${r1((sonnenPunkt[1] / H) * 100)}%, ${text(f, a)} 0%, ${text(f, 0)} 22%)`);
     }
     const hz = r1((HORIZONT / H) * 100);
     schichten.push(`linear-gradient(180deg, ${text(oben)} 0%, ${text(mitte)} 30%, ${text(unten)} ${hz}%, ${text(unten)} 100%)`);
@@ -1298,7 +1260,12 @@ export class LiveSzene {
     const lamOst = Math.max(0, sx) * licht;
     const lamDach = Math.max(0, -sy * Math.sin(HAUS.neigung) + sz * Math.cos(HAUS.neigung)) * licht;
     const dunkelheit = 1 - stufe(-6, 3, hoehe);
-    const boden = pal.boden;
+    // Hell: Dämmerung 0 (Sonne über 3°) … 1 (unter −7°); Modell (szene.css) und Boden mischen zur Blaustunde
+    const dm = dunkel ? 0 : 1 - stufe(-7, 3, hoehe);
+    const boden = dunkel ? pal.boden : mische(pal.boden, pal.blau, dm * 0.55);
+    // Uhrzeiten: Zweitfarbe, die zur Hauptfarbe mischt, sobald der Horizont zu nah an ihr liegt (≥ 4,5:1);
+    // dunkel hellt die Dämmerung den Horizont auf, hell wird er zur Blaustunde dunkler
+    const zeitK = dunkel ? stufe(0.03, 0.08, leuchtdichte(horizont)) : dm;
     const vars = [
       `--sz-horizont: ${text(unten)}`,
       `--sz-boden-fern: ${text(mische(unten, boden, 0.45))}`,
@@ -1308,6 +1275,8 @@ export class LiveSzene {
       `--sz-licht-dach: ${r2(lamDach)}`,
       `--sz-sterne: ${dunkel ? r2(nacht * (1 - wolken)) : 0}`,
       `--sz-dunkelheit: ${r2(dunkelheit)}`,
+      `--sz-dm: ${r2(dm)}`,
+      `--sz-zeit-k: ${r2(zeitK)}`,
     ];
     this._wurzel.setAttribute('style', vars.join('; '));
     this._sonnenHoehe = hoehe;
@@ -1351,23 +1320,25 @@ export class LiveSzene {
     const grenze = zunehmend ? (sichel ? 0 : 1) : (sichel ? 1 : 0);
     const d = `M0 ${-r}${rand}A${rx} ${r} 0 0 ${grenze} 0 ${-r}Z`;
     this._mond.replaceChildren(
-      s('circle', { class: 'sz-mond-schein', r: 15, fill: `url(#${this._id}-mond)`, style: `opacity: ${r2(0.35 + 0.65 * anteil)}` }),
       s('circle', { class: 'sz-mond-scheibe', r }),
       s('path', { class: 'sz-mond-hell', d }),
       s('circle', { class: 'sz-mond-rand', r }));
   }
 
-  /** Fenster leuchten abends warm, je mehr das Haus braucht, desto mehr und heller. */
+  /** Fenster leuchten abends warm, je mehr das Haus braucht, desto mehr und heller. Dunkel als Glut im
+      dunklen Glas; hell (Modell in der Dämmerung) als zartes, fast deckendes Creme: halb durchscheinendes
+      Warmlicht auf dunklem Glas sähe braun aus, darum dort lieber ganz an oder aus. */
   _setzeGlut() {
     const l = this._live;
     const last = l ? klemme(Math.log1p(n0(l.haus_kw) / 0.25) / Math.log1p(3 / 0.25)) : 0.3;
     const d = this._dunkelheit ?? 0;
-    const glut = d * (0.2 + 0.8 * last);
+    const hell = !this._dunkelModus;
+    const glut = hell ? Math.min(1, d * 1.5) * (0.72 + 0.28 * last) : d * (0.2 + 0.8 * last);
     for (const { glut: el, art } of this._fenster || []) {
       const anteil = art === 'eg' ? 1 : art === 'og' ? stufe(0.25, 0.7, last) : stufe(0.1, 0.45, last);
-      el.setAttribute('style', `opacity: ${r2(glut * anteil)}`);
+      el.setAttribute('style', `opacity: ${r2(glut * (hell ? stufe(0, 0.4, anteil) : anteil))}`);
     }
-    this._schein?.setAttribute('style', `opacity: ${r2(glut * 0.9)}`);
+    this._schein?.setAttribute('style', `opacity: ${r2(glut * (hell ? 0.75 : 0.9))}`);
   }
 
   // --------------------------------------------------------------------- Flüsse
@@ -1454,14 +1425,12 @@ export class LiveSzene {
     const pv = l ? n0(l.pv_kw) : 0;
     this._wrLed?.classList.toggle('an', !!l && pv >= AN);
     const wb = l ? n0(l.wallbox_kw) : 0;
-    this._laedtAuto = !!l && wb >= AN;
-    this._wallboxLed?.classList.toggle('an', this._laedtAuto);
-    this._autoLade?.classList.toggle('an', this._laedtAuto);
-    this._ladeport?.classList.toggle('an', this._laedtAuto);
+    const laedtAuto = !!l && wb >= AN;
+    this._wallboxLed?.classList.toggle('an', laedtAuto);
+    this._autoLade?.classList.toggle('an', laedtAuto);
+    this._ladeport?.classList.toggle('an', laedtAuto);
     // Speicher: Lichtband bis zum Ladestand
     const soc = l && istZahl(l.speicher_soc) ? klemme(l.speicher_soc / 100) : null;
-    this._soc = soc ?? 0;
-    this._speicherTun = !l ? 0 : n0(l.speicher_laden_kw) >= AN ? 1 : n0(l.speicher_entladen_kw) >= AN ? -1 : 0;
     if (this._speicherBand && this._band) {
       const b = this._band;
       const z = b.z0 + (b.z1 - b.z0) * (soc ?? 0);
@@ -1625,7 +1594,6 @@ export class LiveSzene {
     if (!this._wurzel) return;
     const dt = this._letzte ? Math.min(0.05, (jetzt - this._letzte) / 1000) : 1 / 60;
     this._letzte = jetzt;
-    this._zeit += dt;
     this._zaehleWeiter(jetzt);
     if (this._aktiv && !this._reduziert) {
       this._bewege(dt);
@@ -1645,7 +1613,7 @@ export class LiveSzene {
       const f = staerke(st.ist);
       if (st.ziel > 0) {
         const dach = st.name === 'dach';
-        st.akku += (tempo(f) / abstand(f)) * (dach ? 1.7 : 1) * dt;
+        st.akku += (tempo(f) / abstand(f)) * (dach ? 1.3 : 1) * dt;
         while (st.akku >= 1) {
           st.akku -= 1;
           st.teile.push({
@@ -1705,7 +1673,8 @@ export class LiveSzene {
     return f;
   }
 
-  /** Vorgerenderter Lichtkopf je Farbe: dunkel als Glühen (additiv), hell als satter Punkt mit Hof. */
+  /** Vorgerenderter Lichtkopf je Farbe: dunkel als kleines Glühen (additiv), hell als satter Punkt mit
+      schmalem Hof. Das Profil fällt früh ab: ein Punkt, keine Perle. */
   _sprite(name) {
     let sp = this._sprites.get(name);
     if (sp) return sp;
@@ -1718,16 +1687,18 @@ export class LiveSzene {
     const m = groesse / 2;
     const g = x.createRadialGradient(m, m, 0, m, m, m);
     if (this._dunkelModus) {
-      g.addColorStop(0, text(mische(f, [255, 255, 255], 0.85)));
-      g.addColorStop(0.12, text(mische(f, [255, 255, 255], 0.45)));
-      g.addColorStop(0.28, text(f, 0.7));
-      g.addColorStop(0.55, text(f, 0.16));
+      g.addColorStop(0, text(mische(f, [255, 255, 255], 0.7)));
+      g.addColorStop(0.16, text(mische(f, [255, 255, 255], 0.3)));
+      g.addColorStop(0.36, text(f, 0.55));
+      g.addColorStop(0.66, text(f, 0.1));
       g.addColorStop(1, text(f, 0));
     } else {
-      g.addColorStop(0, text(mische(f, [255, 255, 255], 0.55)));
-      g.addColorStop(0.16, text(f));
-      g.addColorStop(0.3, text(f, 0.55));
-      g.addColorStop(0.6, text(f, 0.1));
+      // hell: klarer Kopf mit hellem Kern und nur einem Hauch Hof (ein dunkler Hof wirkte wie ein Fleck)
+      g.addColorStop(0, text(mische(f, [255, 255, 255], 0.5)));
+      g.addColorStop(0.22, text(f));
+      g.addColorStop(0.34, text(f, 0.5));
+      g.addColorStop(0.5, text(f, 0.12));
+      g.addColorStop(0.75, text(f, 0.02));
       g.addColorStop(1, text(f, 0));
     }
     x.fillStyle = g;
@@ -1746,19 +1717,19 @@ export class LiveSzene {
     const m = Math.max(b / B, hh / H);
     ctx.setTransform(m, 0, 0, m, (b - B * m) / 2, (hh - H * m) / 2);
     ctx.globalCompositeOperation = this._dunkelModus ? 'lighter' : 'source-over';
-    ctx.lineCap = 'butt';
+    ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    this._zeichneGeraeteLicht(ctx);
     const p = this._tmp;
     const q = this._tmp2;
     for (const st of Object.values(this._stroeme)) {
       if (!st.teile.length) continue;
       const f = staerke(st.ist);
-      const breite = 0.9 + 1.5 * f;
-      const schweif = 12 + 24 * f;
-      const hell = (0.6 + 0.4 * f) * st.sicht;
-      const kopf = (1.5 + 1.2 * f) * 3.4;
-      const n = 9;
+      // Komet: kleiner Kopf (rund 40 % kleiner als früher), kurzer, spitz auslaufender Schweif
+      const breite = 0.75 + 0.95 * f;
+      const schweif = 9 + 13 * f;
+      const hell = (0.55 + 0.35 * f) * st.sicht;
+      const kopf = (1.5 + 1.2 * f) * (this._dunkelModus ? 2.05 : 1.9);
+      const n = 7;
       const schritt = schweif / n;
       for (const t of st.teile) {
         const L = t.zug.laenge;
@@ -1773,8 +1744,8 @@ export class LiveSzene {
           if (sn < 0) break;
           t.zug.punkt(t.rueck ? L - sn : sn, q);
           const k = 1 - (i - 0.5) / n;
-          ctx.globalAlpha = a * k * k * 0.85;
-          ctx.lineWidth = breite * (0.3 + 0.7 * k);
+          ctx.globalAlpha = a * k * k * 0.7;
+          ctx.lineWidth = breite * (0.15 + 0.85 * k);
           ctx.beginPath();
           ctx.moveTo(p[0], p[1]);
           ctx.lineTo(q[0], q[1]);
@@ -1789,31 +1760,6 @@ export class LiveSzene {
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-  }
-
-  /** Ruhiges Atmen der Statuslichter und ein Schimmer im Lichtband des Speichers. */
-  _zeichneGeraeteLicht(ctx) {
-    const { P } = this._proj;
-    const atem = 0.5 + 0.5 * Math.sin((this._zeit * 2 * Math.PI) / 2.8);
-    if (this._laedtAuto && this._wallboxLed) {
-      const x = Number(this._wallboxLed.getAttribute('cx'));
-      const y = Number(this._wallboxLed.getAttribute('cy'));
-      const r = 6 + 2 * atem;
-      ctx.globalAlpha = 0.35 + 0.35 * atem;
-      ctx.drawImage(this._sprite('wallbox').bild, x - r, y - r, r * 2, r * 2);
-    }
-    if (this._speicherTun && this._band && this._soc > 0.03) {
-      const b = this._band;
-      const periode = 2.4;
-      let t = (this._zeit % periode) / periode;
-      if (this._speicherTun < 0) t = 1 - t;
-      const z = b.z0 + (b.z1 - b.z0) * this._soc * t;
-      const [x, y] = P(b.x, (b.y0 + b.y1) / 2, z);
-      const r = 4.2;
-      ctx.globalAlpha = 0.55 * Math.sin(Math.PI * t);
-      ctx.drawImage(this._sprite('speicher').bild, x - r, y - r, r * 2, r * 2);
-    }
-    ctx.globalAlpha = 1;
   }
 
   _neuZeichnen() {

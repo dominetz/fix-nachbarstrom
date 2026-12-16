@@ -39,6 +39,7 @@ MINUTE, STUNDE, TAG = 60, 3600, 86400
 APP_ORDNER = Path(__file__).resolve().parent.parent
 DEMO_QUELLE = DemoDatenquelle()      # Zeit aus config.jetzt (Fixture jetzt)
 NOCH_GELADEN = "noch geladen"        # Teil von annahmen.hinweis, solange Monate fehlen
+NBSP = "\N{NO-BREAK SPACE}"          # Tausendertrennzeichen wie Intl.NumberFormat('de-AT') in der App
 
 
 # ------------------------------------------------------------------ Hilfen
@@ -223,6 +224,37 @@ def test_annahmen_nennen_beispielpreise_und_co2_quelle(monkeypatch):
         "Geschätzt mit 28,5 ct Bezugspreis und 7 ct Einspeisevergütung je kWh und 123 g CO₂")
 
 
+@pytest.mark.parametrize("wert, stellen, erwartet", [
+    (1550, 0, f"1{NBSP}550"),
+    (10136.5, 1, f"10{NBSP}136,5"),
+    (999, 0, "999"),
+    (1000.0, 0, f"1{NBSP}000"),
+    (1234567.891, 2, f"1{NBSP}234{NBSP}567,89"),
+    (7.0, 0, "7"),
+    (0.0, 1, "0,0"),
+    # gerundet wie Intl: kürzeste Dezimaldarstellung, …5 vom Nullpunkt weg (Python allein: "96", "1,1", "1,00")
+    (96.5, 0, "97"),
+    (1.15, 1, "1,2"),
+    (1.005, 2, "1,01"),
+    (float("nan"), 0, "–"),           # wie die App bei fehlenden Werten
+    (float("inf"), 1, "–"),
+])
+def test_zahlen_in_texten_wie_intl_de_at_in_der_app(wert, stellen, erwartet):
+    """Feinschliff 8 (VERTRAG-DESIGN.md): Texte vom Server schreiben Zahlen wie Intl.NumberFormat('de-AT') in
+    der App, sonst steht dieselbe Zahl auf einem Bildschirm zweimal verschieden da: Tausender mit geschütztem
+    Leerzeichen (U+00A0, bricht nicht um), Dezimalkomma, gleiche Rundung."""
+    assert einblicke._zahl(wert, stellen) == erwartet
+
+
+@pytest.mark.parametrize("wert, erwartet", [
+    (36.0, "36"), (49.5, "49,5"), (14.4, "14,4"), (0.285 * 100, "28,5"), (0.07 * 100, "7"),
+    (36.04, "36"), (36.96, "37"), (1000.0, f"1{NBSP}000"), (10136.46, f"10{NBSP}136,5"),
+])
+def test_kurz_mit_nachkommastelle_nur_wenn_noetig(wert, erwartet):
+    """_kurz wie Intl mit maximumFractionDigits 1: eine Nachkommastelle nur, wenn sie gerundet nicht 0 ist."""
+    assert einblicke._kurz(wert) == erwartet
+
+
 @pytest.mark.parametrize("faktor, quelle", [(None, None), (0.0, "Umweltbundesamt 2025"), (0.2, None)])
 async def test_ohne_belegten_co2_faktor_kein_co2(monkeypatch, faktor, quelle):
     monkeypatch.setattr(config, "CO2_KG_KWH", faktor)
@@ -352,8 +384,8 @@ async def test_meilensteine_sachlich_benannt_ids_und_icons_bleiben():
     ]
     texte = {a.id: a.text for a in e.abzeichen}
     assert texte == {
-        "erste_mwh": "1.000 kWh Sonnenstrom erzeugt.",
-        "zehn_mwh": "10.000 kWh Sonnenstrom erzeugt.",
+        "erste_mwh": f"1{NBSP}000 kWh Sonnenstrom erzeugt.",
+        "zehn_mwh": f"10{NBSP}000 kWh Sonnenstrom erzeugt.",
         "sonnenkoenig": "An einem Tag mindestens 50 kWh erzeugt (5 kWh je kWp).",
         "winterheld": "An einem Tag im Dezember oder Jänner mindestens 20 kWh erzeugt (2 kWh je kWp).",
         "autarkie_tag": "An einem Tag mindestens 90 % selbst versorgt.",
@@ -389,8 +421,13 @@ def test_texte_sachlich_in_sie_form_ohne_ausrufezeichen_und_emojis(monkeypatch):
         assert not any(unicodedata.category(z) in ("So", "Sk") for z in text), f"Symbol oder Emoji: {text!r}"
         assert not re.search(r"\b(du|dich|dir|dein\w*|euch|euer\w*)\b", text, re.IGNORECASE), f"Du-Form: {text!r}"
         assert "Abzeichen" not in text, f"in der App heißen sie Meilensteine: {text!r}"
-    nachruesten = nach_id(alle_tipps)["speicher_nachruesten"]
-    assert "ca." in nachruesten.text and "geschätzt" in nachruesten.text
+        # Zahlen wie in der App (Feinschliff 8): weder Punkt noch gewöhnliches Leerzeichen in einer Zahl
+        assert not re.search(r"\d\.\d|\d \d", text), f"Zahl nicht wie Intl de-AT: {text!r}"
+    # Schätzung (Feinschliff 5): „geschätzt“ einmal für den ganzen Satz statt „ca.“ vor jeder Zahl;
+    # „ca.“ nur vor der vorgeschlagenen Speichergröße
+    nachruesten = nach_id(alle_tipps)["speicher_nachruesten"].text
+    assert nachruesten.count("geschätzt") == 1 and nachruesten.count("ca.") == 1, nachruesten
+    assert "ca. 10 kWh" in nachruesten and f"geschätzt 1{NBSP}460 kWh" in nachruesten and "321 €" in nachruesten
 
 
 # ------------------------------------------------------------------ Speicher-Potenzial

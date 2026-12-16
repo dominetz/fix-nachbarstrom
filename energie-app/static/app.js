@@ -23,7 +23,9 @@ const VERGANGEN_MS = 6 * 60 * 60_000;   // vergangene Tage/Monate im Arbeitsspei
 const SKELETT_NACH_MS = 220;            // vorhandene Werte erst abdunkeln, Platzhalter nur bei längerem Laden
 const AN = 0.05;                        // ab hier gilt ein Fluss als „aktiv“ (kW)
 const SCHLUESSEL_ANLAGE = 'fixpv.anlage';
-const SCHLUESSEL_IOS = 'fixpv.ios-hinweis';   // Hinweis „Zum Home-Bildschirm“ schon gezeigt
+const SCHLUESSEL_IOS = 'fixpv.ios-hinweis';   // Hinweis „Zum Home-Bildschirm“ schon gezeigt (bleibt beim Abmelden)
+const SCHLUESSEL_PRAEFIX = 'fixpv.';          // alle Merker der App (Anlage, Feier, Meilensteine, Tipps …)
+const KOPF_MAX = 96;                          // höher (große Schrift): Kopf klebt nicht, er scrollt mit
 const RUECKBLICK_CSS = '/static/css/rueckblick.css';
 const ANSICHTEN = ['live', 'heute', 'monat', 'meldungen'];
 const TITEL = { live: 'Live', heute: 'Tagesverlauf', monat: 'Monat', meldungen: 'Meldungen' };
@@ -63,6 +65,7 @@ let timer = null;
 let szene = null;         // { id: Anlagen-ID, instanz: LiveSzene | null }
 let rueckblick = null;    // { steuerung: {schliessen} | null, abbrechen: bool } solange die Story offen ist
 let anlageWahl = null;    // gewählte Anlage, solange der Wechsel (View Transition) noch aussteht
+let anlageNachAblauf = null;   // nach abgelaufener Sitzung: gewählte Anlage nur im Arbeitsspeicher (nicht im Gerät)
 
 // ======================================================================= Hilfen: DOM
 const $ = (sel, wurzel = document) => wurzel.querySelector(sel);
@@ -91,6 +94,18 @@ function fuelle(el, eig, kinder) {
 }
 function lesen(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function schreiben(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* privat */ } }
+/** Beim Abmelden (auch nach Ablauf der Sitzung): alle Merker der App vom Gerät löschen – gewählte Anlage,
+    gezeigte Feiern, Meilenstein-Stand, ausgeblendete Tipps. Nur der iOS-Hinweis bleibt (gilt fürs Gerät). */
+function vergissMerker() {
+  try {
+    const weg = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i) || '';
+      if (k.startsWith(SCHLUESSEL_PRAEFIX) && k !== SCHLUESSEL_IOS) weg.push(k);
+    }
+    for (const k of weg) localStorage.removeItem(k);
+  } catch { /* privat */ }
+}
 function ansagen(text) { const a = $('#ansage'); a.textContent = ''; setTimeout(() => { a.textContent = text; }, 30); }
 // Blättern: wird der Knopf mit dem Tastaturfokus gesperrt, wandert der Fokus zum Gegenknopf (sonst auf <body>)
 function sperre(knopf, gesperrt, ersatz, titel) {
@@ -374,8 +389,11 @@ function abgemeldet() {
   // der erste ab – sonst löscht der zweite den Hinweis „Bitte melden Sie sich erneut an.“ gleich wieder.
   if (z.angemeldet === false && !$('#login').hidden) return;
   const warAngemeldet = z.angemeldet === true;
+  // Wer sich gleich wieder anmeldet, landet bei derselben Anlage – gemerkt nur in dieser Seite, nicht im Gerät
+  if (warAngemeldet) anlageNachAblauf = (anlageWahl ?? z.anlage)?.id || lesen(SCHLUESSEL_ANLAGE);
   z.angemeldet = false;
   leereDaten();
+  vergissMerker();
   zeigeLogin({ hinweis: warAngemeldet ? 'Bitte melden Sie sich erneut an.' : '' });
 }
 
@@ -383,7 +401,11 @@ async function abmelden() {
   // Löscht das HttpOnly-Cookie (geht nur über den Server). Ohne Netz bleibt es bis zum Ablauf gültig.
   try { await api('/api/logout', { methode: 'POST', stumm401: true }); } catch { /* trotzdem abmelden */ }
   z.angemeldet = false;
+  anlageNachAblauf = null;
   leereDaten();
+  vergissMerker();
+  // Wer sich bewusst abmeldet, beginnt beim nächsten Anmelden wieder bei „Live“ (nicht bei „Meldungen“)
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   zeigeLogin({ hinweis: '' });
   ansagen('Sie sind abgemeldet.');
 }
@@ -469,8 +491,10 @@ async function starteApp() {
   }
   z.angemeldet = true;
   z.anlagen = anlagen;
-  const gemerkt = lesen(SCHLUESSEL_ANLAGE);
+  const gemerkt = lesen(SCHLUESSEL_ANLAGE) || anlageNachAblauf;
+  anlageNachAblauf = null;
   z.anlage = anlagen.find((a) => a.id === gemerkt) || anlagen[0];
+  if (gemerkt && z.anlage.id === gemerkt) schreiben(SCHLUESSEL_ANLAGE, gemerkt);
   z.heute = heuteIso();
   const wer = String(z.ich?.benutzer || z.ich?.name || '');
   $('#angemeldet-als').textContent = wer && `Angemeldet als ${wer}`;
@@ -530,7 +554,8 @@ function waehleAnlage(id) {
 function zeichneKopf() {
   const a = z.anlage;
   $('#anlage-name').textContent = a.name || 'Ihre Anlage';
-  $('#anlage-unter').textContent = anlageKurz(a, { speicherGroesse: true }).join(' · ');
+  // Darf auf schmalen Telefonen umbrechen – aber nur nach einem „·“, nie in „Speicher 10 kWh“
+  $('#anlage-unter').textContent = anlageKurz(a, { speicherGroesse: true }).join(`${NBSP}· `);
   markiereAnlage();
   zeichneAnlageInfo();
   aktualisiereFuss();
@@ -541,13 +566,14 @@ function zeichneKopf() {
 function anlageKurz(a, { speicherGroesse = false, wallbox = true } = {}) {
   const teile = [];
   if (istZahl(a.leistung_kwp)) teile.push(`${zahl(a.leistung_kwp, 1)}${NBSP}kWp`);
-  if (istZahl(a.speicher_kwh) && a.speicher_kwh > 0) teile.push(speicherGroesse ? `Speicher ${zahlKurz(a.speicher_kwh)}${NBSP}kWh` : 'Speicher');
+  if (istZahl(a.speicher_kwh) && a.speicher_kwh > 0) teile.push(speicherGroesse ? `Speicher${NBSP}${zahlKurz(a.speicher_kwh)}${NBSP}kWh` : 'Speicher');
   if (wallbox && a.hat_wallbox) teile.push('Wallbox');
   return teile;
 }
 
 // ----------------------------------------------------------------------- Anlagenauswahl (Segment)
-/** Baut die Auswahl einmal je Anmeldung (Radiogruppe, Pfeiltasten wie bei Optionsfeldern). */
+/** Baut die Auswahl einmal je Anmeldung (Radiogruppe, Pfeiltasten wie bei Optionsfeldern).
+    Nur Namen: Die Kenndaten der gewählten Anlage stehen im Kopf (keine Wiederholung). */
 function baueAnlagenWahl() {
   const wahl = $('#anlagen-wahl');
   const mehrere = z.anlagen.length > 1;
@@ -561,9 +587,7 @@ function baueAnlagenWahl() {
     onclick: () => waehleAnlage(a.id),
   },
   h('span', { class: 'anlage-chip-punkt', 'aria-hidden': 'true' }),
-  h('span', { class: 'anlage-chip-text' },
-    h('span', { class: 'anlage-chip-name', text: orteEindeutig ? orte[i] : (a.name || `Anlage ${i + 1}`) }),
-    h('span', { class: 'anlage-chip-info', text: anlageKurz(a, { wallbox: false }).join(' · ') })))));
+  h('span', { class: 'anlage-chip-name', text: orteEindeutig ? orte[i] : (a.name || `Anlage ${i + 1}`) }))));
   wahl.onkeydown = (e) => {
     const richtung = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
     if (!richtung) return;
@@ -932,7 +956,6 @@ function zeichneSolarjahr() {
     $('#solarjahr-jahr').textContent = String(jahr);
     setzeSonnenbahn(jahresAnteil(jahr));
   }
-  beobachteSolarjahr(knopf);
 }
 
 /** Anteil des Jahres, der vergangen ist (Wiener Datum): 1.1. ≈ 0, 31.12. = 1; vergangene Jahre 1. */
@@ -952,16 +975,6 @@ function setzeSonnenbahn(anteil) {
   const y = MY - R * Math.sin(winkel);
   $('#solarjahr-spur').setAttribute('stroke-dasharray', `${(a * 100).toFixed(2)} 100`);
   $('#solarjahr-sonne').setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
-}
-
-/** Der Lichtpunkt im Einstieg glimmt nur, solange er zu sehen ist. */
-let solarjahrBeobachter = null;
-function beobachteSolarjahr(knopf) {
-  if (solarjahrBeobachter || typeof IntersectionObserver !== 'function') return;
-  solarjahrBeobachter = new IntersectionObserver((eintraege) => {
-    for (const e of eintraege) knopf.classList.toggle('laeuft', e.isIntersecting);
-  });
-  solarjahrBeobachter.observe(knopf);
 }
 
 /** Stil der Story schon vor dem ersten Öffnen holen (nicht blockierend, Modul fände ihn sonst selbst). */
@@ -1145,6 +1158,8 @@ function setzeKpis(ziel, kacheln) {
   const gleich = alt.length === kacheln.length && alt.every((el, i) => el.dataset.kpi === kacheln[i].label);
   if (!gleich) ziel.replaceChildren(...kacheln.map(baueKpi));
   [...ziel.children].forEach((el, i) => fuelleKpi(el, kacheln[i]));
+  // Werte ab vier Ziffern („1 850 kWh“) passen nicht in eine von drei Spalten: dann immer Zeilen (app.css .lang)
+  ziel.classList.toggle('lang', kacheln.some((k) => istZahl(k.wert) && k.format(k.wert).replace(/\D/g, '').length >= 4));
 }
 
 function baueKpi(k) {
@@ -1169,19 +1184,26 @@ function fuelleKpi(el, k) {
   }
 }
 
-function bilanzZeilen(b) {
-  const zeile = (name, wert, farbe, unter = false) => h('div', { class: `bilanz-zeile${unter ? ' unter' : ''}` },
+/** Bilanz als Liste. Mit {speicher: true} (Tag einer Anlage mit Speicher) eine Zeile mehr, damit die Zahlen
+    sichtbar aufgehen: selbst genutzt − aus eigener Anlage = was der Speicher an dem Tag mehr geladen als
+    abgegeben hat. Positiv steht es unter „selbst genutzt“, negativ unter „aus eigener Anlage“.
+    Die Beschriftungen gehen paarweise: „ins Netz“ / „aus dem Netz“, „in den Speicher“ / „aus dem Speicher“. */
+function bilanzZeilen(b, { speicher = false } = {}) {
+  const zeile = (name, wert, farbe, stufe = 0) => h('div', { class: `bilanz-zeile${stufe ? ' unter' : ''}${stufe > 1 ? ' unter-2' : ''}` },
     h('dt', {}, h('span', { class: `bilanz-schluessel${farbe ? '' : ' leer'}`, style: farbe ? `--farbe: var(--${farbe})` : null, 'aria-hidden': 'true' }), name),
     h('dd', { text: kwh(wert) }));
   const ausEigen = istZahl(b.verbrauch_kwh) && istZahl(b.netz_bezug_kwh) ? Math.max(0, b.verbrauch_kwh - b.netz_bezug_kwh) : null;
+  const saldo = speicher && istZahl(b.eigenverbrauch_kwh) && ausEigen !== null ? b.eigenverbrauch_kwh - ausEigen : 0;
   return [
     zeile('Erzeugt', b.pv_kwh, 'solar'),
-    zeile('davon selbst genutzt', b.eigenverbrauch_kwh, null, true),
-    zeile('davon ins Netz eingespeist', b.einspeisung_kwh, null, true),
+    zeile('davon selbst genutzt', b.eigenverbrauch_kwh, null, 1),
+    saldo >= 0.05 ? zeile('davon in den Speicher', saldo, 'speicher', 2) : null,
+    zeile('davon ins Netz', b.einspeisung_kwh, null, 1),
     zeile('Verbraucht', b.verbrauch_kwh, 'haus'),
-    zeile('davon aus eigener Anlage', ausEigen, null, true),
-    zeile('davon aus dem Netz', b.netz_bezug_kwh, 'netz', true),
-  ];
+    zeile('davon aus eigener Anlage', ausEigen, null, 1),
+    saldo <= -0.05 ? zeile('davon aus dem Speicher', -saldo, 'speicher', 2) : null,
+    zeile('davon aus dem Netz', b.netz_bezug_kwh, 'netz', 1),
+  ].filter(Boolean);
 }
 
 function tagPunkte(t) {
@@ -1210,9 +1232,13 @@ function zeichneTag(t) {
   setzeKpis($('#tag-kpis'), [
     { label: 'Ertrag', wert: leer ? null : b.pv_kwh, format: kwhZahl, einheit: 'kWh' },
     { label: 'Autarkie', wert: leer ? null : b.autarkie_prozent, format: prozentZahl, einheit: '%', meter: b.autarkie_prozent },
-    { label: 'Eigen\u00ADverbrauch', wert: leer ? null : b.eigenverbrauch_prozent, format: prozentZahl, einheit: '%', meter: b.eigenverbrauch_prozent },
+    { label: 'Eigenverbrauch', wert: leer ? null : b.eigenverbrauch_prozent, format: prozentZahl, einheit: '%', meter: b.eigenverbrauch_prozent },
   ]);
-  $('#tag-bilanz').replaceChildren(...bilanzZeilen(b));
+  // Speicher: hinterlegt oder an diesem Tag mit Ladestand gemessen
+  const a = z.anlage;
+  const mitSpeicher = (istZahl(a?.speicher_kwh) && a.speicher_kwh > 0) || punkte.some((p) => p.soc !== null);
+  $('#tag-bilanz').replaceChildren(...bilanzZeilen(b, { speicher: mitSpeicher }));
+  for (const el of $$('#ansicht-heute .erklaerung-speicher')) el.hidden = !mitSpeicher;
 
   const serien = [
     { schluessel: 'pv', name: 'Solar', farbe: 'solar', flaeche: true },
@@ -1387,7 +1413,7 @@ function zeichneMonat(m, datum) {
   setzeKpis($('#monat-kpis'), [
     { label: 'Verbrauch', wert: leer ? null : summe.verbrauch_kwh, format: kwhZahl, einheit: 'kWh' },
     { label: 'Autarkie', wert: leer ? null : summe.autarkie_prozent, format: prozentZahl, einheit: '%', meter: summe.autarkie_prozent },
-    { label: 'Eigen\u00ADverbrauch', wert: leer ? null : summe.eigenverbrauch_prozent, format: prozentZahl, einheit: '%', meter: summe.eigenverbrauch_prozent },
+    { label: 'Eigenverbrauch', wert: leer ? null : summe.eigenverbrauch_prozent, format: prozentZahl, einheit: '%', meter: summe.eigenverbrauch_prozent },
   ]);
   $('#monat-bilanz').replaceChildren(...bilanzZeilen(summe));
 
@@ -1497,18 +1523,28 @@ function skelettMeldung() {
     h('div', {}, skelett('skelett-text lang'), skelett('skelett-text kurz'), skelett('skelett-text')));
 }
 
+/** Nennt der Text das Datum der Meldung schon („Am 17.11. war …“)? Dann steht es nicht noch einmal darüber. */
+const MONAT_KURZ = ['Jän', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+function datumImText(text, d) {
+  if (!text || !d) return false;
+  const t = wienTeile(d);
+  const tag = Number(t.day);
+  const monat = Number(t.month);
+  return new RegExp(`(^|\\D)0?${tag}\\.\\s?(0?${monat}\\.|${MONAT_KURZ[monat - 1]})`).test(text);
+}
+
 function meldungElement(m) {
   const stufe = STUFE_NAME[m.stufe] ? m.stufe : 'info';
   const zeit = parseZeit(m.zeit);
+  // Stufe als Wort (offen in der Statusfarbe) neben dem Symbol, dann Zustand und Zeitpunkt – ohne Plakette
+  const meta = [h('span', { class: 'meldung-stufe', text: STUFE_NAME[stufe] })];
+  if (m.erledigt) meta.push(' · ', h('span', { class: 'meldung-status', text: 'Erledigt' }));
+  if (zeit && !datumImText(m.text, zeit)) meta.push(' · ', h('time', { datetime: zeit.toISOString(), text: meldungZeitText(zeit) }));
   return h('li', { class: `meldung stufe-${stufe} ${m.erledigt ? 'erledigt' : 'offen'}` },
     h('span', { class: 'meldung-icon', html: icon(m.erledigt ? 'haken' : STUFE_ICON[stufe]) }),
-    h('div', {},
-      h('div', { class: 'meldung-kopf' },
-        h('p', { class: 'meldung-titel', text: m.titel || STUFE_NAME[stufe] }),
-        h('span', { class: 'abzeichen', text: m.erledigt ? 'Erledigt' : 'Offen' })),
-      // Stufe als Wort (in der Statusfarbe), nicht nur über Farbe und Symbol
-      h('p', { class: 'meldung-zeit' }, h('span', { class: 'meldung-stufe', text: STUFE_NAME[stufe] }),
-        zeit ? [' · ', h('time', { datetime: zeit.toISOString(), text: meldungZeitText(zeit) })] : null),
+    h('div', { class: 'meldung-inhalt' },
+      h('p', { class: 'meldung-titel', text: m.titel || STUFE_NAME[stufe] }),
+      h('p', { class: 'meldung-zeit' }, meta),
       m.text ? h('p', { class: 'meldung-text', text: m.text }) : null));
 }
 
@@ -1521,6 +1557,7 @@ function zeichneMeldungen() {
   const laedt = !z.meldungen && !z.meldungenFehler;
   // Beim Laden: Platzhalter-Karten; „Wird geladen …“ nur für Bildschirmleser
   status.classList.toggle('sr-only', laedt);
+  status.hidden = false;
   listeOffen.setAttribute('aria-busy', String(laedt));
   if (!z.meldungen) {
     status.textContent = laedt ? 'Wird geladen …' : '';
@@ -1534,8 +1571,11 @@ function zeichneMeldungen() {
   const erledigt = sortiert.filter((m) => m.erledigt);
   const stoerungen = offen.filter((m) => m.stufe === 'stoerung').length;
   const warnungen = offen.filter((m) => m.stufe === 'warnung').length;
-  if (!offen.length) status.textContent = 'Keine offenen Meldungen.';
-  else {
+  if (!offen.length) {
+    // „Alles in Ordnung“ sagt die Karte darunter – genau einmal, keine zweite Statuszeile
+    status.textContent = '';
+    status.hidden = true;
+  } else {
     const teile = [];
     if (stoerungen) teile.push(`${stoerungen} ${stoerungen === 1 ? 'offene Störung' : 'offene Störungen'}`);
     if (warnungen) teile.push(`${warnungen} ${warnungen === 1 ? 'Warnung' : 'Warnungen'}`);
@@ -1544,8 +1584,10 @@ function zeichneMeldungen() {
     status.textContent = teile.join(' · ');
   }
   listeOffen.replaceChildren(...(offen.length ? offen.map(meldungElement) : [h('li', { class: 'alles-ok' },
-    h('span', { html: icon('haken'), 'aria-hidden': 'true', 'data-icon': 'haken' }),
-    h('p', {}, h('strong', { text: 'Alles in Ordnung. ' }), 'Ihre Anlage meldet keine Probleme.'))]));
+    h('span', { class: 'alles-ok-icon', html: icon('haken'), 'aria-hidden': 'true' }),
+    h('div', {},
+      h('p', { class: 'alles-ok-titel', text: 'Alles in Ordnung' }),
+      h('p', { text: 'Ihre Anlage meldet keine Probleme.' })))]));
   listeErledigt.replaceChildren(...erledigt.map(meldungElement));
   $('#meldungen-erledigt-titel').hidden = erledigt.length === 0;
   aktualisiereKontaktLinks();
@@ -1618,8 +1660,8 @@ function zeichneAnlageInfo() {
   if (a.inbetriebnahme && /^\d{4}-\d{2}-\d{2}$/.test(a.inbetriebnahme)) seit = fDatumLang.format(isoZuUtc(a.inbetriebnahme));
   $('#anlage-info').replaceChildren(
     zeile('Leistung', istZahl(a.leistung_kwp) ? `${zahl(a.leistung_kwp, 1)}${NBSP}kWp` : '–'),
-    zeile('Speicher', istZahl(a.speicher_kwh) && a.speicher_kwh > 0 ? `${zahlKurz(a.speicher_kwh)}${NBSP}kWh` : 'keiner'),
-    zeile('Wallbox', a.hat_wallbox ? 'ja' : 'keine'),
+    zeile('Speicher', istZahl(a.speicher_kwh) && a.speicher_kwh > 0 ? `${zahlKurz(a.speicher_kwh)}${NBSP}kWh` : 'nicht vorhanden'),
+    zeile('Wallbox', a.hat_wallbox ? 'vorhanden' : 'nicht vorhanden'),
     zeile('In Betrieb seit', seit),
     zeile('Standort', a.ort || '–'),
   );
@@ -1761,12 +1803,17 @@ function bindeEreignisse() {
   const kopf = $('.kopf');
   window.addEventListener('scroll', () => { kopf.style.setProperty('--kopf-linie', window.scrollY > 4 ? '1' : '0'); }, { passive: true });
   // Kopfzeile und Tab-Leiste wachsen mit der Schriftgröße: ihre Höhen speisen scroll-padding (app.css),
-  // damit der Tastaturfokus auch bei großer Schrift nie ganz darunter verschwindet
+  // damit der Tastaturfokus auch bei großer Schrift nie ganz darunter verschwindet.
+  // Wird der Kopf höher als KOPF_MAX (150–200 % Text), klebt er nicht mehr, sondern scrollt mit (.frei) –
+  // sonst bliebe auf dem Telefon kaum Platz für den Inhalt.
   if (typeof ResizeObserver === 'function') {
     const tabs = $('nav.tabs');
     const wurzel = document.documentElement.style;
     const leisten = new ResizeObserver(() => {
-      wurzel.setProperty('--kopf-hoehe', `${kopf.offsetHeight}px`);
+      const hoehe = kopf.offsetHeight;
+      const frei = hoehe > KOPF_MAX;
+      kopf.classList.toggle('frei', frei);
+      wurzel.setProperty('--kopf-hoehe', `${frei ? 0 : hoehe}px`);
       wurzel.setProperty('--tabs-hoehe', `${tabs.offsetHeight}px`);
     });
     leisten.observe(kopf);

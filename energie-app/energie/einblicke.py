@@ -33,6 +33,7 @@ import logging
 import math
 from collections.abc import Iterable
 from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import TYPE_CHECKING
 
 from . import config
@@ -98,16 +99,25 @@ class VerlaufUnvollstaendig(Exception):
 
 # ------------------------------------------------------------------ Annahmen und Formatierung
 
+# Zahlen in Texten wie Intl.NumberFormat('de-AT') in der App (VERTRAG-DESIGN.md, Feinschliff 8).
+NBSP = "\N{NO-BREAK SPACE}"     # Tausendertrennzeichen U+00A0: geschütztes Leerzeichen, bricht nicht um
+_RUNDEN = Context(prec=400, rounding=ROUND_HALF_UP)   # genug Stellen für jede endliche Gleitkommazahl
+
+
 def _zahl(wert: float, stellen: int = 0) -> str:
-    """Zahl für Texte, de-AT: 1.234,5."""
-    text = f"{wert:,.{stellen}f}"
-    return text.replace(",", " ").replace(".", ",").replace(" ", ".")
+    """Zahl für Texte wie Intl.NumberFormat('de-AT') in der App, damit dieselbe Zahl auf einem Bildschirm
+    gleich aussieht: Tausender mit geschütztem Leerzeichen, Dezimalkomma (1 550; 10 136,5; 999).
+    Gerundet wie Intl: die kürzeste Dezimaldarstellung, …5 vom Nullpunkt weg (96,5 → 97, Python allein
+    rundet auf 96). Nicht endliche Werte: „–“ wie in der App."""
+    if not math.isfinite(wert):
+        return "–"
+    gerundet = _RUNDEN.quantize(Decimal(repr(float(wert))), Decimal(1).scaleb(-stellen))
+    return f"{gerundet:,f}".replace(",", NBSP).replace(".", ",")
 
 
 def _kurz(wert: float) -> str:
-    """Wie _zahl, eine Nachkommastelle nur wenn nötig: 49,5 bzw. 36."""
-    gerundet = round(wert, 1)
-    return _zahl(gerundet, 0 if gerundet == int(gerundet) else 1)
+    """Wie _zahl, eine Nachkommastelle nur wenn nötig (Intl mit maximumFractionDigits 1): 49,5 bzw. 36."""
+    return _zahl(wert, 1).removesuffix(",0")
 
 
 def _cent(eur_kwh: float) -> str:
@@ -452,11 +462,12 @@ def tipps(anlage: Anlage, live: LiveWerte | None, hat_speicher: bool | None, all
                      "den die Anlage tagsüber gespeichert hat."))
 
     if potenzial is not None and potenzial.ersparnis_eur_jahr >= SPEICHER_TIPP_AB_EUR:
+        # „geschätzt“ gilt für beide Ergebnisse, „ca.“ nur für die vorgeschlagene Größe (Feinschliff 5)
         liste.append(Tipp(
             id="speicher_nachruesten", art="speicher_nachruesten", titel="Mehr Sonnenstrom selbst nutzen",
             text=(f"Mit einem Speicher von ca. {_zahl(potenzial.groesse_kwh)} kWh könnten Sie pro Jahr geschätzt "
                   f"{_zahl(potenzial.mehr_eigenverbrauch_kwh_jahr)} kWh mehr Sonnenstrom selbst nutzen und "
-                  f"ca. {_zahl(potenzial.ersparnis_eur_jahr)} € sparen.")))
+                  f"{_zahl(potenzial.ersparnis_eur_jahr)} € sparen.")))
 
     if config.NACHBARSTROM_URL:
         seit = heute - timedelta(days=NACHBARSTROM_TAGE)

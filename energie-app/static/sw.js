@@ -3,7 +3,7 @@
    Das Backend liefert diese Datei als /sw.js aus (Scope „/“).
    Bei Änderungen an den Shell-Dateien VERSION erhöhen. */
 
-const VERSION = 'fixpv-shell-v8';
+const VERSION = 'fixpv-shell-v9';
 // Seiten der App; andere Seiten (z. B. /docs des Backends) bleiben unberührt
 const SEITEN = new Set(['/', '/static/index.html']);
 const SHELL = [

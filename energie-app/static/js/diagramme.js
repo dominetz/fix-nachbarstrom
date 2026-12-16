@@ -1,11 +1,17 @@
 /* Diagramme (Tagesverlauf als Linien/Flächen, Monat als Balken): SVG, Tooltip, Tastatur, Bildschirmleser.
-   Gestaltung „Messinstrument“ (Design-Runde): Punktraster als Haarlinie, ruhige Achsen mit Stundenstrichen,
-   Solar als Verlaufsfläche mit klarer Oberkante, Netzbezug gestrichelt (nicht nur über Farbe unterscheidbar),
-   „Jetzt“-Marke am heutigen Tag, deckender Tooltip, schlanke Balken mit Glühen für den gewählten Tag.
+   Gestaltung „Messinstrument“ (Feinschliff 16.12.): Haarlinien-Raster, ruhige Achsen mit Stundenstrichen,
+   Kurven monoton kubisch (geht durch jeden Punkt, schwingt nie über, nie unter null) und auf die Auflösung
+   des Bildschirms geglättet (σ ≈ ¾ Bildpunkt) – Tooltip, Tabelle und Kennzahlen zeigen immer die Messwerte.
+   Solar als Verlaufsfläche, Verbrauch als Linie, Netzbezug als Kupferfläche (Anteil am Verbrauch) mit
+   gestrichelter Oberkante über der Verbrauchslinie (nicht nur über Farbe unterscheidbar). Glühen nur am
+   kleinen „Jetzt“-Punkt; der gewählte Balken hebt sich über Füllung, Spalte und Wert-Chip ab.
+   Schrift aus der Skala (--fs-11/13/15), Ränder nach gemessener Schrift (wächst mit der Browser-Schrift).
    Farben und Stärken stehen als --d-* in css/diagramme.css. Importiert app.js nie.
    Export: linienDiagramm(ziel, cfg), balkenDiagramm(ziel, cfg), schoenesMax(wert, minimum).
    linienDiagramm-cfg optional zusätzlich: datum (ISO-Tag des Diagramms) oder jetzt (Minute des Tages, null =
-   keine Marke). Ohne beides gilt das data-iso des umgebenden Rahmens (#tag-inhalt), sonst keine Marke. */
+   keine Marke). Ohne beides gilt das data-iso des umgebenden Rahmens (#tag-inhalt), sonst keine Marke.
+   glaettung: σ in Minuten (0 = aus), Standard ≈ ¾ Bildpunkt. Serie optional: strich ('gestrichelt'),
+   anteil (Fläche ohne Verlauf) – beides Standard bei farbe 'netz'. */
 
 // ------------------------------------------------------------------ Hilfen (wie in app.js)
 const $ = (sel, wurzel = document) => wurzel.querySelector(sel);
@@ -30,7 +36,7 @@ function fuelle(el, eig, kinder) {
   return el;
 }
 function ansagen(text) { const a = $('#ansage'); if (!a) return; a.textContent = ''; setTimeout(() => { a.textContent = text; }, 30); }
-const NBSP = ' ';
+const NBSP = ' ';
 const zahlFormate = new Map();
 function zahl(wert, stellen = 0) {
   let f = zahlFormate.get(stellen);
@@ -71,10 +77,120 @@ function easeSpline() {
 
 /** Haarlinien liegen auf halben Pixeln, damit 1 px scharf bleibt. */
 const px = (v) => Math.round(v) + 0.5;
+const f1 = (v) => v.toFixed(1);
 const farbe = (se) => `var(--${se.farbe})`;
 /** Netzbezug ist gestrichelt (Form statt nur Farbe), alle anderen Linien durchgezogen. */
 const strichArt = (se) => se?.strich ?? (se?.farbe === 'netz' ? 'gestrichelt' : null);
-const NULL_GRENZE = 1e-6;
+/** Netzbezug tönt seinen Anteil (Fläche ohne Verlauf): zeigt, welcher Teil des Verbrauchs aus dem Netz kam. */
+const anteilFlaeche = (se) => !se?.flaeche && (se?.anteil ?? se?.farbe === 'netz');
+
+// σ der Anzeige-Glättung in Bildpunkten: nimmt nur, was feiner ist als der Bildschirm auflöst (bei 5-Minuten-Werten
+// liegt auf dem Telefon rund ein Messwert je Bildpunkt). Ausschläge ab 15 Minuten behalten ≈ 97 % ihrer Höhe.
+const GLAETTUNG_PX = 0.75;
+const NULL_PX = 0.6;         // Strecken flacher als das liegen auf der Nulllinie (die zeichnet sie selbst)
+const DECKUNG_PX = 1.25;     // so nah an der Verbrauchslinie gilt Netzbezug als deckungsgleich
+
+// ------------------------------------------------------------------ Kurven
+/** Anzeigewerte einer Serie: Messwerte, je Segment mit einem Gauß-Kern (σ in Minuten) geglättet, Ränder normiert.
+    Nur für die Zeichnung – Tooltip, Tabelle und Kennzahlen bleiben Messwerte. Positive Gewichte: nie unter null. */
+function anzeigeWerte(punkte, segmente, k, sigma) {
+  const werte = punkte.map((p) => n(p[k]));
+  if (!(sigma > 0.05)) return werte;
+  const aus = werte.slice();
+  const reichweite = 3 * sigma;
+  const nenner = 2 * sigma * sigma;
+  for (const [a, b] of segmente) {
+    for (let i = a; i < b; i += 1) {
+      const x = punkte[i].x;
+      let summe = 0;
+      let gewicht = 0;
+      for (let j = i; j >= a && x - punkte[j].x <= reichweite; j -= 1) {
+        const g = Math.exp(-((x - punkte[j].x) ** 2) / nenner);
+        summe += g * werte[j]; gewicht += g;
+      }
+      for (let j = i + 1; j < b && punkte[j].x - x <= reichweite; j += 1) {
+        const g = Math.exp(-((punkte[j].x - x) ** 2) / nenner);
+        summe += g * werte[j]; gewicht += g;
+      }
+      aus[i] = gewicht > 0 ? summe / gewicht : werte[i];
+    }
+  }
+  return aus;
+}
+
+/** Monotone kubische Hermite-Kurve (Steffen 1990, wie d3.curveMonotoneX) als SVG-Pfad in Bildschirmkoordinaten:
+    geht durch jeden Punkt und bleibt zwischen zwei Nachbarwerten – kein Überschwingen, also nie unter null.
+    zeichne(i) === false lässt die Strecke i → i+1 aus. */
+function kurvenPfad(xs, ys, zeichne) {
+  const anz = xs.length;
+  if (!anz) return '';
+  if (anz === 1) return `M${f1(xs[0])} ${f1(ys[0])}`;
+  const sek = [];
+  for (let i = 0; i < anz - 1; i += 1) {
+    const dx = xs[i + 1] - xs[i];
+    sek.push(dx > 0 ? (ys[i + 1] - ys[i]) / dx : 0);
+  }
+  const m = new Array(anz).fill(0);
+  if (anz === 2) {
+    m[0] = sek[0]; m[1] = sek[0];
+  } else {
+    for (let i = 1; i < anz - 1; i += 1) {
+      const h0 = xs[i] - xs[i - 1];
+      const h1 = xs[i + 1] - xs[i];
+      const p = h0 + h1 > 0 ? (sek[i - 1] * h1 + sek[i] * h0) / (h0 + h1) : 0;
+      m[i] = (Math.sign(sek[i - 1]) + Math.sign(sek[i]))
+        * Math.min(Math.abs(sek[i - 1]), Math.abs(sek[i]), 0.5 * Math.abs(p)) || 0;
+    }
+    // Ränder einseitig, auf Monotonie begrenzt
+    const rand = (sk, nachbar) => {
+      const t = (3 * sk - nachbar) / 2;
+      return t * sk <= 0 ? 0 : Math.abs(t) > 3 * Math.abs(sk) ? 3 * sk : t;
+    };
+    m[0] = rand(sek[0], m[1]);
+    m[anz - 1] = rand(sek[anz - 2], m[anz - 2]);
+  }
+  let d = '';
+  let offen = false;
+  for (let i = 0; i < anz - 1; i += 1) {
+    if (zeichne && !zeichne(i)) { offen = false; continue; }
+    if (!offen) { d += `M${f1(xs[i])} ${f1(ys[i])}`; offen = true; }
+    const dx = (xs[i + 1] - xs[i]) / 3;
+    d += `C${f1(xs[i] + dx)} ${f1(ys[i] + dx * m[i])} ${f1(xs[i + 1] - dx)} ${f1(ys[i + 1] - dx * m[i + 1])} ${f1(xs[i + 1])} ${f1(ys[i + 1])}`;
+  }
+  return d;
+}
+
+// ------------------------------------------------------------------ Schrift messen
+/** Misst Texte in der Schrift einer Diagramm-Klasse (Achsen: --fs-11, Chip: --fs-13). Die Ränder richten sich
+    danach, auch bei vergrößerter Browser-Schrift. Ohne Layout (verborgen) eine Schätzung aus der Schriftgröße. */
+function schriftMesser(ziel) {
+  const probe = s('svg', { class: 'd-mess', 'aria-hidden': 'true', focusable: 'false', width: 1, height: 1 });
+  const text = s('text', { x: 0, y: 20 }, '0');
+  probe.append(text);
+  ziel.append(probe);
+  const groessen = new Map();
+  const breiten = new Map();
+  const stelle = (klasse) => { if (text.getAttribute('class') !== klasse) text.setAttribute('class', klasse); };
+  const groesse = (klasse = 'd-tick') => {
+    if (!groessen.has(klasse)) {
+      stelle(klasse);
+      groessen.set(klasse, parseFloat(getComputedStyle(text).fontSize) || 11);
+    }
+    return groessen.get(klasse);
+  };
+  const breite = (t, klasse = 'd-tick') => {
+    const schluessel = `${klasse}|${t}`;
+    if (!breiten.has(schluessel)) {
+      stelle(klasse);
+      text.textContent = t;
+      let w = 0;
+      try { w = text.getComputedTextLength(); } catch { w = 0; }
+      breiten.set(schluessel, w > 0 ? w : t.length * groesse(klasse) * 0.62);
+    }
+    return breiten.get(schluessel);
+  };
+  return { groesse, breite, fertig: () => probe.remove() };
+}
 
 // ------------------------------------------------------------------ Diagramme
 export function schoenesMax(wert, minimum = 1) {
@@ -87,6 +203,11 @@ export function schoenesMax(wert, minimum = 1) {
   return { max: Math.ceil(m / schritt) * schritt, schritt };
 }
 function tickText(t) { return zahl(t, Number.isInteger(t) ? 0 : t * 10 === Math.round(t * 10) ? 1 : 2); }
+function wertTicks(y) {
+  const liste = [];
+  for (let t = 0; t <= y.max + 1e-9; t += y.schritt) liste.push(t);
+  return liste;
+}
 
 const groessenBeobachter = typeof ResizeObserver === 'function' ? new ResizeObserver((eintraege) => {
   for (const e of eintraege) {
@@ -96,15 +217,9 @@ const groessenBeobachter = typeof ResizeObserver === 'function' ? new ResizeObse
   }
 }) : null;
 
-// Dauerbewegung (Atmen des „Jetzt“-Lichthofs) ruht, solange das Diagramm außer Sicht ist
-const sichtBeobachter = typeof IntersectionObserver === 'function' ? new IntersectionObserver((eintraege) => {
-  for (const e of eintraege) e.target.classList.toggle('d-ausser-sicht', !e.isIntersecting);
-}) : null;
-
 function vorbereiteDiagramm(ziel, zeichne) {
   ziel._zeichne = zeichne;
   if (groessenBeobachter && !ziel._beobachtet) { groessenBeobachter.observe(ziel); ziel._beobachtet = true; }
-  if (sichtBeobachter && !ziel._sichtbarBeobachtet) { sichtBeobachter.observe(ziel); ziel._sichtbarBeobachtet = true; }
 }
 
 /** Einstieg nur bei neuem Inhalt (anderer Tag/Monat, nach Platzhalter) – nicht bei Größenänderung oder stillem Nachladen. */
@@ -120,17 +235,19 @@ function tooltipElement(ziel) {
   return tt;
 }
 
-/** Waagrechtes Punktraster mit Beschriftung, durchgezogene Nulllinie, Einheit über der Skala. */
-function zeichneWertachse(gruppe, { y, sy, links, rechts, oben, einheit }) {
-  for (let t = y.schritt; t <= y.max + 1e-9; t += y.schritt) {
-    const yy = px(sy(t));
-    gruppe.append(s('line', { class: 'd-raster', x1: links, x2: rechts, y1: yy, y2: yy }));
+/** Waagrechtes Haarlinien-Raster mit Beschriftung, Einheit über der Skala (Nulllinie zeichnet der Aufrufer). */
+function zeichneWertachse(gruppe, { y, sy, links, rechts, oben, einheit, fs }) {
+  for (const t of wertTicks(y)) {
+    if (t > 0) {
+      const yy = px(sy(t));
+      gruppe.append(s('line', { class: 'd-raster', x1: links, x2: rechts, y1: yy, y2: yy }));
+    }
+    gruppe.append(s('text', { class: 'd-tick', x: links - 8, y: f1(sy(t) + fs * 0.34), 'text-anchor': 'end' }, tickText(t)));
   }
-  for (let t = 0; t <= y.max + 1e-9; t += y.schritt) {
-    gruppe.append(s('text', { class: 'd-tick', x: links - 7, y: sy(t) + 3.5, 'text-anchor': 'end' }, tickText(t)));
-  }
-  if (einheit) gruppe.append(s('text', { class: 'd-einheit', x: links - 7, y: oben - 9, 'text-anchor': 'end' }, einheit));
+  if (einheit) gruppe.append(s('text', { class: 'd-einheit', x: links - 8, y: f1(ueberSkala(oben, fs)), 'text-anchor': 'end' }, einheit));
 }
+/** Grundlinie einer Beschriftung über der Skala (Einheit, „Jetzt“): frei über der obersten Zahl, wächst mit der Schrift. */
+const ueberSkala = (oben, fs) => oben - fs * 0.4 - 4.5;
 
 /** Verlauf für Flächen: oben die Serienfarbe, nach unten durchsichtig (Deckkraft je Modus in CSS). */
 function flaechenVerlauf(id, farbwert, y1, y2) {
@@ -142,7 +259,7 @@ function flaechenVerlauf(id, farbwert, y1, y2) {
   return v;
 }
 
-/** Weicher Lichthof (vorberechneter Verlauf statt Filter) für „Jetzt“-Punkt und Fadenkreuz. */
+/** Weicher Lichthof (vorberechneter Verlauf statt Filter) – nur für den kleinen „Jetzt“-Punkt. */
 function lichthof(id, farbwert) {
   const v = s('radialGradient', { id },
     s('stop', { offset: '0', class: 'd-hof-innen' }),
@@ -157,7 +274,15 @@ export function linienDiagramm(ziel, cfg) {
   const breite = Math.max(240, Math.round(ziel.clientWidth || 320));
   ziel._breite = breite;
   const y = schoenesMax(cfg.yMax, 1);
-  const r = { l: 34, r: 10, o: 24, u: 24 };
+
+  // Ränder nach gemessener Schrift
+  const mess = schriftMesser(ziel);
+  const fs = mess.groesse('d-tick');
+  const yBreite = Math.max(...wertTicks(y).map((t) => mess.breite(tickText(t))), einheit ? mess.breite(einheit, 'd-einheit') : 0);
+  const zeitBreite = mess.breite('00:00');
+  const plakette = { b: Math.ceil(mess.breite('00:00', 'd-plakette-text')) + 14, h: Math.round(mess.groesse('d-plakette-text')) + 7 };
+  mess.fertig();
+  const r = { l: Math.ceil(yBreite) + 10, r: 8, o: Math.round(fs) + 14, u: Math.round(fs) + 13 };
   const pw = breite - r.l - r.r;
   const ph = hoehe - r.o - r.u;
   const sx = (x) => r.l + (x / 1440) * pw;
@@ -177,67 +302,81 @@ export function linienDiagramm(ziel, cfg) {
   const svg = s('svg', { class: 'd-svg', viewBox: `0 0 ${breite} ${hoehe}`, width: breite, height: hoehe, 'aria-hidden': 'true', focusable: 'false' });
   const defs = s('defs');
   const raster = s('g', { class: 'd-raster-gruppe' });
-  zeichneWertachse(raster, { y, sy, links: r.l, rechts: breite - r.r, oben: r.o, einheit });
-  // Zeitachse: Punktlinien alle 6 Stunden, Stundenstriche wie auf einem Lineal
-  for (const std of [6, 12, 18]) {
-    const xx = px(sx(std * 60));
-    raster.append(s('line', { class: 'd-raster', x1: xx, x2: xx, y1: r.o, y2: grund }));
-  }
-  for (let std = 0; std <= 24; std += 1) {
-    const xx = px(sx(std * 60));
-    const gross = std % 6 === 0;
-    raster.append(s('line', { class: gross ? 'd-strich d-strich-gross' : 'd-strich', x1: xx, x2: xx, y1: px(grund) + 1, y2: px(grund) + (gross ? 5 : 3) }));
-  }
-  const zeitMarken = [0, 6, 12, 18, 24].map((std) => {
-    const anker = std === 0 ? 'start' : std === 24 ? 'end' : 'middle';
-    const el = s('text', { class: 'd-tick', x: sx(std * 60), y: hoehe - 4, 'text-anchor': anker }, `${String(std).padStart(2, '0')}:00`);
-    raster.append(el);
-    return { el, x: sx(std * 60), anker };
-  });
   if (jetzt !== null) {
     // Zukunft des heutigen Tages ganz leicht abgesetzt
     const xj = px(sx(Math.min(1440, Math.max(0, jetzt))));
     raster.append(s('rect', { class: 'd-zukunft', x: xj, y: r.o, width: Math.max(0, breite - r.r - xj), height: Math.max(0, grund - r.o) }));
   }
+  zeichneWertachse(raster, { y, sy, links: r.l, rechts: breite - r.r, oben: r.o, einheit, fs });
+  // Zeitachse: Stundenstriche wie auf einem Lineal, Beschriftung alle 6 Stunden (Enden nur, wenn Platz ist)
+  for (let std = 0; std <= 24; std += 1) {
+    const xx = px(sx(std * 60));
+    const gross = std % 6 === 0;
+    raster.append(s('line', { class: gross ? 'd-strich d-strich-gross' : 'd-strich', x1: xx, x2: xx, y1: px(grund) + 1, y2: px(grund) + (gross ? 5 : 3) }));
+  }
+  const mitEnden = pw / 4 - 1.5 * zeitBreite >= 12;
+  const zeitMarken = (mitEnden ? [0, 6, 12, 18, 24] : [6, 12, 18]).map((std) => {
+    const anker = std === 0 ? 'start' : std === 24 ? 'end' : 'middle';
+    const el = s('text', { class: 'd-tick', x: f1(sx(std * 60)), y: hoehe - 4, 'text-anchor': anker }, `${String(std).padStart(2, '0')}:00`);
+    raster.append(el);
+    return { el, x: sx(std * 60), anker };
+  });
   raster.append(s('line', { class: 'd-achse', x1: r.l, x2: breite - r.r, y1: px(grund), y2: px(grund) }));
   svg.append(defs, raster);
 
-  // Lücken > 20 min (bzw. > 2,5 × üblicher Abstand) unterbrechen die Linie
+  // Lücken > 20 min (bzw. > 2,5 × üblicher Abstand) unterbrechen die Linie; Segmente als Indexbereiche [a, b)
   const abstaende = punkte.slice(1).map((p, i) => p.x - punkte[i].x).filter((d) => d > 0).sort((a, b) => a - b);
   const ueblich = abstaende.length ? abstaende[Math.floor(abstaende.length / 2)] : 5;
   const luecke = Math.max(20, ueblich * 2.5);
   const segmente = [];
-  let aktuell = [];
-  punkte.forEach((p, i) => {
-    if (i > 0 && p.x - punkte[i - 1].x > luecke) { segmente.push(aktuell); aktuell = []; }
-    aktuell.push(p);
-  });
-  if (aktuell.length) segmente.push(aktuell);
+  for (let i = 1, a = 0; i <= punkte.length; i += 1) {
+    if (i === punkte.length || punkte[i].x - punkte[i - 1].x > luecke) { if (i > a) segmente.push([a, i]); a = i; }
+  }
 
-  // Linien: Strecken, die ganz auf null liegen, zeichnet die Nulllinie selbst (keine farbige Grundlinie)
-  const linienPfad = (seg, k) => seg.map((p, i) => {
-    const zeichnen = i > 0 && !(n(p[k]) <= NULL_GRENZE && n(seg[i - 1][k]) <= NULL_GRENZE);
-    return `${zeichnen ? 'L' : 'M'}${sx(p.x).toFixed(1)} ${sy(p[k]).toFixed(1)}`;
-  }).join('');
+  // Anzeigewerte (geglättet) und Bildschirmkoordinaten je Serie
+  const sigma = istZahl(cfg.glaettung) ? Math.max(0, cfg.glaettung) : (1440 / pw) * GLAETTUNG_PX;
+  const xPx = punkte.map((p) => sx(p.x));
+  const yPx = new Map(serien.map((se) => [se.schluessel, anzeigeWerte(punkte, segmente, se.schluessel, sigma).map(sy)]));
+  const flaechenPfad = (ys, a, b) => `${kurvenPfad(xPx.slice(a, b), ys.slice(a, b))}L${f1(xPx[b - 1])} ${f1(grund)}L${f1(xPx[a])} ${f1(grund)}Z`;
+
   const gruppe = s('g', { class: 'd-serien' });
+  // Flächen: Solar als Verlauf von der Spitze der Kurve bis zur Nulllinie, darüber der Netzbezug als Kupfer-Tönung
   for (const se of serien) {
     if (!se.flaeche) continue;
-    // Verlauf von der Spitze der Serie bis zur Nulllinie: hellster Ton direkt unter der Kurve
-    const spitze = Math.max(0, ...punkte.map((p) => n(p[se.schluessel])));
+    const ys = yPx.get(se.schluessel);
     const id = neueId('verlauf');
-    defs.append(flaechenVerlauf(id, farbe(se), Math.min(sy(spitze), grund - 1), grund));
-    for (const seg of segmente) {
-      if (seg.length < 2) continue;
-      const d = seg.map((p, i) => `${i ? 'L' : 'M'}${sx(p.x).toFixed(1)} ${sy(p[se.schluessel]).toFixed(1)}`).join('');
-      const fd = `${d}L${sx(seg[seg.length - 1].x).toFixed(1)} ${grund.toFixed(1)}L${sx(seg[0].x).toFixed(1)} ${grund.toFixed(1)}Z`;
-      gruppe.append(s('path', { class: 'd-flaeche', d: fd, fill: `url(#${id})` }));
+    defs.append(flaechenVerlauf(id, farbe(se), Math.min(Math.min(...ys, grund), grund - 1), grund));
+    for (const [a, b] of segmente) {
+      if (b - a >= 2) gruppe.append(s('path', { class: 'd-flaeche', d: flaechenPfad(ys, a, b), fill: `url(#${id})` }));
     }
   }
-  // Reihenfolge: Netzbezug unten, Solar oben
-  for (const se of [...serien].reverse()) {
+  for (const se of serien) {
+    if (!anteilFlaeche(se)) continue;
+    const ys = yPx.get(se.schluessel);
+    for (const [a, b] of segmente) {
+      if (b - a < 2 || ys.slice(a, b).every((v) => grund - v < NULL_PX)) continue;
+      const anteil = s('path', { class: 'd-anteil', d: flaechenPfad(ys, a, b) });
+      anteil.style.setProperty('--d-farbe', farbe(se));
+      gruppe.append(anteil);
+    }
+  }
+  // Linien von unten nach oben: Verbrauch, Netzbezug (gestrichelt, über dem Verbrauch), Solar zuoberst.
+  // Wo der Netzbezug den ganzen Verbrauch deckt, ist die Verbrauchslinie die Oberkante der Kupferfläche.
+  const rang = (se) => (se.flaeche ? 2 : strichArt(se) ? 1 : 0);
+  const folge = serien.map((se, i) => [se, i]).sort((a, b) => rang(a[0]) - rang(b[0]) || a[1] - b[1]).map(([se]) => se);
+  const durchgezogen = serien.filter((o) => !o.flaeche && !strichArt(o));
+  for (const se of folge) {
     const art = strichArt(se);
-    for (const seg of segmente) {
-      const d = linienPfad(seg, se.schluessel);
+    const ys = yPx.get(se.schluessel);
+    const unter = anteilFlaeche(se) ? durchgezogen.filter((o) => o !== se).map((o) => yPx.get(o.schluessel)) : [];
+    for (const [a, b] of segmente) {
+      const zeichne = (i) => {
+        const j = a + i;
+        if (grund - ys[j] < NULL_PX && grund - ys[j + 1] < NULL_PX) return false;
+        return !unter.some((u) => Math.abs(u[j] - ys[j]) < DECKUNG_PX && Math.abs(u[j + 1] - ys[j + 1]) < DECKUNG_PX);
+      };
+      const d = kurvenPfad(xPx.slice(a, b), ys.slice(a, b), zeichne);
+      if (!d) continue;
       const linie = s('path', { class: `d-linie${art ? ` d-linie-${art}` : ''}${se.flaeche ? ' d-linie-haupt' : ''}`, d });
       linie.style.setProperty('--d-farbe', farbe(se));
       gruppe.append(linie);
@@ -245,42 +384,39 @@ export function linienDiagramm(ziel, cfg) {
   }
   svg.append(gruppe);
 
-  // „Jetzt“: feine senkrechte Linie, Beschriftung, leuchtender Punkt am letzten Messwert der ersten Serie
+  // „Jetzt“: feine senkrechte Linie, Beschriftung, kleiner Punkt mit Lichthof am letzten Wert der ersten Serie
   if (jetzt !== null && punkte.length) {
     const xj = px(sx(Math.min(1440, Math.max(0, jetzt))));
     const marke = s('g', { class: 'd-jetzt' });
     marke.append(s('line', { class: 'd-jetzt-linie', x1: xj, x2: xj, y1: r.o - 4, y2: grund }));
     const anker = xj < r.l + 20 ? 'start' : xj > breite - r.r - 20 ? 'end' : 'middle';
-    marke.append(s('text', { class: 'd-jetzt-text', x: anker === 'start' ? xj - 3 : anker === 'end' ? xj + 3 : xj, y: r.o - 9, 'text-anchor': anker }, 'JETZT'));
-    const letzter = punkte[punkte.length - 1];
+    marke.append(s('text', { class: 'd-jetzt-text', x: anker === 'start' ? xj - 3 : anker === 'end' ? xj + 3 : xj, y: f1(ueberSkala(r.o, fs)), 'text-anchor': anker }, 'Jetzt'));
+    const i = punkte.length - 1;
     const se0 = serien[0];
-    if (se0 && jetzt - letzter.x <= Math.max(luecke, 30) && jetzt >= letzter.x - 10) {
+    if (se0 && jetzt - punkte[i].x <= Math.max(luecke, 30) && jetzt >= punkte[i].x - 10) {
       const hof = neueId('hof');
       defs.append(lichthof(hof, farbe(se0)));
-      const cx = sx(letzter.x).toFixed(1);
-      const cy = sy(letzter[se0.schluessel]).toFixed(1);
-      marke.append(s('circle', { class: 'd-jetzt-hof', cx, cy, r: 12, fill: `url(#${hof})` }));
-      const punkt = s('circle', { class: 'd-jetzt-punkt', cx, cy, r: 3.5 });
+      const cx = f1(xPx[i]);
+      const cy = f1(yPx.get(se0.schluessel)[i]);
+      marke.append(s('circle', { class: 'd-jetzt-hof', cx, cy, r: 11, fill: `url(#${hof})` }));
+      const punkt = s('circle', { class: 'd-jetzt-punkt', cx, cy, r: 4 });
       punkt.style.setProperty('--d-farbe', farbe(se0));
       marke.append(punkt);
     }
     svg.append(marke);
   }
 
-  // Fadenkreuz, Punkte je Serie (Solar zuoberst) und Zeit-Plakette auf der Zeitachse
+  // Fadenkreuz, Punkte je Serie (Reihenfolge wie die Linien) und Zeit-Plakette auf der Zeitachse
   const kreuz = s('line', { class: 'd-fadenkreuz', y1: r.o, y2: grund, visibility: 'hidden' });
-  const hofId = neueId('hof');
-  if (serien[0]) defs.append(lichthof(hofId, farbe(serien[0])));
-  const kreuzHof = s('circle', { class: 'd-punkt-hof', r: 11, fill: `url(#${hofId})`, visibility: 'hidden' });
-  const marken = serien.map((se) => {
+  const marken = new Map(serien.map((se) => {
     const m = s('circle', { class: 'd-punkt', r: 4, visibility: 'hidden' });
     m.style.setProperty('--d-farbe', farbe(se));
-    return m;
-  });
-  const plakettenText = s('text', { class: 'd-plakette-text', x: 0, y: 3.6, 'text-anchor': 'middle' });
-  const plakette = s('g', { class: 'd-plakette', visibility: 'hidden' },
-    s('rect', { class: 'd-plakette-grund', x: -20, y: -8.5, width: 40, height: 17, rx: 8.5 }), plakettenText);
-  svg.append(kreuz, kreuzHof, ...[...marken].reverse(), plakette);
+    return [se.schluessel, m];
+  }));
+  const plakettenText = s('text', { class: 'd-plakette-text', x: 0, y: f1(fs * 0.34), 'text-anchor': 'middle' });
+  const plakettenGruppe = s('g', { class: 'd-plakette', visibility: 'hidden' },
+    s('rect', { class: 'd-plakette-grund', x: -plakette.b / 2, y: -plakette.h / 2, width: plakette.b, height: plakette.h, rx: plakette.h / 2 }), plakettenText);
+  svg.append(kreuz, ...folge.map((se) => marken.get(se.schluessel)), plakettenGruppe);
 
   // Einstieg: ruhiger Wisch von links nach rechts (SMIL im clipPath, läuft auch in Safari), nicht bei reduzierter Bewegung
   const einblenden = sollEinblenden(ziel, `linie|${datum || ''}|${serien.map((se) => se.schluessel).join(',')}`);
@@ -310,28 +446,25 @@ export function linienDiagramm(ziel, cfg) {
     if (!punkte.length) return;
     index = Math.max(0, Math.min(punkte.length - 1, i));
     const p = punkte[index];
-    const x = sx(p.x);
+    const x = xPx[index];
     const xk = px(x);
     kreuz.setAttribute('x1', xk); kreuz.setAttribute('x2', xk); kreuz.setAttribute('visibility', 'visible');
-    serien.forEach((se, k) => {
-      marken[k].setAttribute('cx', x);
-      marken[k].setAttribute('cy', sy(p[se.schluessel]));
-      marken[k].setAttribute('visibility', 'visible');
-    });
-    if (serien[0]) {
-      kreuzHof.setAttribute('cx', x);
-      kreuzHof.setAttribute('cy', sy(p[serien[0].schluessel]));
-      kreuzHof.setAttribute('visibility', 'visible');
+    // Punkte sitzen auf der gezeichneten Kurve; der Tooltip nennt die Messwerte
+    for (const se of serien) {
+      const m = marken.get(se.schluessel);
+      m.setAttribute('cx', f1(x));
+      m.setAttribute('cy', f1(yPx.get(se.schluessel)[index]));
+      m.setAttribute('visibility', 'visible');
     }
     plakettenText.textContent = uhrText(p.x);
-    const xp = Math.max(r.l + 20, Math.min(breite - r.r - 20, x));
-    plakette.setAttribute('transform', `translate(${xp.toFixed(1)} ${(hoehe - 8.5).toFixed(1)})`);
-    plakette.setAttribute('visibility', 'visible');
+    const halb = plakette.b / 2;
+    const xp = Math.max(r.l + halb, Math.min(breite - r.r - halb, x));
+    plakettenGruppe.setAttribute('transform', `translate(${f1(xp)} ${f1(hoehe - plakette.h / 2 - 0.5)})`);
+    plakettenGruppe.setAttribute('visibility', 'visible');
     // Achsenbeschriftungen unter der Plakette ausblenden statt halb verdecken
     for (const m of zeitMarken) {
-      const w = m.breite || (m.breite = (m.el.getComputedTextLength?.() || 0) || 31);
-      const von = m.anker === 'start' ? m.x : m.anker === 'end' ? m.x - w : m.x - w / 2;
-      m.el.style.opacity = von < xp + 24 && von + w > xp - 24 ? '0' : '';
+      const von = m.anker === 'start' ? m.x : m.anker === 'end' ? m.x - zeitBreite : m.x - zeitBreite / 2;
+      m.el.style.opacity = von < xp + halb + 4 && von + zeitBreite > xp - halb - 4 ? '0' : '';
     }
 
     const zeilen = tooltip(p).filter(Boolean);
@@ -339,7 +472,7 @@ export function linienDiagramm(ziel, cfg) {
     tt.replaceChildren(h('div', { class: 'tt-zeit', text: `${uhrText(p.x)} Uhr` }),
       ...zeilen.map((zl) => {
         const se = zl.farbe ? serien.find((x2) => x2.farbe === zl.farbe) : null;
-        const art = se?.flaeche ? ' tt-flaeche' : strichArt(se) ? ` tt-${strichArt(se)}` : '';
+        const art = se?.flaeche ? ' tt-flaeche' : strichArt(se) ? ` tt-${strichArt(se)}${anteilFlaeche(se) ? ' tt-anteil' : ''}` : '';
         const trenner = !zl.farbe && vorherFarbig;   // Werte ohne Linie im Diagramm durch Haarlinie abgesetzt
         vorherFarbig = !!zl.farbe;
         return h('div', { class: `tt-zeile${trenner ? ' tt-trenner' : ''}` },
@@ -350,7 +483,7 @@ export function linienDiagramm(ziel, cfg) {
     const massstab = ziel.clientWidth / breite;
     const pxl = x * massstab;
     const w = tt.offsetWidth;
-    let links = pxl < ziel.clientWidth / 2 ? pxl + 10 : pxl - 10 - w;
+    let links = pxl < ziel.clientWidth / 2 ? pxl + 12 : pxl - 12 - w;
     // darf bis 10 px in den Innenrand der Karte ragen, damit das Fadenkreuz auch mittig frei bleibt
     links = Math.max(-10, Math.min(ziel.clientWidth - w + 10, links));
     tt.style.transform = `translate(${links}px, ${-8}px)`;
@@ -360,10 +493,9 @@ export function linienDiagramm(ziel, cfg) {
     index = -1;
     tt.hidden = true;
     kreuz.setAttribute('visibility', 'hidden');
-    kreuzHof.setAttribute('visibility', 'hidden');
-    plakette.setAttribute('visibility', 'hidden');
+    plakettenGruppe.setAttribute('visibility', 'hidden');
     for (const m of zeitMarken) m.el.style.opacity = '';
-    marken.forEach((m) => m.setAttribute('visibility', 'hidden'));
+    for (const m of marken.values()) m.setAttribute('visibility', 'hidden');
   };
   const naechster = (clientX) => {
     const rect = svg.getBoundingClientRect();
@@ -407,13 +539,25 @@ export function balkenDiagramm(ziel, cfg) {
   const breite = Math.max(240, Math.round(ziel.clientWidth || 320));
   ziel._breite = breite;
   const hoehe = 200;
-  const r = { l: 34, r: 40, o: 30, u: 24 };
+  const anzahl = tageImMonat(jahr, monat);
+  const y = schoenesMax(Math.max(...tage.map((t) => n(t.pv_kwh))), 1);
+  const mitSchnitt = istZahl(schnitt) && tage.length >= 2;
+  const schnittText = mitSchnitt ? `Ø${NBSP}${kwhZahl(schnitt)}` : '';
+
+  // Ränder nach gemessener Schrift
+  const mess = schriftMesser(ziel);
+  const fs = mess.groesse('d-tick');
+  const yBreite = Math.max(...wertTicks(y).map((t) => mess.breite(tickText(t))), mess.breite('kWh', 'd-einheit'));
+  const chipFs = mess.groesse('d-chip-text');
+  const refBreite = mitSchnitt ? mess.breite(schnittText, 'd-referenz-text') : 0;
+  const tagBreite = mess.breite('30');
+  mess.fertig();
+  const chipH = Math.round(chipFs) + 9;
+  const r = { l: Math.ceil(yBreite) + 10, r: Math.max(10, Math.ceil(refBreite) + 12), o: Math.max(30, chipH + 9), u: Math.round(fs) + 13 };
   const pw = breite - r.l - r.r;
   const ph = hoehe - r.o - r.u;
-  const anzahl = tageImMonat(jahr, monat);
   const slot = pw / anzahl;
   const bw = Math.max(3, Math.min(14, slot * 0.54));       // schlank: gut die Hälfte des Platzes, Rest ist Luft
-  const y = schoenesMax(Math.max(...tage.map((t) => n(t.pv_kwh))), 1);
   const sy = (v) => r.o + ph - (Math.min(Math.max(0, v), y.max) / y.max) * ph;
   const grund = sy(0);
   const nachTag = new Map(tage.map((t) => [Number(t.datum.slice(8, 10)), t]));
@@ -426,54 +570,49 @@ export function balkenDiagramm(ziel, cfg) {
   const svg = s('svg', { class: 'd-svg', viewBox: `0 0 ${breite} ${hoehe}`, width: breite, height: hoehe, 'aria-hidden': 'true', focusable: 'false' });
   const verlauf = neueId('balken');
   const verlaufAktiv = neueId('balken-aktiv');
-  const glutFilter = neueId('glut');
   const defs = s('defs', {},
     s('linearGradient', { id: verlauf, x1: 0, y1: 0, x2: 0, y2: 1 },
       s('stop', { offset: '0', class: 'd-balken-oben' }), s('stop', { offset: '1', class: 'd-balken-unten' })),
     s('linearGradient', { id: verlaufAktiv, x1: 0, y1: 0, x2: 0, y2: 1 },
-      s('stop', { offset: '0', class: 'd-balken-aktiv-oben' }), s('stop', { offset: '1', class: 'd-balken-aktiv-unten' })),
-    // Glühen nur um den einen gewählten Balken (kleine Fläche)
-    s('filter', { id: glutFilter, x: '-300%', y: '-25%', width: '700%', height: '150%' }, s('feGaussianBlur', { stdDeviation: 3.5 })));
+      s('stop', { offset: '0', class: 'd-balken-aktiv-oben' }), s('stop', { offset: '1', class: 'd-balken-aktiv-unten' })));
   const raster = s('g', { class: 'd-raster-gruppe' });
-  zeichneWertachse(raster, { y, sy, links: r.l, rechts: breite - r.r, oben: r.o, einheit: 'kWh' });
+  zeichneWertachse(raster, { y, sy, links: r.l, rechts: breite - r.r, oben: r.o, einheit: 'kWh', fs });
   raster.append(s('line', { class: 'd-achse', x1: r.l, x2: breite - r.r, y1: px(grund), y2: px(grund) }));
-  for (let tag = 1; tag <= anzahl; tag += 1) {
-    if ([1, 5, 10, 15, 20, 25, 30].includes(tag)) {
-      raster.append(s('text', { class: 'd-tick', x: xMitte(tag), y: hoehe - 4, 'text-anchor': 'middle' }, String(tag)));
-    }
+  // Tagesbeschriftung: so dicht, wie die Schrift Platz lässt (große Schrift: nur 1, 10, 20, 30)
+  const abstand = (liste) => Math.min(...liste.slice(1).map((t, i) => (t - liste[i]) * slot));
+  const tagMarken = [[1, 5, 10, 15, 20, 25, 30], [1, 10, 20, 30], [1, 15, 30]]
+    .find((liste) => abstand(liste) >= tagBreite + 6) || [1, 15, 30];
+  for (const tag of tagMarken) {
+    if (tag <= anzahl) raster.append(s('text', { class: 'd-tick', x: f1(xMitte(tag)), y: hoehe - 4, 'text-anchor': 'middle' }, String(tag)));
   }
   if (heuteTag && heuteTag <= anzahl) {
     // heutiger Tag: kleiner Punkt unter der Achse (der Wert wächst noch)
-    raster.append(s('circle', { class: 'd-heute-punkt', cx: xMitte(heuteTag).toFixed(1), cy: (grund + 6.5).toFixed(1), r: 1.75 }));
+    raster.append(s('circle', { class: 'd-heute-punkt', cx: f1(xMitte(heuteTag)), cy: f1(grund + 6.5), r: 1.75 }));
   }
   const markierung = s('rect', { class: 'd-auswahl', y: r.o - 6, width: Math.max(4, slot - 1), height: ph + 6, rx: Math.min(6, slot / 2), visibility: 'hidden' });
-  const glut = s('path', { class: 'd-balken-glut', filter: `url(#${glutFilter})`, visibility: 'hidden' });
-  svg.append(defs, raster, markierung, glut);
+  svg.append(defs, raster, markierung);
 
   const einblenden = sollEinblenden(ziel, `balken|${kennung}`);
   if (einblenden) svg.classList.add('d-rein');
   const balken = s('g', { class: 'd-balken-gruppe' });
-  const balkenPfade = new Map();
   for (let tag = 1; tag <= anzahl; tag += 1) {
     const t = nachTag.get(tag);
     if (!t || !istZahl(t.pv_kwh)) continue;
     const v = n(t.pv_kwh);
     const bh = Math.max(2, grund - sy(v));
-    const d = balkenPfad(xBalken(tag), grund - bh, bw, bh, bw / 2);
-    balkenPfade.set(tag, d);
-    const b = s('path', { class: v > 0 ? 'd-balken' : 'd-balken d-balken-null', d, 'data-tag': tag });
+    const b = s('path', { class: v > 0 ? 'd-balken' : 'd-balken d-balken-null', d: balkenPfad(xBalken(tag), grund - bh, bw, bh, bw / 2), 'data-tag': tag });
     b.style.setProperty('--i', String(tag - 1));
     balken.append(b);
   }
   svg.append(balken);
-  if (istZahl(schnitt) && tage.length >= 2) {
+  if (mitSchnitt) {
     const ys = px(sy(schnitt));
     svg.append(s('line', { class: 'd-referenz', x1: r.l, x2: breite - r.r, y1: ys, y2: ys }));
-    svg.append(s('text', { class: 'd-referenz-text', x: breite - r.r + 6, y: ys + 3.5, 'text-anchor': 'start' }, `Ø${NBSP}${kwhZahl(schnitt)}`));
+    svg.append(s('text', { class: 'd-referenz-text', x: breite - r.r + 6, y: f1(ys + fs * 0.34), 'text-anchor': 'start' }, schnittText));
   }
   // Wert-Chip über dem gewählten Balken
-  const chipText = s('text', { class: 'd-chip-text', x: 0, y: 4, 'text-anchor': 'middle' });
-  const chipGrund = s('rect', { class: 'd-chip-grund', y: -9.5, height: 19, rx: 9.5 });
+  const chipText = s('text', { class: 'd-chip-text', x: 0, y: f1(chipFs * 0.35), 'text-anchor': 'middle' });
+  const chipGrund = s('rect', { class: 'd-chip-grund', y: -chipH / 2, height: chipH, rx: chipH / 2 });
   const chip = s('g', { class: 'd-chip', visibility: 'hidden' }, chipGrund, chipText);
   svg.append(chip);
 
@@ -493,25 +632,20 @@ export function balkenDiagramm(ziel, cfg) {
       if (!b.classList.contains('d-balken-null')) b.style.fill = `url(#${aktiv ? verlaufAktiv : verlauf})`;
     }
     if (!t) {
-      for (const el of [markierung, glut, chip]) el.setAttribute('visibility', 'hidden');
+      for (const el of [markierung, chip]) el.setAttribute('visibility', 'hidden');
       return;
     }
-    markierung.setAttribute('x', (r.l + (tag - 1) * slot + 0.5).toFixed(1));
+    markierung.setAttribute('x', f1(r.l + (tag - 1) * slot + 0.5));
     markierung.setAttribute('visibility', 'visible');
-    const v = n(t.pv_kwh);
-    if (v > 0 && balkenPfade.has(tag)) {
-      glut.setAttribute('d', balkenPfade.get(tag));
-      glut.setAttribute('visibility', 'visible');
-    } else glut.setAttribute('visibility', 'hidden');
     chipText.textContent = `${kwhZahl(t.pv_kwh)}${NBSP}kWh`;
     const gemessen = chipText.getComputedTextLength ? chipText.getComputedTextLength() : 0;
-    const cw = Math.ceil((gemessen > 0 ? gemessen : chipText.textContent.length * 6.3) + 16);
-    chipGrund.setAttribute('x', (-cw / 2).toFixed(1));
+    const cw = Math.ceil((gemessen > 0 ? gemessen : chipText.textContent.length * chipFs * 0.6) + 20);
+    chipGrund.setAttribute('x', f1(-cw / 2));
     chipGrund.setAttribute('width', cw);
     // Messwert-Fahne oben auf der Auswahlspalte: verdeckt nie einen Balken
     const xc = Math.max(r.l + cw / 2, Math.min(breite - r.r - cw / 2, xMitte(tag)));
-    const yc = r.o - 15;
-    chip.setAttribute('transform', `translate(${xc.toFixed(1)} ${yc.toFixed(1)})`);
+    const yc = r.o - 6 - chipH / 2 - 2;
+    chip.setAttribute('transform', `translate(${f1(xc)} ${f1(yc)})`);
     chip.setAttribute('visibility', 'visible');
   };
   const waehle = (tag, perTaste) => {

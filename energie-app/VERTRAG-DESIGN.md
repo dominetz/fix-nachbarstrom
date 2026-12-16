@@ -124,3 +124,33 @@ dieser Runde der QA; wer sie bricht, meldet es, statt sie zu ändern.
 - Prüfbilder: `devices['iPhone 13']` mit fester Uhr in Server (`/tmp/lead-werkzeug/start_zeit.py <port> <zeit>`)
   und Browser (`page.clock.setFixedTime`): Wintertag 2026-12-15T13:30+01:00, Winterabend 2026-12-15T19:30+01:00,
   Sommermittag 2026-06-21T12:30+02:00; hell und dunkel; Login `demo`/`demo`, zwei Anlagen.
+
+## Feinschliff (nach unabhängigem Design-Review, 16.12.)
+
+Urteil des Reviews: professionell und futuristisch ja, „edel“ noch nicht ganz: zu viel Glühen und Grün,
+spielerische Meilenstein-Wand, zu viele Schriftstile, KPI-Leisten brechen auf 320–360 px. Beschlossen:
+
+1. **Glüh-Budget:** Glühen nur für Energieflüsse der Szene, den Sonnenjahr-Ring der Story und den kleinen
+   „Jetzt“-Punkt im Diagramm. Kein Glühen an Knöpfen, Tab-Markierung, Balken/Pegeln, Meilensteinen,
+   Akku-Grafik, Überschriften, Karten. Nur die Szene animiert dauerhaft (kein pulsierender Live-Punkt,
+   kein glühender Story-Knopf).
+2. **Grün-Budget:** je Ablauf ein gefüllter grüner Knopf (Login „Anmelden“, Story „Bild teilen“, auf Live
+   die Speicher-Beratung als kompakter Knopf ohne Pfeil-Scheibe und ohne URL-Zeile). Alles andere ist
+   sekundär: 48 px hoch, Haarlinie, Text in `--text`, Symbol darf `--gruen-text` sein. Datenbalken dürfen
+   grün sein, ohne Glühen.
+3. **Schriftskala** (Token `--fs-11 … --fs-56`, `--fw-*` in app.css): nur diese Größen. Großbuchstaben mit
+   Sperrung nur als Augenbraue einer Karte (11/600/+.08 em). Beschriftungen, Legenden, „Erledigt“,
+   „Störung“, Unterzeilen: Satzschreibung 13/500. Zahlen 300. Keine Silbentrennung mitten im Wort
+   (kein `overflow-wrap: anywhere` für Labels), Wert und Einheit nie getrennt (`white-space: nowrap`).
+4. **Abstände:** Karten-Innenabstand 20 px, innerhalb eines Abschnitts 16 px, zwischen Abschnitten 40 px.
+5. **Schätzungen:** „geschätzt“ einmal im Karten-Label statt „ca.“ vor jeder Zahl derselben Karte; „ca.“
+   nur bei einzeln stehenden Schätzwerten. Fußnoten 13 px in `--text-3`, höchstens zwei Zeilen, Details im „i“.
+6. **Keine Akzentstreifen** links an abgerundeten Karten (Tipps, Meldungen): Symbol + Wort genügen.
+7. **Wiederholungen vermeiden:** Anlagen-Kenndaten nur im Kopf (die Anlagenwahl zeigt nur Namen),
+   Tipps wiederholen keine Kacheln, das Speicher-Angebot erscheint einmal (Karte, nicht zusätzlich als Tipp),
+   Meldungen sagen „alles in Ordnung“ einmal.
+8. **Zahlen:** Tausender immer mit geschütztem Leerzeichen wie `Intl` de-AT („1 550“), auch in Texten vom Server.
+9. **Hell = Dunkel an Qualität:** Solarjahr-Kachel im hellen Modus hell; Szene im hellen Modus nachts
+   als Modell in der Dämmerung (blaugrauer Himmel, zart warme Fenster), nicht Tageshimmel mit Mond.
+10. **Szene-HUD:** Bezugslinien kurz (≤ 40 px) oder keine, alle Chips gleich groß mit Platz für die
+    Unterzeile, nachts kleinere Lichtpunkte mit kurzem Schweif (keine „Lichterkette“).

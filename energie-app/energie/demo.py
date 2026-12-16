@@ -497,6 +497,15 @@ def _folgemonat(jahr: int, monat: int) -> tuple[int, int]:
     return (jahr + 1, 1) if monat == 12 else (jahr, monat + 1)
 
 
+MONATSNAMEN = ("Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+               "November", "Dezember")
+
+
+def _datum_text(tag: date) -> str:
+    """Datum für Meldungstexte wie in der App über dem Text (Intl de-AT): „5. Juni“, nicht „05.06.“."""
+    return f"{tag.day}. {MONATSNAMEN[tag.month - 1]}"
+
+
 # ---------------------------------------------------------------------------
 # Datenquelle
 # ---------------------------------------------------------------------------
@@ -673,7 +682,7 @@ class DemoDatenquelle:
             zeit=beginn,
             stufe="stoerung",
             titel="Verbindung kurz unterbrochen",
-            text=(f"Am {beginn:%d.%m.} war die Anlage von {beginn:%H:%M} bis {ende:%H:%M} Uhr nicht mit "
+            text=(f"Am {_datum_text(beginn)} war die Anlage von {beginn:%H:%M} bis {ende:%H:%M} Uhr nicht mit "
                   "dem Internet verbunden, zum Beispiel wegen eines Neustarts des WLAN-Routers. "
                   "Die Anlage hat normal weiter Strom erzeugt, die Werte wurden nachgeladen."),
             erledigt=True,

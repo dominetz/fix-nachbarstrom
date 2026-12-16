@@ -14,6 +14,8 @@
 // „Meilensteine“ statt „Abzeichen“ in allen Ansichten, Monat zeigt für heute dieselben Werte wie Heute,
 // gesperrter Blätterknopf gibt den Fokus weiter, Tastatur-Rundgang vor- und rückwärts (Fokus sichtbar, nie unter
 // Kopfzeile oder Tab-Leiste; auch bei 150 % Schrift). C und D laufen gleichzeitig.
+// Kontext E (Feinschliff): Abmelden und abgelaufene Sitzung räumen die eigenen Merker („fixpv.*“) aus localStorage,
+// nur der einmalige iOS-Hinweis bleibt; fremde Schlüssel bleiben unberührt.
 // Ausgabe JSON auf stdout: {ereignisse: [{art, phase, text, url, status}], <Szenario>: {...}, ...}
 // Exit 0: durchgelaufen (bewertet wird in Python), 2: Chromium startet nicht (Test wird übersprungen).
 'use strict';
@@ -669,6 +671,61 @@ async function kontextD(browser, basis, ergebnis) {
   }
 }
 
+// Merker, wie sie die App anlegt (Anlage, gezeigte Feier, Meilensteine, weggeklickter Tipp, iOS-Hinweis), und ein
+// fremder Schlüssel derselben Herkunft
+function merkerSetzen() {
+  const werte = {
+    'fixpv.ios-hinweis': 'weg', 'fixpv.anlage': 'demo-2', 'fixpv.feier.demo-1.2026-12-15': '1',
+    'fixpv.abzeichen.demo-1': '["erste_mwh"]', 'fixpv.tipp.jetzt_verbrauchen.2026-12-15': 'weg', 'andere.app': '1',
+  };
+  for (const [schluessel, wert] of Object.entries(werte)) localStorage.setItem(schluessel, wert);
+}
+function merkerLesen() { return Object.keys(localStorage).sort(); }
+
+async function kontextE(browser, basis, ergebnis) {
+  const zustand = { phase: 'start' };
+  const kontext = await browser.newContext({ viewport: ANSICHT });
+  const seite = await kontext.newPage();
+  beobachte(seite, ergebnis, zustand, 'E');
+  const m = {};
+  ergebnis.merker = m;
+  try {
+    await seite.goto(`${basis}/`);
+    await seite.waitForSelector('#login:not([hidden])');
+    zustand.phase = 'angemeldet';
+    await anmelden(seite);
+
+    // „Abmelden“ unter den Meldungen
+    await seite.evaluate(merkerSetzen);
+    await ansicht(seite, 'meldungen');
+    zustand.phase = 'abgemeldet';
+    await seite.click('#abmelden');
+    await seite.waitForSelector('#login:not([hidden])');
+    await seite.waitForTimeout(500);   // späte Abrufe dürften nichts mehr anlegen
+    m.abmelden = await seite.evaluate(merkerLesen);
+    m.adresse_nach_abmelden = await seite.evaluate(() => location.hash);
+
+    // Gleich wieder anmelden, ohne neu zu laden: Wer sich bewusst abgemeldet hat, beginnt wieder bei „Live“
+    // (anmelden() wartet auf die Live-Ansicht)
+    zustand.phase = 'wieder_angemeldet';
+    await anmelden(seite);
+    m.ansicht_nach_anmelden = await seite.evaluate(() => location.hash || 'live');
+
+    // Sitzung läuft ab, der nächste Abruf bekommt 401
+    await seite.evaluate(merkerSetzen);
+    await kontext.clearCookies();
+    zustand.phase = 'sitzung_weg';
+    await seite.click('.anlage-chip[data-anlage="demo-2"]');   // holt neue Werte (Heute liegt schon im Speicher)
+    await seite.waitForSelector('#login:not([hidden])');
+    await seite.waitForTimeout(500);
+    m.abgelaufen = await seite.evaluate(merkerLesen);
+  } catch (fehler) {
+    ergebnis.ablauf_fehler ||= `E/${zustand.phase}: ${fehler}`;
+  } finally {
+    await kontext.close();
+  }
+}
+
 async function main(basis) {
   let browser;
   try {
@@ -681,6 +738,7 @@ async function main(basis) {
   try {
     await kontextA(browser, basis, ergebnis);
     if (!ergebnis.ablauf_fehler) await kontextB(browser, basis, ergebnis);
+    if (!ergebnis.ablauf_fehler) await kontextE(browser, basis, ergebnis);
     // C und D sind unabhängig voneinander: gleichzeitig (spart rund 15 s)
     if (!ergebnis.ablauf_fehler) await Promise.all([kontextC(browser, basis, ergebnis), kontextD(browser, basis, ergebnis)]);
   } finally {
