@@ -63,7 +63,7 @@ Auf GitHub laufen die Tests bei jeder Änderung unter `energie-app/`
 ## Umstellen auf Huawei
 
 1. **Northbound-API-Konto anlegen.** Im FusionSolar-Portal als Firmen-Administrator:
-   **System → Company Management → Northbound Management → Add** [3].
+   **System → Company Management → Northbound Management → Add** [3] (Referenz 26.2.0, Kap. 3.2.1).
    - Eigener Benutzer nur für diese App. Der Name darf nicht der FusionSolar-Login sein,
      Passwort 8 bis 32 Zeichen [3].
    - *Associated user*: ein Benutzer, der unter *User Management* für die Anlagen
@@ -71,22 +71,42 @@ Auf GitHub laufen die Tests bei jeder Änderung unter `energie-app/`
    - *Deadline* ist das Ende der Datenbereitstellung [3]: Datum notieren.
    - *Basic APIs* einschalten [3].
    - **Nur die benötigten Anlagen freigeben.** Die Auswahl „ganze Firma“ umfasst auch alle
-     künftigen Anlagen [3].
-2. **Einstellungen setzen** (`.env`):
+     künftigen Anlagen [3]. Eine Anlage erst binden, wenn Schritt 2 für sie erledigt ist
+     (Referenz 26.2.0, Kap. 3.2).
+2. **Je Anlage: Zustimmung des Eigentümers und Freigabe „API Access“.** Im API-Konto-Modus holt
+   der Firmen-Administrator die Autorisierung des Eigentümers ein, bevor er das API-Konto an
+   dessen Anlage bindet (Referenz 26.2.0, Kap. 3.2). Huawei verlangt derzeit die Zustimmung jedes
+   einzelnen Eigentümers (Huawei-Mail vom 17.12.2026).
+   - Zustimmung nachweisbar einholen. Inhalt und Ablauf „Kunde bekommt App-Zugang“:
+     [DATENSCHUTZ.md](DATENSCHUTZ.md), Abschnitt 4, Nr. 2.
+   - Freigabe *API Access* je Anlage: durch den Eigentümer in der FusionSolar-App unter
+     *Me → Plant management*, Anlage wählen, *Set Permissions*; oder durch FIX PV im Portal unter
+     *Plants → Operation*, Dialog *Set Permissions*, nur mit seiner Zustimmung (Kap. 8.3, Schritt 4).
+   - Kap. 8.3 nennt die Freigabe für Firmen mit *Configure Owner Authorization*, deren API-Konto
+     an die Firma gebunden ist: Fehlt sie dort, liefert die API für die Anlage keine oder nur einen
+     Teil der Daten. Die Zustimmung des Eigentümers braucht es in jedem Fall (Kap. 3.2).
+   - Widerruf: Der Eigentümer schaltet *API Access* aus oder meldet sich bei FIX PV. Dann den
+     App-Zugang entfernen, neu starten und die Anlage vom API-Konto lösen.
+3. **Einstellungen setzen** (`.env`):
    - `DATENQUELLE=huawei`, `HUAWEI_BENUTZER`, `HUAWEI_PASSWORT`.
    - `HUAWEI_BASIS_URL` nur ändern, wenn die Anlagen nicht auf dem EU-Server liegen.
      Huawei schreibt die API-Adressen als `https://<Domain des Managementsystems>/thirdData/...` [2],
      das EU-Portal ist `https://eu5.fusionsolar.huawei.com` [1] (Standardwert).
      *Annahme:* Die Anlagen von FIX PV liegen dort. Prüfen: Adresszeile nach dem Login.
    - `ENERGIE_SECRET` setzen, sonst gelten Anmeldungen nur bis zum nächsten Neustart.
-   - `ENERGIE_KUNDEN`: Kunden mit Passwort-Hash und Anlagen-IDs. Hash erzeugen mit
-     `python -m energie.auth` (oder `docker run --rm -it fixpv-energie python -m energie.auth`).
+   - `ENERGIE_KUNDEN`: Kunden mit Passwort-Hash und Anlagen-IDs (nur Anlagen nach Schritt 2).
+     Hash erzeugen mit `python -m energie.auth`
+     (oder `docker run --rm -it fixpv-energie python -m energie.auth`).
      Der Demo-Zugang entfällt im Huawei-Modus.
-3. **Neu starten und prüfen:** `GET /api/gesundheit` meldet `"datenquelle": "huawei"`.
+4. **Neu starten und prüfen:** `GET /api/gesundheit` meldet `"datenquelle": "huawei"`.
 
 Anlagen-IDs aus `/api/anlagen` übernehmen (mit einem internen Zugang `"anlagen": ["*"]`),
 nicht aus dem Portal: Die Huawei-Doku hat FAQ dazu, warum die ID der Anlagenliste von der
 im Portal abweicht und je API-Konto verschieden sein kann [2].
+
+Referenz 26.2.0: Huawei SmartPVMS 26.2.0 NBI Reference, Issue 03 vom 23.10.2026; „Kap.“ meint
+deren Kapitel. Sie liegt nicht im Repo; die aktuelle Fassung findet der Firmen-Administrator im
+Portal unter *Company Management → Northbound Management → Developer Guide* (Kap. 2).
 
 ## Abrufgrenzen und Zwischenspeicher
 

@@ -63,6 +63,11 @@ DATENQUELLE = os.environ.get("DATENQUELLE", "").strip().lower() or "demo"
 HUAWEI_BASIS_URL = os.environ.get("HUAWEI_BASIS_URL", "").strip().rstrip("/") or "https://eu5.fusionsolar.huawei.com"
 HUAWEI_BENUTZER = os.environ.get("HUAWEI_BENUTZER", "")
 HUAWEI_PASSWORT = os.environ.get("HUAWEI_PASSWORT", "")
+# Abrufgrenzen des API-Kontos: Neue Konten haben die "neue Regel" (Grenzen wachsen mit Anlagen- und
+# Gerätezahl), ältere eventuell noch die alte mit festen Grenzen je Minute, u. a. Tagesverlauf nur
+# einmal pro Minute (Huawei SmartPVMS 26.2.0 Northbound API Reference, Kapitel 4.2, 6.2, 8.2.2).
+# Lehnt Huawei trotz Drossel mit failCode 407 ab: 1 setzen, dann hält die App beide Regeln ein.
+HUAWEI_ALTE_ABRUFREGEL = _schalter("HUAWEI_ALTE_ABRUFREGEL", False)
 
 # Schlüssel für die Sitzungs-Cookies. Leer: zufälliger Schlüssel je Prozess,
 # dann gelten Anmeldungen nur bis zum nächsten Neustart. In Betrieb unbedingt setzen.

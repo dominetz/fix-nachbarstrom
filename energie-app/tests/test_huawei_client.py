@@ -1,7 +1,8 @@
 """huawei/client.py gegen einen nachgebildeten FusionSolar-Server (respx): kein Netz, kein echtes Warten.
 
-Die Drossel des Clients läuft mit der falschen Uhr aus conftest.py; Huawei erlaubt je Schnittstelle
-einen Aufruf pro Minute. Antworten nach den Beispielen in huawei_beispiele.py (Quellen dort).
+Die Drossel des Clients läuft mit der falschen Uhr aus conftest.py und den Abrufgrenzen aus [H26 4.2]
+(eine Anlage, sofern ein Test nichts anderes meldet). Antworten nach den Beispielen in
+huawei_beispiele.py (Quellen dort).
 """
 import asyncio
 import json
@@ -13,12 +14,14 @@ import httpx
 import pytest
 import respx
 
-from energie.huawei.client import (AbrufLimitErreicht, AnmeldungFehlgeschlagen, HuaweiClient, HuaweiFehler,
-                                   KeineBerechtigung, NichtAngemeldet)
-from energie.huawei.drossel import Drossel
-from huawei_beispiele import (ANLAGE, BASIS, FALSCHES_PASSWORT_20400, GERAETE, KEINE_BERECHTIGUNG_401, LOGIN_OK,
-                              NEU_ANMELDEN_305, QUOTA_403, STATION, STATIONS, WECHSELRICHTER, WIEN, ZAEHLER,
-                              ZU_OFT_407, antwort, ms)
+import huawei_beispiele as beispiele
+from energie.huawei.client import (FREIGABE_FEHLT, TOKEN_ERNEUERN_NACH, VERLAUF_PFAD, AbrufLimitErreicht,
+                                   AnmeldungFehlgeschlagen, HuaweiClient, HuaweiFehler, KeineBerechtigung,
+                                   NichtAngemeldet)
+from energie.huawei.drossel import TAG, VERLAUF, Abrufgrenzen, Drossel
+from huawei_beispiele import (ANLAGE, BASIS, DN, FALSCHES_PASSWORT_20400, FREIGABE_FEHLT_20056, GERAETE,
+                              KEINE_BERECHTIGUNG_401, LOGIN_OK, NEU_ANMELDEN_305, QUOTA_403, STATION, STATIONS,
+                              WECHSELRICHTER, WIEN, ZAEHLER, ZU_OFT_407, antwort, fehler, ms, verlaufseintrag)
 
 BENUTZER = "fixpv-northbound-api"
 PASSWORT = "Sys!Code-7qX2#geheim"
@@ -40,7 +43,8 @@ class Server:
     """Nachgebildeter FusionSolar-Server. Antworten je Schnittstelle der Reihe nach (die letzte gilt
     weiter): dict = JSON mit HTTP 200, httpx.Response, Ausnahme (Verbindungsfehler) oder Funktion der
     Anfrage. Anfragen ohne gültiges Token beantwortet er wie Huawei mit failCode 305. Jede Anfrage wird
-    mit der Zeit der falschen Uhr festgehalten; `halten[schnittstelle]` hält Antworten bis zur Freigabe."""
+    mit der Zeit der falschen Uhr festgehalten; `halten[schnittstelle]` hält Antworten bis zur Freigabe.
+    Der Verlauf [H26 5.1.2.3] liegt unter /rest/openapi/... und heißt hier wie in der Drossel VERLAUF."""
 
     def __init__(self, router: respx.MockRouter, uhr) -> None:
         self.uhr = uhr
@@ -51,6 +55,7 @@ class Server:
         self.halten: dict[str, asyncio.Event] = {}
         self._antworten: dict[str, list] = {"login": [NEUES_TOKEN], "logout": [ABGEMELDET]}
         router.route(url__startswith=f"{BASIS}/thirdData/").mock(side_effect=self._beantworten)
+        router.route(url=f"{BASIS}{VERLAUF_PFAD}").mock(side_effect=self._beantworten)
 
     def antworten(self, schnittstelle: str, *antworten) -> None:
         self._antworten[schnittstelle] = list(antworten)
@@ -66,7 +71,8 @@ class Server:
         return [zeit for name, zeit, _ in self.anfragen if name == schnittstelle]
 
     async def _beantworten(self, request: httpx.Request) -> httpx.Response:
-        schnittstelle = request.url.path.removeprefix("/thirdData/")
+        pfad = request.url.path
+        schnittstelle = VERLAUF if pfad == VERLAUF_PFAD else pfad.removeprefix("/thirdData/")
         self.anfragen.append((schnittstelle, self.uhr(), request))
         if schnittstelle in self.halten:
             await self.halten[schnittstelle].wait()
@@ -74,7 +80,7 @@ class Server:
             return httpx.Response(200, json=NEU_ANMELDEN_305)
         liste = self._antworten.get(schnittstelle)
         if not liste:
-            raise AssertionError(f"unerwartete Anfrage an /thirdData/{schnittstelle}")
+            raise AssertionError(f"unerwartete Anfrage an {pfad}")
         vorlage = liste.pop(0) if len(liste) > 1 else liste[0]
         if vorlage is NEUES_TOKEN:
             token = f"tok{len(self.ausgegeben) + 1}-Xq7Lm2Pz9Kw4"
@@ -90,12 +96,10 @@ class Server:
         return httpx.Response(vorlage.status_code, headers=vorlage.headers, content=vorlage.content)
 
 
-def abstaende_eingehalten(server: Server, abstand: float = 60.0) -> None:
-    """Huawei: höchstens ein Aufruf je Schnittstelle und Minute (gemessen mit der falschen Uhr)."""
-    for schnittstelle in {name for name, _, _ in server.anfragen}:
-        zeiten = server.zeiten(schnittstelle)
-        for vorher, nachher in zip(zeiten, zeiten[1:]):
-            assert nachher - vorher >= abstand, (schnittstelle, zeiten)
+def grenzen_eingehalten(server: Server, grenzen: Abrufgrenzen | None = None) -> None:
+    """Abrufgrenzen [H26 4.2] in allen Anfragen an den Server eingehalten (falsche Uhr)."""
+    beispiele.grenzen_eingehalten([(name, zeit, json.loads(anfrage.content)) for name, zeit, anfrage in server.anfragen],
+                                  grenzen)
 
 
 async def warten_bis(bedingung) -> None:
@@ -118,7 +122,8 @@ def server(router, uhr) -> Server:
 
 
 def neuer_client(uhr, basis_url: str = BASIS, benutzer: str = BENUTZER, passwort: str = PASSWORT) -> HuaweiClient:
-    return HuaweiClient(basis_url, benutzer, passwort, drossel=Drossel(60, uhr=uhr, schlafen=uhr.schlafen),
+    return HuaweiClient(basis_url, benutzer, passwort,
+                        drossel=Drossel(Abrufgrenzen(), uhr=uhr, schlafen=uhr.schlafen),
                         sperre_nach_limit=120, sperre_nach_tagesgrenze=3600, sperre_nach_anmeldefehler=300)
 
 
@@ -142,7 +147,7 @@ async def test_login_mit_zugangsdaten_danach_token_im_header_xsrf_token(client, 
     assert str(stations.url) == f"{BASIS}/thirdData/stations"
     assert stations.headers["XSRF-TOKEN"] == server.ausgegeben[0]
     assert stations.headers["content-type"] == "application/json"
-    assert json.loads(stations.content) == {"pageNo": 1, "pageSize": 100}
+    assert json.loads(stations.content) == {"pageNo": 1}   # pageSize gibt es nicht mehr [H26 5.1.1.1]
 
 
 async def test_token_aus_cookie_wenn_der_header_fehlt(client, server):
@@ -199,7 +204,7 @@ async def test_neuer_login_bei_failcode_305_genau_einmal(client, server, uhr):
     erste, zweite = server.an("stations")
     assert erste.headers["XSRF-TOKEN"] == server.ausgegeben[0]
     assert zweite.headers["XSRF-TOKEN"] == server.ausgegeben[1]
-    abstaende_eingehalten(server)   # auch der zweite Login und die Wiederholung halten die Minute ein
+    grenzen_eingehalten(server)   # auch der zweite Login und die Wiederholung halten die Grenzen ein
 
 
 async def test_305_auch_nach_neuem_login_ergibt_fehler_statt_schleife(client, server):
@@ -218,7 +223,23 @@ async def test_abgelaufenes_token_bei_gleichzeitigen_anfragen_nur_ein_neuer_logi
     server.tokens_ungueltig()
     await asyncio.gather(client.stations(), client.dev_list(ANLAGE))
     assert len(server.an("login")) == 2
-    abstaende_eingehalten(server)
+    grenzen_eingehalten(server)
+
+
+async def test_token_nach_25_minuten_ohne_nutzung_vorher_erneuert(client, server, uhr):
+    """Das Token verfällt 30 min nach der letzten Nutzung [H26 3.2.2.1]: lieber neu anmelden, als einen
+    Aufruf (und Kontingent) für failCode 305 zu verbrauchen."""
+    server.antworten("stations", STATIONS)
+    await client.stations()
+    uhr.vor(TOKEN_ERNEUERN_NACH - 60)
+    await client.stations()                      # benutzt: verlängert
+    assert len(server.an("login")) == 1
+    uhr.vor(TOKEN_ERNEUERN_NACH + 1)
+    await client.stations()
+    assert len(server.an("login")) == 2
+    assert [a.headers["XSRF-TOKEN"] for a in server.an("stations")] == [server.ausgegeben[0]] * 2 + [server.ausgegeben[1]]
+    assert len(server.an("stations")) == 3       # keine Wiederholung: Huawei musste nie mit 305 antworten
+    grenzen_eingehalten(server)
 
 
 # ------------------------------------------------------------------ Abrufgrenzen
@@ -240,6 +261,69 @@ async def test_failcode_407_wirft_abruflimit_und_sperrt_die_schnittstelle(client
     assert await client.stations() == STATIONS["data"]
     assert len(server.an("stations")) == 2
     assert uhr.geschlafen == []   # niemand hat auf die Sperre gewartet
+
+
+async def test_wiederholte_ablehnung_sperrt_jeweils_doppelt_so_lange(client, server, uhr):
+    """Huawei: bei 429 erst 1 min, dann länger warten [H26 4]; gilt hier für jede Ablehnung in Folge."""
+    server.antworten("stations", ZU_OFT_407, ZU_OFT_407, STATIONS, ZU_OFT_407)
+    with pytest.raises(AbrufLimitErreicht):
+        await client.stations()
+    uhr.vor(121)
+    with pytest.raises(AbrufLimitErreicht):      # zweite Ablehnung in Folge: 240 s
+        await client.stations()
+    uhr.vor(239)
+    with pytest.raises(AbrufLimitErreicht):
+        await client.stations()
+    assert len(server.an("stations")) == 2
+    uhr.vor(2)
+    assert await client.stations() == STATIONS["data"]
+    with pytest.raises(AbrufLimitErreicht):      # nach einem Erfolg wieder 120 s
+        await client.stations()
+    uhr.vor(121)
+    with pytest.raises(AbrufLimitErreicht) as fehler:
+        await client.stations()
+    assert fehler.value.fail_code == 407 and len(server.an("stations")) == 5
+
+
+@pytest.mark.parametrize("ablehnung", [
+    httpx.Response(429, text="Too Many Requests"),
+    fehler(429, "system flow control"),
+    fehler(20200, "system busy, please try again later"),
+], ids=["http-429", "failcode-429", "failcode-20200"])
+async def test_systemgrenzen_429_und_20200_sind_abruflimit(client, server, uhr, ablehnung):
+    server.antworten("getDevList", ablehnung, antwort(GERAETE))
+    with pytest.raises(AbrufLimitErreicht):
+        await client.dev_list(ANLAGE)
+    with pytest.raises(AbrufLimitErreicht):      # mindestens 1 min warten [H26 4]
+        await client.dev_list(ANLAGE)
+    assert len(server.an("getDevList")) == 1
+    uhr.vor(121)
+    assert await client.dev_list(ANLAGE) == GERAETE
+
+
+async def test_407_bei_echtzeitwerten_sperrt_alle_geraetetypen(client, server, uhr):
+    server.antworten("getDevRealKpi", ZU_OFT_407, antwort([]))
+    with pytest.raises(AbrufLimitErreicht):
+        await client.dev_real_kpi([ZAEHLER], 47)
+    with pytest.raises(AbrufLimitErreicht):      # Huawei zählt das Konto, nicht den Typ
+        await client.dev_real_kpi([WECHSELRICHTER], 1)
+    assert len(server.an("getDevRealKpi")) == 1
+    uhr.vor(121)
+    assert await client.dev_real_kpi([WECHSELRICHTER], 1) == []
+
+
+async def test_erschoepftes_kontingent_ohne_anfrage_und_ohne_warten(client, server, uhr):
+    """getDevRealKpi: je Gerätetyp Roundup(Geräte/100) Aufrufe in 5 Minuten [H26 4.2]."""
+    server.antworten("getDevRealKpi", antwort([]))
+    await client.dev_real_kpi([ZAEHLER], 47)
+    with pytest.raises(AbrufLimitErreicht) as fehler:
+        await client.dev_real_kpi([ZAEHLER], 47)
+    assert "frei in 300 s" in str(fehler.value) and fehler.value.fail_code is None
+    assert len(server.an("getDevRealKpi")) == 1 and uhr.geschlafen == []
+    await client.dev_real_kpi([WECHSELRICHTER], 1)            # anderer Typ: eigenes Kontingent
+    await client.dev_real_kpi([ZAEHLER], 47, hoechstens_warten=300)
+    assert uhr.geschlafen == [pytest.approx(300)]
+    grenzen_eingehalten(server)
 
 
 async def test_http_403_quota_control_ist_abruflimit(client, server, uhr):
@@ -307,11 +391,32 @@ async def test_fehlende_zugangsdaten_ohne_anfrage_an_huawei(server, uhr):
     assert server.anfragen == []
 
 
+@pytest.mark.parametrize("code", [20002, 20003], ids=["konto-deaktiviert", "konto-abgelaufen"])
+async def test_konto_deaktiviert_oder_abgelaufen(client, server, code):
+    """[H26 6.1, 8.2.3]: beim Login und, falls Huawei es später meldet, bei jeder Schnittstelle."""
+    server.antworten("login", fehler(code), NEUES_TOKEN)
+    server.antworten("stations", fehler(code))
+    with pytest.raises(AnmeldungFehlgeschlagen) as gefangen:
+        await client.stations()
+    assert gefangen.value.fail_code == code and server.an("stations") == []
+
+
 async def test_failcode_401_keine_berechtigung(client, server):
     server.antworten("getAlarmList", KEINE_BERECHTIGUNG_401)
     zeit = datetime(2026, 6, 17, 12, tzinfo=WIEN)
     with pytest.raises(KeineBerechtigung):
         await client.alarm_list(ANLAGE, zeit, zeit)
+
+
+@pytest.mark.parametrize("code", sorted(FREIGABE_FEHLT))
+async def test_fehlende_freigabe_ist_keine_berechtigung(client, server, uhr, code):
+    """Anlage/Gerät nicht (mehr) für das API-Konto freigegeben [H26 6.1, 8.3]: keine Sperre, kein Login."""
+    server.antworten("getDevList", fehler(code), antwort(GERAETE))
+    with pytest.raises(KeineBerechtigung) as gefangen:
+        await client.dev_list(ANLAGE)
+    assert gefangen.value.fail_code == code and gefangen.value.schnittstelle == "getDevList"
+    assert await client.dev_list(ANLAGE) == GERAETE
+    assert len(server.an("login")) == 1 and uhr.geschlafen == []
 
 
 @pytest.mark.parametrize("fehler", [
@@ -322,7 +427,10 @@ async def test_failcode_401_keine_berechtigung(client, server):
     httpx.Response(200, text="<html>Wartungsarbeiten</html>"),
     httpx.Response(200, json=["keine", "Antwort"]),
     {"data": None, "failCode": 20009, "message": "PARAMS_ERROR", "success": False},
-], ids=["verbindung", "zeitueberschreitung", "http-500", "http-403-ohne-quota", "html", "json-liste", "failcode"])
+    fehler(20001, "frühere Bedeutung: Login-Fehler; heute ein Parameterfehler [H26 6.1]"),
+    {"exceptionId": "framwork.remote.Paramerror", "exceptionType": "ROA_EXFRAME_EXCEPTION"},
+], ids=["verbindung", "zeitueberschreitung", "http-500", "http-403-ohne-quota", "html", "json-liste", "failcode",
+        "failcode-20001", "roa-ausnahme"])
 async def test_andere_fehler_werden_zu_huaweifehler(client, server, fehler):
     server.antworten("stations", fehler)
     with pytest.raises(HuaweiFehler) as gefangen:
@@ -347,6 +455,8 @@ SZENARIEN = {
     "zu-oft-407": {"stations": [ZU_OFT_407]},
     "quota-403": {"stations": [httpx.Response(403, json=QUOTA_403)]},
     "keine-berechtigung": {"stations": [KEINE_BERECHTIGUNG_401]},
+    "freigabe-fehlt": {"stations": [FREIGABE_FEHLT_20056]},
+    "http-429": {"stations": [httpx.Response(429, text="Too Many Requests")]},
     "verbindungsfehler": {"stations": [httpx.ConnectError("Verbindung abgelehnt")]},
     "abmelden-scheitert": {"stations": [STATIONS], "logout": [httpx.ConnectError("Verbindung abgelehnt")]},
 }
@@ -444,49 +554,87 @@ async def test_schliessen_ohne_fehler_wenn_abmelden_scheitert(server, uhr):
 # ------------------------------------------------------------------ Anfragen wie in der Huawei-Doku / Postman-Sammlung [HA]
 
 async def test_nutzdaten_der_schnittstellen(client, server):
-    for schnittstelle in ("getStationRealKpi", "getKpiStationDay", "getDevList", "getDevRealKpi",
-                          "getDevHistoryKpi", "getAlarmList"):
+    """Anfragekörper laut [H26 5.1.2.1, 5.1.4.1-3, 5.1.1.2, 5.1.2.2, 5.1.2.3, 5.1.3.1]."""
+    for schnittstelle in ("getStationRealKpi", "getKpiStationHour", "getKpiStationDay", "getKpiStationMonth",
+                          "getDevList", "getDevRealKpi", VERLAUF, "getAlarmList"):
         server.antworten(schnittstelle, antwort([]))
     beginn = datetime(2026, 6, 17, 0, 0, tzinfo=WIEN)
     ende = datetime(2026, 6, 17, 13, 5, tzinfo=WIEN)
     await client.station_real_kpi([ANLAGE, "NE=2"])
+    await client.kpi_station_hour(ANLAGE, beginn)
     await client.kpi_station_day(ANLAGE, beginn)
+    await client.kpi_station_month(ANLAGE, beginn)
     await client.dev_list(ANLAGE)
     await client.dev_real_kpi([ZAEHLER], 47)
-    await client.dev_history_kpi(int(WECHSELRICHTER), 1, beginn, ende)
+    await client.dev_history(DN[WECHSELRICHTER], 1, beginn, ende)
     await client.alarm_list(ANLAGE, beginn, ende)
 
     koerper = {name: json.loads(anfrage.content) for name, _, anfrage in server.anfragen if name != "login"}
     assert koerper == {
         "getStationRealKpi": {"stationCodes": f"{ANLAGE},NE=2"},
+        "getKpiStationHour": {"stationCodes": ANLAGE, "collectTime": ms(beginn)},
         "getKpiStationDay": {"stationCodes": ANLAGE, "collectTime": ms(beginn)},
+        "getKpiStationMonth": {"stationCodes": ANLAGE, "collectTime": ms(beginn)},
         "getDevList": {"stationCodes": ANLAGE},
         "getDevRealKpi": {"devIds": ZAEHLER, "devTypeId": 47},
-        "getDevHistoryKpi": {"devIds": WECHSELRICHTER, "devTypeId": 1, "startTime": ms(beginn), "endTime": ms(ende)},
+        VERLAUF: {"devDn": DN[WECHSELRICHTER], "devTypeId": 1, "startTime": ms(beginn), "endTime": ms(ende)},
         "getAlarmList": {"stationCodes": ANLAGE, "beginTime": ms(beginn), "endTime": ms(ende), "language": "de_DE"},
     }
     assert ms(beginn) == 1781647200000   # 17.06.2026 00:00 Wiener Sommerzeit = 16.06. 22:00 UTC
 
 
-async def test_alle_stations_holt_jede_seite_im_minutenabstand(client, server):
+async def test_verlauf_adresse_token_und_antwort(client, server):
+    """Neuer Verlauf [H26 5.1.2.3]: eigener Pfad, Token wie bei /thirdData (ANNAHME), Liste je 5 min."""
+    beginn = datetime(2026, 6, 17, 0, 0, tzinfo=WIEN)
+    eintraege = [verlaufseintrag(DN[WECHSELRICHTER], beginn, {"active_power": 0.0}),
+                 verlaufseintrag(DN[WECHSELRICHTER], beginn.replace(minute=5), {"active_power": 0.012})]
+    server.antworten(VERLAUF, antwort(eintraege))
+    assert await client.dev_history(DN[WECHSELRICHTER], 1, beginn, beginn.replace(hour=12)) == eintraege
+    (anfrage,) = server.an(VERLAUF)
+    assert str(anfrage.url) == f"{BASIS}/rest/openapi/pvms/nbi/v1/device/history"
+    assert anfrage.method == "POST" and anfrage.headers["XSRF-TOKEN"] == server.ausgegeben[0]
+
+
+async def test_verlauf_abstand_nach_geraetezahl(client, server, uhr):
+    """Σ Geräte/600 Aufrufe je Sekunde [H26 4.2]: bei drei Geräten einer alle 200 s."""
+    server.antworten(VERLAUF, antwort([]))
+    client.drossel.bestand(1, {1: 1, 39: 1, 47: 1})
+    beginn = datetime(2026, 6, 17, 0, 0, tzinfo=WIEN)
+    for dn, typ in ((DN[WECHSELRICHTER], 1), (DN[ZAEHLER], 47)):
+        await client.dev_history(dn, typ, beginn, beginn.replace(hour=23), hoechstens_warten=TAG)
+    assert uhr.geschlafen == [pytest.approx(200)]
+    grenzen_eingehalten(server, client.drossel.grenzen)
+
+
+async def test_alle_stations_holt_jede_seite(client, server):
     zweite = {**STATION, "plantCode": "NE=2", "plantName": "Zweite Anlage"}
     server.antworten("stations",
                      antwort({"list": [STATION], "pageCount": 2, "pageNo": 1, "pageSize": 100, "total": 2}),
                      antwort({"list": [zweite], "pageCount": 2, "pageNo": 2, "pageSize": 100, "total": 2}))
     anlagen = await client.alle_stations()
     assert [a["plantCode"] for a in anlagen] == [ANLAGE, "NE=2"]
-    assert [json.loads(a.content)["pageNo"] for a in server.an("stations")] == [1, 2]
-    abstaende_eingehalten(server)
+    assert [json.loads(a.content) for a in server.an("stations")] == [{"pageNo": 1}, {"pageNo": 2}]
+    grenzen_eingehalten(server)
 
 
 async def test_grenzen_je_anfrage_ohne_huawei_zu_fragen(client, server):
     beginn = datetime(2026, 6, 17, 0, 0, tzinfo=WIEN)
+    dn = DN[WECHSELRICHTER]
     with pytest.raises(ValueError):
-        await client.dev_list([f"NE={i}" for i in range(101)])        # höchstens 100 Anlagen [H1]
+        await client.dev_list([f"NE={i}" for i in range(101)])                  # höchstens 100 Anlagen [H26 5.1.1.2]
     with pytest.raises(ValueError):
-        await client.dev_history_kpi([str(i) for i in range(11)], 1, beginn, beginn)   # höchstens 10 Geräte [H1]
+        await client.dev_real_kpi([str(i) for i in range(101)], 1)              # höchstens 100 Geräte [H26 5.1.2.2]
     with pytest.raises(ValueError):
-        await client.dev_history_kpi("1", 1, datetime(2026, 6, 17), beginn)   # Zeit ohne Zeitzone
+        await client.dev_history(dn, 1, beginn, beginn.replace(day=18, minute=5))   # höchstens 24 h [H26 5.1.2.3]
+    with pytest.raises(ValueError):
+        await client.dev_history(dn, 1, beginn, beginn)                          # Ende vor/gleich Beginn
+    with pytest.raises(ValueError):
+        await client.dev_history("", 1, beginn, beginn.replace(hour=1))          # ohne devDn
+    with pytest.raises(ValueError):
+        await client.dev_history(dn, 1, datetime(2026, 6, 17), beginn)          # Zeit ohne Zeitzone
     with pytest.raises(ValueError):
         await client.dev_list([])
     assert server.anfragen == []
+    server.antworten(VERLAUF, antwort([]))
+    assert await client.dev_history(dn, 1, beginn, beginn.replace(day=18)) == []        # genau 24 h ist erlaubt
+    assert len(server.an(VERLAUF)) == 1

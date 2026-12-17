@@ -344,8 +344,8 @@ class DatenquelleMitCache:
         """Mehrere Monate (jahr, monat) für Auswertungen; das Ergebnis enthält nur die geladenen.
 
         Gespeicherte kommen sofort. Fehlende werden nacheinander geladen, je App höchstens einer
-        zugleich: Im Huawei-Modus kostet jeder einen getKpiStationDay-Abruf, und die Drossel lässt
-        nur einen pro Minute durch. Gleichzeitig angestoßen stünden sie alle in der Warteschlange,
+        zugleich: Im Huawei-Modus kostet jeder einen getKpiStationDay-Abruf, und davon erlaubt Huawei
+        nur Roundup(Anlagen/100) + 24 am Tag (huawei/drossel.py). Gleichzeitig angestoßen stünden sie alle in der Warteschlange,
         und die Monatsansicht anderer Kunden müsste dahinter warten. Nach `zeitbudget` Sekunden
         (Standard self.zeitbudget) kommt zurück, was da ist; der Rest lädt im Hintergrund weiter
         und liegt beim nächsten Aufruf bereit. Scheitert ein Monat oder ist `monate_je_tag`

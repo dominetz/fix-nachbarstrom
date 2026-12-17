@@ -363,8 +363,9 @@ async def _eingabefehler(request: Request, fehler: RequestValidationError) -> JS
 async def _vorwaermen(quelle: DatenquelleMitCache) -> None:
     """Füllt den Zwischenspeicher nach dem Start, damit der erste Kunde nicht warten muss.
 
-    Wichtig im Huawei-Modus: Dort braucht der erste Abruf wegen der Abrufgrenzen
-    (1 Aufruf pro Minute je Schnittstelle) sonst bis zu etwa 2 Minuten.
+    Wichtig im Huawei-Modus: Dort lassen die Abrufgrenzen je Gerätetyp nur einen Echtzeitabruf
+    in 5 Minuten zu (Referenz 26.2.0, Kap. 4.2; siehe huawei/drossel.py), der erste Abruf
+    dauert sonst entsprechend lange.
     """
     try:
         for anlage in await quelle.anlagen():

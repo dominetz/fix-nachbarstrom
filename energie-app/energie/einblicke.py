@@ -15,11 +15,11 @@ Datenbedarf (gleich für Demo und Huawei, nur über DatenquelleMitCache):
 Huawei-Abrufe eines kalten Einblicke-Aufrufs (nach einem Neustart, nichts im Zwischenspeicher,
 Anlage älter als zwei Jahre):
 - Im Aufruf selbst: getKpiStationDay 1 (laufender Monat, derselbe wie in der Monatsansicht),
-  getDevHistoryKpi bis zu 3 (heute, derselbe wie in der Ansicht "Heute", meist schon im
-  Speicher), getDevRealKpi bis zu 3 (live, nur für Tipps und höchstens `zeitbudget` gewartet;
+  Verlauf je Gerät (device/history) bis zu 3 (heute, derselbe wie in der Ansicht "Heute",
+  meist schon im Speicher), getDevRealKpi bis zu 3 (live, nur für Tipps und höchstens `zeitbudget` gewartet;
   meist schon im Speicher, die App wärmt ihn beim Start vor), stations/getDevList 0.
-- Im Hintergrund: getKpiStationDay für bis zu 23 Vormonate, einer nach dem anderen (die Drossel
-  lässt einen pro Minute durch) und höchstens config.VERLAUF_MONATE_JE_TAG (Standard 10)
+- Im Hintergrund: getKpiStationDay für bis zu 23 Vormonate, einer nach dem anderen (Huawei erlaubt
+  Roundup(Anlagen/100) + 24 am Tag, siehe huawei/drossel.py) und höchstens config.VERLAUF_MONATE_JE_TAG (Standard 10)
   verschiedene in 24 h. Ein Abruf liefert den Monat für bis zu 100 Anlagen, cache.py übernimmt
   ihn gleich für alle ins Monatsarchiv. Bis alles da ist, sind die Einblicke vorläufig
   (Hinweis in annahmen.hinweis, nur 1 min gespeichert).

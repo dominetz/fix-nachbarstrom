@@ -24,6 +24,7 @@ from energie.cache import (TTL_EINBLICKE, TTL_JAHR_LAUFEND, TTL_JAHR_VERGANGEN, 
 from energie.demo import DemoDatenquelle
 from energie.huawei import datenquelle as hd
 from energie.huawei.datenquelle import HuaweiDatenquelle
+from energie.huawei.drossel import VERLAUF
 from energie.main import erstelle_app
 from energie.modelle import (Anlage, LiveWerte, Monatsverlauf, SpeicherPotenzial, Tagesbilanz, Tagesverlauf,
                              bilanz_berechnen, bilanz_summe)
@@ -969,7 +970,7 @@ async def test_huawei_kalter_einblicke_aufruf_kostet_wenige_monatsabrufe(huawei,
     vertrag.einblicke(erste.model_dump(mode="json"))
     assert NOCH_GELADEN in erste.annahmen.hinweis
     assert client.anzahl("getKpiStationDay") == 1 + 10
-    assert client.anzahl("getDevHistoryKpi") <= 3 and client.anzahl("getDevRealKpi") <= 4
+    assert client.anzahl(VERLAUF) <= 3 and client.anzahl("getDevRealKpi") <= 4   # Verlauf: je Gerät einer
     await cache.einblicke(HUAWEI_ANLAGE_2)                            # seit Mai 2025: Monate schon im Archiv
     await hintergrund()
     assert client.anzahl("getKpiStationDay") == 11

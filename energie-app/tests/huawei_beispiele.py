@@ -1,24 +1,25 @@
-"""Beispielantworten der Huawei FusionSolar Northbound API (/thirdData) für die Tests.
+"""Beispielantworten der Huawei FusionSolar Northbound API für die Tests.
 
-Quellen (abgerufen am 14.12.2026 über raw.githubusercontent.com):
-[IO] github.com/KornSW/ioBroker.fusionsolar, main.js (Branch master): Kommentare mit echten Antworten
-     für stations (gen-2), getDevList, getDevRealKpi (Wechselrichter Typ 1, Zähler Typ 47, Speicher
-     Typ 39, Dongle Typ 62), getStationRealKpi, Fehler 305 und HTTP 403 "quotaControl".
-[HA] github.com/tijsverkoyen/HomeAssistant-FusionSolar (Branch master): docs/postman_collection.json
-     (Anfragen), custom_components/fusion_solar/fusion_solar/openapi/openapi_api.py (Token im Header
-     xsrf-token, failCodes 305/401/407, bei 407 steht die Meldung in "data"),
-     fusion_solar/day_plant_data_entity.py und sensor.py (Feldnamen von getKpiStationDay; Einheiten:
-     Zähler- und Speicherleistung in W, Wechselrichterleistung in kW).
-Die Huawei-Doku (support.huawei.com) war aus der Testumgebung nicht erreichbar.
+Quellen:
+[H26] Huawei, SmartPVMS 26.2.0 Northbound API Reference, von Huawei Austria am 17.12.2026 erhalten:
+      Feldnamen, Einheiten und Aufbau der Antworten (Kapitel jeweils angegeben). Die Werte hier sind
+      eigene, die Doku ist vertraulich und nicht im Repository.
+[IO]  github.com/KornSW/ioBroker.fusionsolar, main.js (Branch master, abgerufen am 14.12.2026): Kommentare
+      mit echten Antworten für stations (gen-2), getDevList, getDevRealKpi (Wechselrichter Typ 1, Zähler
+      Typ 47, Speicher Typ 39, Dongle Typ 62), getStationRealKpi, Fehler 305 und HTTP 403 "quotaControl".
+[HA]  github.com/tijsverkoyen/HomeAssistant-FusionSolar (Branch master): openapi_api.py (bei 407 steht
+      die Meldung in "data").
 
 "wörtlich [IO]" heißt: Aufbau und Werte aus der Quelle übernommen (bei langen Antworten ein Auszug
-der Felder). Alles andere ist nach diesen Vorlagen gebaut (gleiche Felder und Einheiten, eigene
-Werte), vor allem getDevHistoryKpi, getKpiStationDay und getAlarmList: Dafür lag keine echte Antwort vor.
+der Felder). Alles andere ist nach [H26] gebaut (gleiche Felder und Einheiten, eigene Werte), vor allem
+Verlauf (device/history), getKpiStationDay und getAlarmList.
 """
+from collections.abc import Iterable
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 from energie.huawei import datenquelle as hd
+from energie.huawei.drossel import Abrufgrenzen
 
 WIEN = ZoneInfo("Europe/Vienna")
 BASIS = "https://eu5.fusionsolar.huawei.com"
@@ -49,11 +50,18 @@ ZU_OFT_407 = {"data": "ACCESS_FREQUENCY_IS_TOO_HIGH", "failCode": 407, "message"
 QUOTA_403 = {"errorCode": "49401021002",                                                          # wörtlich [IO]
              "exceptionInfo": "Request is rejected by api quotaControl. api:ies_PVMSNbiService_thirdData_1.0.78, "
                               "key:/getStationList_POST"}
-# gebaut: failCode 20400 wie in client.py (ANMELDEFEHLER), 401 nach [HA]; Meldungstexte ausgedacht
-FALSCHES_PASSWORT_20400 = {"data": None, "failCode": 20400, "message": "USERNAME_OR_PASSWORD_ERROR",
-                           "params": {"currentTime": 1663861121280}, "success": False}
-KEINE_BERECHTIGUNG_401 = {"data": None, "failCode": 401, "message": "INVALID_ACCESS_TO_CURRENT_INTERFACE",
-                          "params": {"currentTime": 1663861121280}, "success": False}
+# gebaut nach [H26 3.2.2.1, 6.1]; Meldungstexte ausgedacht
+
+
+def fehler(code: int, meldung: str = "") -> dict:
+    """Abgelehnte Anfrage: success false und failCode [H26 6.1]."""
+    return {"data": None, "failCode": code, "message": meldung or None,
+            "params": {"currentTime": 1663861121280}, "success": False}
+
+
+FALSCHES_PASSWORT_20400 = fehler(20400, "user.login.user_or_value_invalid")
+KEINE_BERECHTIGUNG_401 = fehler(401, "INVALID_ACCESS_TO_CURRENT_INTERFACE")
+FREIGABE_FEHLT_20056 = fehler(20056, "Resources that are not authorized by the owner exist.")
 
 # stations (gen-2), wörtlich [IO]; plantCode, plantName, plantAddress sind dort geschwärzt und hier ergänzt
 STATION = {
@@ -70,21 +78,22 @@ STATION = {
 STATIONS = {"data": {"list": [STATION], "pageCount": 1, "pageNo": 1, "pageSize": 100, "total": 1},
             "failCode": 0, "message": "get plant list success", "success": True}
 
-# getDevList, wörtlich [IO]
+# getDevList, wörtlich [IO]; devDn (für den Verlauf) ergänzt wie in [H26 5.1.1.2], [IO] ist älter
 GERAETE = [
     {"devName": "Dongle-1", "devTypeId": 62, "esnCode": "HV2240085917", "id": 1000000035436845, "invType": None,
      "latitude": 47.0, "longitude": 9.0, "optimizerNumber": None, "softwareVersion": "V100R001C00SPC125",
-     "stationCode": ANLAGE},
+     "stationCode": ANLAGE, "devDn": "NE=35436845"},
     {"devName": "Inverter-1", "devTypeId": 1, "esnCode": "HV2240468303", "id": 1000000035436846,
      "invType": "SUN2000-10KTL-M1", "latitude": 47.0, "longitude": 9.0, "optimizerNumber": 0,
-     "softwareVersion": "V100R001C00SPC141", "stationCode": ANLAGE},
+     "softwareVersion": "V100R001C00SPC141", "stationCode": ANLAGE, "devDn": "NE=35436846"},
     {"devName": "Battery-1", "devTypeId": 39, "esnCode": None, "id": 1000000035436848, "invType": None,
      "latitude": 47.0, "longitude": 9.0, "optimizerNumber": None, "softwareVersion": None,
-     "stationCode": ANLAGE},
+     "stationCode": ANLAGE, "devDn": "NE=35436848"},
     {"devName": "Meter-1", "devTypeId": 47, "esnCode": None, "id": 1000000035436847, "invType": None,
      "latitude": 47.0, "longitude": 9.0, "optimizerNumber": None, "softwareVersion": None,
-     "stationCode": ANLAGE},
+     "stationCode": ANLAGE, "devDn": "NE=35436847"},
 ]
+DN = {str(g["id"]): g["devDn"] for g in GERAETE}   # devId -> devDn
 
 # getDevRealKpi, dataItemMap je Gerätetyp, wörtlich [IO] (Wechselrichter: Auszug der Felder)
 ECHT_WECHSELRICHTER = {
@@ -143,22 +152,67 @@ ABEND = lage(pv_dc_kw=0.0, wr_ac_kw=1.164, entladen_kw=1.2, bezug_kw=0.3, soc=38
 
 def tageswerte(tag: date, **felder) -> dict:
     """Ein Tag aus getKpiStationDay: {"stationCode", "collectTime" (Tagesbeginn, ms), "dataItemMap"}
-    (Feldnamen [HA] day_plant_data_entity.py, Energie in kWh)."""
+    (Feldnamen [H26 5.1.4.2], Energie in kWh)."""
     return {"stationCode": ANLAGE, "collectTime": ms(datetime.combine(tag, time(0), tzinfo=WIEN)),
             "dataItemMap": felder}
 
 
-# Ein ganzer Tag mit Speicher, älteres Huawei ohne PVYield: day_power des Tages 31,81 kWh wörtlich [IO]
+# Ein ganzer Tag mit Speicher, ohne PVYield (ältere Server): day_power des Tages 31,81 kWh wörtlich [IO]
 # (getStationRealKpi); PV = inverter_power + Laden - Entladen = 32,21; Verbrauch = 32,21 - 18,2 - 0,4 + 4,1.
-TAG_MIT_SPEICHER = dict(inverter_power=31.81, ongrid_power=18.2, use_power=17.71, buy_power=4.1,
-                        self_use_power=13.61, charge_cap=6.3, discharge_cap=5.9, power_profit=3.83)
-# Neuere Version mit PVYield (ab SmartPVMS 24.5.0), ohne Speicher
+TAG_MIT_SPEICHER = dict(inverter_power=31.81, ongrid_power=18.2, use_power=17.71, buyPower=4.1,
+                        selfUsePower=13.61, chargeCap=6.3, dischargeCap=5.9, power_profit=3.83)
+# Mit PVYield [H26 5.1.4.2], ohne Speicher
 TAG_MIT_PVYIELD = dict(PVYield=12.4, inverterYield=12.1, inverter_power=12.1, ongrid_power=7.0, use_power=9.0,
-                       buy_power=3.6, power_profit=1.2)
+                       buyPower=3.6, power_profit=1.2)
 
 
 def alarm(alarm_id: int, name: str, ursache: str, lev: int, zeit: datetime) -> dict:
-    """getAlarmList-Eintrag; Feldnamen laut client.py (ANNAHME, nicht aus einer echten Antwort)."""
+    """getAlarmList-Eintrag, Felder laut [H26 5.1.3.1] (eigene Werte)."""
     return {"alarmId": alarm_id, "alarmName": name, "alarmCause": ursache, "devName": "Inverter-1", "devTypeId": 1,
             "esnCode": "HV2240468303", "lev": lev, "raiseTime": ms(zeit), "repairSuggestion": "",
             "stationCode": ANLAGE, "stationName": "Familie Beispiel", "status": 1}
+
+
+def verlaufseintrag(dn: str, zeit: datetime, karte: dict) -> dict:
+    """Ein 5-Minuten-Wert aus dem Verlauf (device/history): {"devDn", "collectTime", "dataItems"} [H26 5.1.2.3]."""
+    return {"devDn": dn, "collectTime": ms(zeit), "dataItems": karte}
+
+
+# EMMA (SmartAssistant, devTypeId 23070) und PV&ESS (23093), Felder und Einheiten [H26 5.1.2.2]
+EMMA = "1000000035436849"
+PV_SPEICHER = "1000000035436850"
+
+
+def emma_kw(einspeisung_kw: float = 0.0, bezug_kw: float = 0.0) -> float:
+    """active_power der EMMA in kW im Vorzeichen, das die Datenquelle annimmt."""
+    netz = einspeisung_kw - bezug_kw
+    return round(netz if hd.EMMA_POSITIV_IST_EINSPEISUNG else -netz, 3)
+
+
+def emma_geraet(station: str = ANLAGE) -> dict:
+    return {"devName": "EMMA-1", "devTypeId": 23070, "esnCode": "HV2350099999", "id": int(EMMA),
+            "devDn": "NE=35436849", "model": "EMMA-A02", "invType": None, "latitude": None, "longitude": None,
+            "optimizerNumber": None, "softwareVersion": "V100R024C00", "stationCode": station}
+
+
+def pv_speicher_geraet(station: str = ANLAGE) -> dict:
+    return {"devName": "PV-ESS-1", "devTypeId": 23093, "esnCode": "HV2350088888", "id": int(PV_SPEICHER),
+            "devDn": "NE=35436850", "model": None, "invType": None, "latitude": None, "longitude": None,
+            "optimizerNumber": None, "softwareVersion": "V100R025C00", "stationCode": station}
+
+
+def grenzen_eingehalten(aufrufe: Iterable[tuple[str, float, dict]], grenzen: Abrufgrenzen | None = None) -> None:
+    """Keine Schnittstelle öfter als nach [H26 4.2] erlaubt, in keinem Fenster. aufrufe: (Schnittstelle,
+    Zeit der Drossel-Uhr, Nutzdaten); getDevRealKpi zählt je Gerätetyp. Gezählt wird ab Beginn der
+    Anfrage, die Drossel zählt ab ihrem Ende: Bei sofortigen Antworten (Tests) ist das dasselbe."""
+    grenzen = grenzen or Abrufgrenzen()
+    zeiten: dict[tuple, list[float]] = {}
+    for name, zeit, nutzdaten in aufrufe:
+        schluessel = f"{name}:{nutzdaten['devTypeId']}" if name == "getDevRealKpi" else name
+        for regel in grenzen.regeln(schluessel):
+            zeiten.setdefault(regel, []).append(zeit)
+    for (zaehler, grenze), liste in zeiten.items():
+        liste.sort()
+        for i, beginn in enumerate(liste):
+            im_fenster = [z for z in liste[i:] if z < beginn + grenze.fenster]
+            assert len(im_fenster) <= grenze.anzahl, (zaehler, grenze, liste)
