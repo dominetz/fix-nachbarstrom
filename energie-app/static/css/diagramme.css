@@ -1,0 +1,251 @@
+/* FIX PV Energie-App – Diagramme (Tagesverlauf, Monat), Tooltip und Legende.
+   Gestaltung „Messinstrument“ (Feinschliff 16.12.): Haarlinien-Raster, ruhige Achsen, Energie als Licht
+   (Verlaufsfläche Solar, Kupfer-Tönung Netzbezug), alles Lesbare auf deckenden Flächen. Glühen nur am kleinen
+   „Jetzt“-Punkt (ruhend, keine Dauerbewegung). Schrift nur aus der Skala: Achsen 11/500, Legende und Tooltip
+   13/500, Tooltip-Werte 15/600. Farben leiten sich aus den Token in app.css ab (--d-*); color-mix nur hinter
+   @supports, davor schlichte Token-Werte. */
+
+/* ------------------------------------------------------------ Variablen: hell („Architekturmodell“) */
+.diagramm, .legende {
+  --d-raster: var(--raster);
+  --d-achse: var(--achse);
+  --d-strich: var(--achse);
+  --d-tick: var(--text-3);
+  --d-fadenkreuz: var(--text-3);
+  --d-zukunft: transparent;
+  --d-jetzt: var(--text-3);
+  --d-ring: var(--flaeche);
+  --d-flaeche-oben: .24;       /* Deckkraft der Verlaufsfläche unter der Spitze der Kurve */
+  --d-flaeche-mitte: .08;
+  --d-anteil: .11;             /* Kupfer-Tönung: Anteil des Verbrauchs aus dem Netz */
+  --d-anteil-schluessel: 26%;  /* dieselbe Tönung im kleinen Legenden-/Tooltip-Schlüssel, etwas kräftiger */
+  --d-hof: .3;                 /* Lichthof um den „Jetzt“-Punkt */
+  --d-balken-oben: var(--solar);
+  --d-balken-unten: var(--solar);
+  --d-balken-aktiv-oben: var(--gruen-text);
+  --d-balken-aktiv-unten: var(--gruen-text);
+  --d-auswahl: var(--flaeche-2);
+  --d-referenz: var(--text-3);   /* Ø-Linie ruhiger als ihre Beschriftung (--text-2) */
+  --d-chip-grund: var(--text);
+  --d-chip-rand: transparent;
+  --d-chip-text: var(--flaeche);
+  --d-plakette-grund: var(--text);
+  --d-plakette-rand: transparent;
+  --d-plakette-text: var(--flaeche);
+  --d-tt-grund: var(--flaeche);
+  --d-tt-rand: var(--rand);
+  --d-tt-trenner: var(--rand);
+  --d-tt-schatten: 0 1px 2px rgb(10 20 15 / .06), 0 16px 36px -12px rgb(10 20 15 / .24);
+}
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  .diagramm, .legende {
+    --d-raster: color-mix(in srgb, var(--text-3) 17%, transparent);
+    --d-achse: color-mix(in srgb, var(--text-3) 58%, transparent);
+    --d-strich: color-mix(in srgb, var(--text-3) 46%, transparent);
+    --d-fadenkreuz: color-mix(in srgb, var(--text) 42%, transparent);
+    --d-zukunft: color-mix(in srgb, var(--text-3) 3.5%, transparent);
+    --d-jetzt: color-mix(in srgb, var(--text-2) 70%, transparent);
+    --d-balken-unten: color-mix(in srgb, var(--solar) 90%, var(--flaeche));          /* ≥ 3:1 auf --flaeche */
+    --d-balken-aktiv-oben: color-mix(in srgb, var(--solar) 55%, var(--text));        /* dunkler: hebt sich ab */
+    --d-balken-aktiv-unten: color-mix(in srgb, var(--solar) 70%, var(--text));
+    --d-auswahl: color-mix(in srgb, var(--text) 4.5%, transparent);
+  }
+}
+
+/* ------------------------------------------------------------ Variablen: dunkel („Bühne“) */
+@media (prefers-color-scheme: dark) {
+  .diagramm, .legende {
+    --d-flaeche-oben: .4;
+    --d-flaeche-mitte: .12;
+    --d-anteil: .14;
+    --d-anteil-schluessel: 32%;
+    --d-hof: .55;
+    --d-balken-oben: var(--solar-flaeche);
+    --d-balken-unten: var(--solar-flaeche);
+    --d-balken-aktiv-oben: var(--solar);
+    --d-balken-aktiv-unten: var(--solar);
+    --d-chip-grund: var(--flaeche-2);
+    --d-chip-rand: var(--solar);
+    --d-chip-text: var(--text);
+    --d-plakette-grund: var(--flaeche-2);
+    --d-plakette-rand: var(--rand-stark);
+    --d-plakette-text: var(--text);
+    --d-tt-grund: var(--flaeche-2);
+    --d-tt-rand: rgb(255 255 255 / .09);
+    --d-tt-trenner: rgb(255 255 255 / .07);
+    --d-tt-schatten: 0 22px 48px -16px rgb(0 0 0 / .9), 0 0 0 1px rgb(0 0 0 / .4);
+  }
+  @supports (color: color-mix(in srgb, red 50%, blue)) {
+    .diagramm, .legende {
+      --d-raster: color-mix(in srgb, var(--text-3) 19%, transparent);
+      --d-achse: color-mix(in srgb, var(--text-3) 46%, transparent);
+      --d-strich: color-mix(in srgb, var(--text-3) 40%, transparent);
+      --d-zukunft: color-mix(in srgb, var(--text) 2.4%, transparent);
+      --d-balken-oben: color-mix(in srgb, var(--solar) 66%, var(--flaeche));          /* ≥ 3:1 auch unten */
+      --d-balken-unten: color-mix(in srgb, var(--solar-flaeche) 58%, var(--flaeche));
+      --d-balken-aktiv-oben: color-mix(in srgb, var(--solar) 88%, var(--text));       /* heller: hebt sich ab */
+      --d-balken-aktiv-unten: var(--solar);
+      --d-auswahl: color-mix(in srgb, var(--solar) 7%, transparent);
+      --d-chip-rand: color-mix(in srgb, var(--solar) 55%, transparent);
+    }
+  }
+}
+
+/* ------------------------------------------------------------ Rahmen */
+.diagramm-karte figcaption { margin: 0 0 4px; }
+.diagramm {
+  position: relative; touch-action: pan-y;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  border-radius: 8px; min-height: 40px;
+}
+.diagramm:focus-visible { outline-offset: 4px; }
+.diagramm svg { display: block; width: 100%; height: auto; overflow: visible; }
+.diagramm svg.d-mess { position: absolute; left: 0; top: 0; width: 1px; height: 1px; visibility: hidden; pointer-events: none; }
+.diagramm text { font-family: var(--schrift); }
+
+/* ------------------------------------------------------------ Achsen und Raster (Haarlinien) */
+.d-raster { fill: none; stroke: var(--d-raster); stroke-width: 1; shape-rendering: crispEdges; }
+.d-achse { stroke: var(--d-achse); stroke-width: 1; shape-rendering: crispEdges; }
+.d-strich { stroke: var(--d-strich); stroke-width: 1; shape-rendering: crispEdges; }
+.d-strich-gross { stroke: var(--d-achse); }
+.d-tick, .d-einheit {
+  font-size: var(--fs-11, 11px); font-weight: var(--fw-mittel, 500); fill: var(--d-tick);
+  font-variant-numeric: tabular-nums; letter-spacing: 0;
+}
+
+/* ------------------------------------------------------------ Serien */
+.d-flaeche { stroke: none; }
+.d-stop-oben { stop-color: var(--d-farbe); stop-opacity: var(--d-flaeche-oben); }
+.d-stop-mitte { stop-color: var(--d-farbe); stop-opacity: var(--d-flaeche-mitte); }
+.d-stop-unten { stop-color: var(--d-farbe); stop-opacity: 0; }
+.d-anteil { fill: var(--d-farbe); fill-opacity: var(--d-anteil); stroke: none; }
+.d-linie { fill: none; stroke: var(--d-farbe); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.d-linie-haupt { stroke-width: 2; }
+.d-linie-gestrichelt { stroke-width: 1.75; stroke-dasharray: 5 3.5; stroke-linecap: butt; }
+.d-hof-innen { stop-color: var(--d-farbe); stop-opacity: var(--d-hof); }
+.d-hof-aussen { stop-color: var(--d-farbe); stop-opacity: 0; }
+
+/* ------------------------------------------------------------ „Jetzt“ (einziges Glühen, ruhend) */
+.d-zukunft { fill: var(--d-zukunft); }
+.d-jetzt-linie { stroke: var(--d-jetzt); stroke-width: 1; shape-rendering: crispEdges; }
+.d-jetzt-text { font-size: var(--fs-11, 11px); font-weight: var(--fw-mittel, 500); fill: var(--text-2); letter-spacing: 0; }
+.d-jetzt-punkt { fill: var(--d-farbe); stroke: var(--d-ring); stroke-width: 2; }
+
+/* ------------------------------------------------------------ Fadenkreuz */
+.d-fadenkreuz { stroke: var(--d-fadenkreuz); stroke-width: 1; shape-rendering: crispEdges; }
+.d-punkt { fill: var(--d-farbe); stroke: var(--d-ring); stroke-width: 2; }
+.d-plakette-grund { fill: var(--d-plakette-grund); stroke: var(--d-plakette-rand); stroke-width: 1; }
+.d-plakette-text {
+  font-size: var(--fs-11, 11px); font-weight: var(--fw-halbfett, 600); fill: var(--d-plakette-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------ Balken (Monat): Auswahl über Füllung, Spalte, Chip */
+.d-balken { transform-box: fill-box; transform-origin: 50% 100%; }
+.d-balken-null { fill: var(--d-achse); }
+.d-balken-oben { stop-color: var(--d-balken-oben); }
+.d-balken-unten { stop-color: var(--d-balken-unten); }
+.d-balken-aktiv-oben { stop-color: var(--d-balken-aktiv-oben); }
+.d-balken-aktiv-unten { stop-color: var(--d-balken-aktiv-unten); }
+.d-auswahl { fill: var(--d-auswahl); }
+.d-heute-punkt { fill: var(--solar); }
+.d-referenz { stroke: var(--d-referenz); stroke-width: 1; stroke-dasharray: 5 4; }
+.d-referenz-text {
+  font-size: var(--fs-11, 11px); font-weight: var(--fw-mittel, 500); fill: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.d-chip-grund { fill: var(--d-chip-grund); stroke: var(--d-chip-rand); stroke-width: 1; }
+.d-chip-text { font-size: var(--fs-13, 13px); font-weight: var(--fw-halbfett, 600); fill: var(--d-chip-text); }
+
+/* ------------------------------------------------------------ Einstieg (≤ 600 ms, ruhig) */
+@keyframes d-wachsen { from { transform: scaleY(0); } }
+@keyframes d-erscheinen { from { opacity: 0; } }
+.d-rein .d-balken { animation: d-wachsen 420ms var(--ease) both; animation-delay: calc(var(--i, 0) * 5ms); }
+.d-rein .d-jetzt, .d-rein .d-referenz, .d-rein .d-referenz-text, .d-rein .d-chip {
+  animation: d-erscheinen var(--dauer-2) var(--ease) 280ms both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .diagramm .d-rein * { animation: none !important; }
+}
+
+/* ------------------------------------------------------------ Tooltip (deckend, nie von backdrop-filter abhängig) */
+.d-tooltip {
+  position: absolute; top: 0; left: 0; z-index: 3; pointer-events: none;
+  padding: 10px 12px 9px;
+  background: var(--d-tt-grund);
+  background: var(--glanz), var(--d-tt-grund);
+  color: var(--text);
+  border: 1px solid var(--d-tt-rand); border-radius: 12px;
+  box-shadow: var(--d-tt-schatten);
+  font-family: var(--schrift); font-size: var(--fs-13, 13px); font-weight: var(--fw-mittel, 500);
+  line-height: 1.3; letter-spacing: 0; white-space: nowrap;
+}
+.d-tooltip .tt-zeit {
+  margin-bottom: 4px; font-weight: var(--fw-halbfett, 600); color: var(--text-2); font-variant-numeric: tabular-nums;
+}
+.d-tooltip .tt-zeile { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.d-tooltip .tt-trenner { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--d-tt-trenner); }
+.d-tooltip .tt-schluessel { width: 12px; height: 2px; border-radius: 1px; background: var(--farbe); flex: none; }
+.d-tooltip .tt-schluessel.tt-gestrichelt { background: repeating-linear-gradient(90deg, var(--farbe) 0 4px, transparent 4px 6px); }
+.d-tooltip .tt-schluessel.tt-flaeche { height: 9px; border-top: 2px solid var(--farbe); border-radius: 1px 1px 0 0; background: transparent; }
+.d-tooltip .tt-leer { width: 12px; flex: none; }
+.d-tooltip .tt-name { flex: 1; color: var(--text-2); }
+.d-tooltip .tt-wert {
+  margin-left: 10px; font-size: var(--fs-15, 15px); font-weight: var(--fw-halbfett, 600);
+  font-variant-numeric: tabular-nums; color: var(--text); text-align: right;
+}
+
+/* ------------------------------------------------------------ Legende (#tag-legende, gebaut in app.js)
+   Satzschreibung 13/500, Einträge brechen nie in sich um. Passen nicht alle drei in eine Zeile (sehr schmal
+   oder große Schrift), stehen sie untereinander statt einen Eintrag allein umbrechen zu lassen. */
+.diagramm-karte figcaption:has(> .legende) { container: d-legende / inline-size; }
+.legende {
+  display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 12px; padding: 0; list-style: none;
+  font-size: var(--fs-13, 13px); font-weight: var(--fw-mittel, 500); line-height: 1.35;
+  letter-spacing: 0; text-transform: none; color: var(--text-2);
+}
+.legende li { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.legende .l-linie { width: 12px; height: 2px; border-radius: 1px; background: var(--farbe); flex: none; }
+.legende .l-flaeche { width: 12px; height: 10px; border-top: 2px solid var(--farbe); border-radius: 1px 1px 0 0; flex: none; }
+/* Netzbezug: gestrichelte Oberkante über der Kupfer-Tönung – wie im Diagramm */
+.legende .l-linie[style*="--netz"], .d-tooltip .tt-schluessel.tt-anteil {
+  height: 10px; border-radius: 1px 1px 0 0;
+  background: repeating-linear-gradient(90deg, var(--farbe) 0 4px, transparent 4px 6.5px) top / 100% 2px no-repeat;
+}
+.d-tooltip .tt-schluessel.tt-anteil { height: 9px; }
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  .legende .l-flaeche, .d-tooltip .tt-schluessel.tt-flaeche {
+    background: linear-gradient(color-mix(in srgb, var(--farbe) 45%, transparent), color-mix(in srgb, var(--farbe) 0%, transparent));
+  }
+  .legende .l-linie[style*="--netz"], .d-tooltip .tt-schluessel.tt-anteil {
+    background:
+      repeating-linear-gradient(90deg, var(--farbe) 0 4px, transparent 4px 6.5px) top / 100% 2px no-repeat,
+      linear-gradient(color-mix(in srgb, var(--farbe) var(--d-anteil-schluessel), transparent) 0 0) bottom / 100% calc(100% - 2px) no-repeat;
+  }
+}
+/* Eine Zeile braucht 13,7 rem Text und Schlüssel (13-px-Schrift, gemessen) plus zwei Abstände: mit 16 px ≈ 15,7 rem,
+   mit 12 px ≈ 15,2 rem. rem wächst wie die Legendenschrift mit der Browser-Schrift. */
+@container d-legende (max-width: 17rem) {
+  .legende { column-gap: 12px; }
+}
+@container d-legende (max-width: 15.25rem) {
+  .legende { flex-direction: column; align-items: flex-start; gap: 4px; }
+}
+
+/* ------------------------------------------------------------ Windows-Kontrastmodus */
+@media (forced-colors: active) {
+  .d-linie { stroke: CanvasText; }
+  .d-linie-haupt { stroke: Highlight; }
+  .d-flaeche { fill: none; }
+  .d-anteil { fill: GrayText; fill-opacity: .35; }
+  .d-raster, .d-achse, .d-strich, .d-referenz, .d-fadenkreuz, .d-jetzt-linie { stroke: GrayText; }
+  .d-tick, .d-einheit, .d-referenz-text, .d-jetzt-text, .d-chip-text, .d-plakette-text { fill: CanvasText; }
+  .d-balken { fill: CanvasText !important; }
+  .d-balken.ist-auswahl { fill: Highlight !important; }
+  .d-chip-grund, .d-plakette-grund { fill: Canvas; stroke: CanvasText; }
+  .d-punkt, .d-jetzt-punkt { fill: Highlight; stroke: Canvas; }
+  .d-jetzt-hof { display: none; }
+  .d-tooltip { border: 1px solid CanvasText; }
+  .legende .l-linie, .legende .l-flaeche, .d-tooltip .tt-schluessel { background: CanvasText; border-color: CanvasText; }
+  .legende .l-linie[style*="--netz"], .d-tooltip .tt-schluessel.tt-anteil { background: none; border-top: 2px dashed CanvasText; }
+}

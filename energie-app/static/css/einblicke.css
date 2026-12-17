@@ -1,0 +1,381 @@
+/* FIX PV Energie-App – Einblicke (Modul „Einblicke-UI“), Feinschliff nach dem Design-Review
+   (VERTRAG-DESIGN.md, Abschnitt „Feinschliff“): ruhig, präzise, edel. Eine Heldenzahl je Bildschirm,
+   Augenbrauen nur als Kartenkopf, Satzschreibung für Beschriftungen, Haarlinien statt Schmuck.
+   Kein Glühen in diesem Modul (Glüh-Budget), keine Dauerbewegung; nur ein Knopf ist gefüllt grün
+   („Beratung anfragen“ auf der Speicher-Karte).
+
+   Schriftgrößen, Gewichte und Abstände nur aus den Token in app.css (--fs-11 … --fs-56, --fw-*,
+   --sperrung-augenbraue, --abstand-karte, --abstand); Farben aus --flaeche*, --rand*, --text*, --solar,
+   --gruen-*, --fokus und den Energiefarben. Eigene Variablen tragen das Präfix --eb-, Klassen eb-.
+   Bewegung nur ohne prefers-reduced-motion. */
+
+.eb, .eb-tipps, .eb-blatt {
+  --eb-radius: var(--radius, 22px);
+  --eb-radius-klein: var(--radius-klein, 14px);
+  --eb-ease: var(--ease, cubic-bezier(.2, .8, .2, 1));
+  --eb-d1: var(--dauer-1, 160ms);
+  --eb-d2: var(--dauer-2, 320ms);
+  --eb-d3: var(--dauer-3, 640ms);
+  --eb-innen: var(--abstand-karte, 20px);        /* Innenabstand jeder Karte */
+  --eb-abstand: var(--abstand, 16px);            /* zwischen Elementen eines Abschnitts */
+  --eb-spur: color-mix(in srgb, var(--text) 10%, transparent);   /* leere Spur des Pegels */
+  --eb-basis: var(--text-3);                     /* Pegel „bisher“: mind. 3:1 auf --flaeche */
+  --eb-mehr: var(--solar);                       /* Pegel „mit Speicher“: Markengrün, mind. 3:1 */
+  --eb-knopf-rand: color-mix(in srgb, var(--rand-stark) 40%, var(--rand));   /* wie .knopf-zweit */
+}
+
+.eb-sr {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+.eb-ikon { display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; overflow: visible; }
+.eb-ikon * { vector-effect: non-scaling-stroke; }   /* 1,5 px bei jeder Symbolgröße */
+.eb-ikon .eb-ikon-fuellung { fill: currentColor; stroke: none; }
+
+/* ------------------------------------------------------------ Gerüst und Typografie */
+.eb { display: grid; gap: var(--eb-abstand); margin: var(--eb-abstand) 0 0; }
+.eb-karte, .eb-kachel, .eb-tipps {
+  position: relative; min-width: 0;
+  background: var(--glanz), var(--flaeche); color: var(--text);
+  border: 1px solid var(--rand); border-radius: var(--eb-radius);
+  box-shadow: var(--schatten);
+}
+.eb-karte { padding: var(--eb-innen); }
+/* Grundabstände ohne Spezifität, damit die Klassen unten ohne greifen */
+:where(.eb, .eb-tipps, .eb-blatt) :where(h2, h3, p, dl, dd) { margin: 0; }
+
+/* Augenbraue: nur als Kopf einer Karte (11/600, gesperrt, Großbuchstaben) */
+.eb-augenbraue {
+  font-size: var(--fs-11); font-weight: var(--fw-halbfett); line-height: 1.4;
+  letter-spacing: var(--sperrung-augenbraue); text-transform: uppercase; font-feature-settings: "case" 1;
+  color: var(--text-2);
+}
+.eb-zusatz { white-space: nowrap; }   /* „· geschätzt“ bricht als Ganzes um */
+
+/* Zahlen: leicht, tabellarisch; Einheit klein in --text-2; Wert und Einheit nie getrennt */
+.eb-messwert { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.eb-einheit { font-weight: var(--fw-normal); letter-spacing: 0; color: var(--text-2); }
+
+/* Kopfzeile mit „i“: Augenbraue links, Knopf rechts (44 px Fläche ragt in den Innenabstand) */
+.eb-kopfzeile { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
+.eb-i {
+  flex: none; width: 44px; height: 44px; margin: -12px -12px -12px 0; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: none; color: var(--text-2);
+  transition: color var(--eb-d1) var(--eb-ease);
+}
+.eb-i .eb-ikon { width: 20px; height: 20px; }
+@media (hover: hover) { .eb-i:hover { color: var(--text); } }
+.eb-i[aria-expanded="true"] { color: var(--text); }
+
+.eb-annahmen {
+  margin: var(--eb-abstand) 0 0; padding: 14px 16px; border-radius: var(--eb-radius-klein);
+  background: var(--flaeche-2); border: 1px solid var(--rand);
+  font-size: var(--fs-13); line-height: 1.5; color: var(--text-2);
+}
+.eb-annahmen-titel { font-weight: var(--fw-halbfett); color: var(--text); }
+.eb-annahmen-text { margin: 4px 0 0; text-wrap: pretty; }
+.eb-annahmen-liste { display: grid; margin: 10px 0 0; }
+.eb-annahmen-liste div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--rand); }
+.eb-annahmen-liste dd { color: var(--text); font-weight: var(--fw-mittel); text-align: right; font-variant-numeric: tabular-nums; }
+.eb-annahmen-fuss { padding-top: 8px; border-top: 1px solid var(--rand); color: var(--text-3); }
+
+/* Leiser Knopf (Teilen): Haarlinie, Text in --text, Symbol in Grün */
+.eb-knopf-leise {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 48px; padding: 0 20px 0 16px; border: 1px solid var(--eb-knopf-rand); border-radius: 999px;
+  background: var(--flaeche); color: var(--text); font-size: var(--fs-15); font-weight: var(--fw-halbfett);
+  transition: border-color var(--eb-d1) var(--eb-ease);
+}
+.eb-knopf-leise .eb-ikon { width: 18px; height: 18px; color: var(--gruen-text); }
+@media (hover: hover) { .eb-knopf-leise:hover { border-color: var(--rand-stark); } }
+
+/* ------------------------------------------------------------ Vorteil: das Jahr als Heldenzahl */
+.eb-held { margin: 12px 0 0; }
+.eb-held-sicht { display: block; font-size: var(--fs-56); font-weight: var(--fw-leicht); line-height: 1.05; letter-spacing: -.025em; }
+.eb-held-sicht .eb-einheit { font-size: var(--fs-22); }
+.eb-held-unter { margin: 6px 0 0; font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--text-2); }
+
+.eb-zeitraeume {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 20px 0 0; padding: var(--eb-abstand) 0 0; border-top: 1px solid var(--rand);
+}
+.eb-zeitraum { min-width: 0; }
+.eb-zeitraum + .eb-zeitraum { padding-left: var(--eb-abstand); border-left: 1px solid var(--rand); }
+.eb-zeitraum dt { font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--text-2); }
+.eb-zeitraum dd { margin: 4px 0 0; font-size: var(--fs-22); font-weight: var(--fw-leicht); line-height: 1.15; letter-spacing: -.01em; }
+.eb-zeitraum .eb-einheit { font-size: var(--fs-13); }
+
+/* ------------------------------------------------------------ Kacheln (CO₂, Serie, Rekord) */
+.eb-kacheln { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--eb-abstand); }
+.eb-kachel {
+  display: grid; grid-row: span 2; grid-template-rows: subgrid; row-gap: 10px; align-content: start;
+  padding: var(--eb-innen);
+}
+.eb-breit { grid-column: 1 / -1; }
+.eb-kachel-inhalt { min-width: 0; }
+.eb-kachel-wert { font-size: var(--fs-28); font-weight: var(--fw-leicht); line-height: 1.1; letter-spacing: -.015em; }
+.eb-kachel-wert .eb-einheit { font-size: var(--fs-13); }
+.eb-kachel-unter { margin: 4px 0 0; font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.4; color: var(--text-2); }
+.eb-kachel-neben {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  margin: 14px 0 0; padding: 10px 0 0; border-top: 1px solid var(--rand);
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.4; color: var(--text-2);
+}
+.eb-kachel-neben .eb-messwert { color: var(--text); }
+.eb-kachel-neben .eb-einheit { color: inherit; font-weight: inherit; }
+/* Schmale Kachel: „geschätzt“ als zweite Zeile der Augenbraue statt hinter einem Punkt */
+.eb-kachel:not(.eb-breit) .eb-zusatz { display: block; }
+.eb-kachel:not(.eb-breit) .eb-zusatz-punkt { display: none; }
+@media (max-width: 359px) { .eb-kachel { padding: 16px; } }
+/* Große Schrift (em-Abfrage wie in app.css, bei Standardschrift erst unter 320 px): untereinander */
+@media (max-width: 19.99em) {
+  .eb-kacheln, .eb-zeitraeume { grid-template-columns: minmax(0, 1fr); }
+  .eb-zeitraum + .eb-zeitraum { padding-left: 0; border-left: 0; margin-top: 12px; }
+}
+
+/* ------------------------------------------------------------ Rekord heute: Feier (ein Lichtschweif) */
+.eb-feier { overflow: hidden; }
+.eb-feier-glanz {
+  position: absolute; inset: 0; pointer-events: none; opacity: 0;
+  background: linear-gradient(102deg, transparent 36%, rgb(255 255 255 / .5) 50%, transparent 64%);
+}
+@media (prefers-color-scheme: dark) {
+  .eb-feier-glanz { background: linear-gradient(102deg, transparent 36%, rgb(255 255 255 / .06) 50%, transparent 64%); }
+}
+.eb-marke { color: var(--gruen-text); }
+.eb-feier-titel { margin: 8px 0 0; font-size: var(--fs-22); font-weight: var(--fw-halbfett); line-height: 1.25; letter-spacing: -.01em; }
+.eb-feier-wert { margin: 12px 0 0; font-size: var(--fs-40); font-weight: var(--fw-leicht); line-height: 1.05; letter-spacing: -.02em; }
+.eb-feier-wert .eb-einheit { font-size: var(--fs-17); }
+.eb-feier-text { margin: 10px 0 0; max-width: 40ch; font-size: var(--fs-15); line-height: 1.5; color: var(--text-2); text-wrap: pretty; }
+.eb-feier .eb-knopf-leise { margin-top: var(--eb-abstand); }
+@media (prefers-reduced-motion: no-preference) {
+  .eb-feiert .eb-feier-glanz { animation: eb-schweif 1.6s var(--eb-ease) .35s both; }
+}
+@keyframes eb-schweif {
+  0% { opacity: 0; transform: translateX(-60%); }
+  20%, 80% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(60%); }
+}
+
+/* ------------------------------------------------------------ Speicher-Potenzial */
+.eb-speicher-titel { margin: 12px 0 0; font-size: var(--fs-17); font-weight: var(--fw-mittel); line-height: 1.4; letter-spacing: -.005em; text-wrap: pretty; }
+.eb-ganz { white-space: nowrap; }
+.eb-speicher-betrag { display: flex; flex-direction: column; margin: var(--eb-abstand) 0 0; }
+.eb-speicher-sicht { font-size: var(--fs-40); font-weight: var(--fw-leicht); line-height: 1.05; letter-spacing: -.02em; }
+.eb-speicher-sicht .eb-einheit { font-size: var(--fs-17); }
+.eb-speicher-pro { margin: 4px 0 0; font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--text-2); }
+
+.eb-vergleich { margin: 20px 0 0; padding: var(--eb-abstand) 0 0; border-top: 1px solid var(--rand); }
+.eb-vergleich-titel { font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--text-2); }
+.eb-pegel { position: relative; display: block; height: 4px; margin: 12px 0 0; border-radius: 2px; background: var(--eb-spur); }
+.eb-pegel-basis, .eb-pegel-plus { position: absolute; top: 0; bottom: 0; border-radius: 2px; transform-origin: 0 50%; }
+.eb-pegel-basis { left: 0; width: calc(var(--wert) * 1%); background: var(--eb-basis); }
+.eb-pegel-plus { left: calc(var(--von) * 1% + 2px); width: max(0px, calc(var(--wert) * 1% - 2px)); background: var(--eb-mehr); }
+.eb-legende { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; margin: 12px 0 0; font-size: var(--fs-13); line-height: 1.4; }
+.eb-legende > div { display: flex; align-items: center; gap: 6px; }
+.eb-legende dt { display: inline-flex; align-items: center; gap: 8px; font-weight: var(--fw-mittel); color: var(--text-2); }
+.eb-legende dd { color: var(--text); font-weight: var(--fw-mittel); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.eb-legende-farbe { flex: none; width: 12px; height: 4px; border-radius: 2px; background: var(--eb-basis); }
+.eb-legende-mit .eb-legende-farbe { background: var(--eb-mehr); }
+
+.eb-cta-zeile { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 20px 0 0; }
+.eb-cta {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 22px 0 18px;
+  border-radius: 999px; background: var(--gruen-knopf); color: var(--gruen-knopf-text); text-decoration: none;
+  font-size: var(--fs-15); font-weight: var(--fw-halbfett); line-height: 1.2; white-space: nowrap;
+  transition: filter var(--eb-d1) var(--eb-ease), transform var(--eb-d1) var(--eb-ease);
+}
+.eb-cta .eb-ikon { width: 18px; height: 18px; }
+@media (hover: hover) { .eb-cta:hover { filter: brightness(1.06); } }
+.eb-cta:active { transform: scale(.985); }
+.eb-cta:focus-visible { outline: 2px solid var(--fokus); outline-offset: 3px; border-radius: 999px; }
+.eb-cta-alt {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
+  color: var(--text); font-size: var(--fs-15); font-weight: var(--fw-mittel); text-decoration: none;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.eb-cta-alt .eb-ikon { width: 18px; height: 18px; color: var(--gruen-text); }
+@media (hover: hover) { .eb-cta-alt:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.eb-fussnote { margin: var(--eb-abstand) 0 0; font-size: var(--fs-13); line-height: 1.45; color: var(--text-3); text-wrap: pretty; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .eb-speicher:not(.eb-los) :is(.eb-pegel-basis, .eb-pegel-plus) { transform: scaleX(0); }
+  .eb-speicher .eb-pegel-basis { transition: transform .9s var(--eb-ease); }
+  .eb-speicher .eb-pegel-plus { transition: transform 1s var(--eb-ease) .8s; }
+}
+
+/* ------------------------------------------------------------ Meilensteine: Chronik (API: abzeichen) */
+.eb-abz-liste { list-style: none; margin: 8px 0 0; padding: 0; }
+.eb-abz-eintrag + .eb-abz-eintrag { border-top: 1px solid var(--rand); }
+.eb-abz {
+  width: calc(100% + 16px); min-height: 52px; margin: 0 -8px; padding: 12px 8px;
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; column-gap: 14px;
+  border: 0; border-radius: 12px; background: none; color: var(--text); text-align: left;
+  font: inherit; -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--eb-d1) var(--eb-ease);
+}
+@media (hover: hover) { .eb-abz:hover { background: var(--flaeche-2); } }
+.eb-abz:active { background: var(--flaeche-2); }
+.eb-abz:focus-visible { outline-offset: -2px; border-radius: 12px; }
+.eb-abz-symbol { display: grid; color: var(--text-2); }
+.eb-abz-symbol .eb-ikon { width: 20px; height: 20px; }
+.eb-abz-titel { min-width: 0; font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.35; text-wrap: pretty; }
+.eb-neu-chip { font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--gruen-text); white-space: nowrap; }
+.eb-abz-datum {
+  font-size: var(--fs-13); font-weight: var(--fw-normal); color: var(--text-2);
+  font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right;
+}
+.eb-abz-datum.eb-ohne-datum { color: var(--text-3); }
+/* Schmal (unter 360 px): Datum unter den Titel, damit der Titel nicht in drei Zeilen bricht */
+@media (max-width: 22.49em) {
+  .eb-abz { grid-template-columns: 20px minmax(0, 1fr); grid-template-areas: "symbol titel" "symbol datum"; row-gap: 2px; }
+  .eb-abz-symbol { grid-area: symbol; }
+  .eb-abz-titel { grid-area: titel; }
+  .eb-abz-datum { grid-area: datum; text-align: left; }
+}
+.eb-abz-leer { margin: 8px 0 0; font-size: var(--fs-15); color: var(--text-2); }
+
+.eb-abz-alle {
+  width: 100%; min-height: 48px; margin: 0; padding: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  border: 0; border-top: 1px solid var(--rand); border-radius: 0; background: none;
+  color: var(--text); font: inherit; font-size: var(--fs-15); font-weight: var(--fw-mittel); text-align: left;
+}
+.eb-abz-alle .eb-ikon { width: 20px; height: 20px; color: var(--text-2); transition: transform var(--eb-d2) var(--eb-ease); }
+.eb-abz-alle[aria-expanded="true"] .eb-ikon { transform: rotate(180deg); }
+@media (hover: hover) { .eb-abz-alle:hover .eb-ikon { color: var(--text); } }
+.eb-abz-alle:focus-visible { outline-offset: -2px; border-radius: 10px; }
+.eb-abz-naechstes {
+  margin: 4px 0 0; padding: 12px 0 0; border-top: 1px solid var(--rand);
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.45; color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.eb-abz-liste + .eb-abz-naechstes, .eb-abz-leer + .eb-abz-naechstes { margin-top: 0; }
+.eb-abz-naechstes-titel { color: var(--text); }
+
+/* „Neu“: das Wort blendet beim ersten Sichtbarwerden ruhig ein (sonst sofort da) */
+@media (prefers-reduced-motion: no-preference) {
+  .eb-neu:not(.eb-enthuellt) .eb-neu-chip { opacity: 0; }
+  .eb-neu .eb-neu-chip { transition: opacity var(--eb-d3) var(--eb-ease) .15s; }
+}
+
+/* ------------------------------------------------------------ Blatt (Meilenstein-Details) */
+html:has(.eb-blatt[open]) { overflow: hidden; }
+.eb-blatt {
+  width: 100%; max-width: 560px; max-height: min(90dvh, 760px);
+  margin: auto auto 0; padding: 0; border: 0;
+  border-radius: 26px 26px 0 0;
+  background: var(--flaeche); color: var(--text);
+  box-shadow: 0 -1px 0 var(--rand), 0 -24px 60px -24px rgb(10 20 15 / .35);
+  overflow: auto; overscroll-behavior: contain;
+}
+.eb-blatt::backdrop { background: rgb(4 8 6 / .58); }
+@media (min-width: 600px) { .eb-blatt { margin: auto; max-width: 420px; border-radius: 26px; } }
+@media (prefers-color-scheme: dark) {
+  .eb-blatt { background: var(--glanz), var(--flaeche); box-shadow: 0 0 0 1px var(--rand), 0 -30px 80px -30px rgb(0 0 0 / .9); }
+  .eb-blatt::backdrop { background: rgb(0 0 0 / .66); }
+}
+.eb-blatt-innen {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start;
+  padding: 10px 24px calc(20px + env(safe-area-inset-bottom));
+}
+.eb-blatt-griff {                     /* Griffzone: zum Schließen nach unten ziehen */
+  align-self: stretch; display: grid; place-items: center; height: 24px; margin: -10px 52px 4px;
+  touch-action: none; cursor: grab;
+}
+.eb-blatt-griff span { width: 36px; height: 4px; border-radius: 2px; background: var(--rand-stark); opacity: .45; }
+.eb-blatt { transition: transform var(--eb-d2) var(--eb-ease); }
+.eb-blatt.eb-zieht { transition: none; cursor: grabbing; }
+.eb-blatt-zu {
+  position: absolute; top: 10px; right: 10px; width: 44px; height: 44px; padding: 0;
+  display: grid; place-items: center; border: 1px solid var(--rand); border-radius: 50%;
+  background: transparent; color: var(--text-2);
+  transition: color var(--eb-d1) var(--eb-ease), border-color var(--eb-d1) var(--eb-ease);
+}
+@media (hover: hover) { .eb-blatt-zu:hover { color: var(--text); border-color: var(--rand-stark); } }
+.eb-blatt-zu .eb-ikon { width: 18px; height: 18px; }
+.eb-blatt-symbol { display: grid; margin: 20px 0 16px; color: var(--text-2); }
+.eb-blatt-symbol .eb-ikon { width: 28px; height: 28px; }
+.eb-blatt-titel { margin: 6px 0 0; font-size: var(--fs-22); font-weight: var(--fw-halbfett); line-height: 1.25; letter-spacing: -.01em; text-wrap: balance; }
+.eb-blatt-status { display: inline-flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: var(--fs-15); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.eb-blatt-status .eb-ikon { width: 18px; height: 18px; color: var(--gruen-text); }
+.eb-blatt-text { margin: var(--eb-abstand) 0 0; max-width: 40ch; font-size: var(--fs-15); line-height: 1.5; color: var(--text-2); text-wrap: pretty; }
+.eb-blatt-extra:not(:empty) { margin: 20px 0 0; }
+.eb-blatt-fertig {
+  width: 100%; min-height: 48px; margin: 24px 0 0; padding: 0 20px;
+  border: 1px solid var(--eb-knopf-rand); border-radius: var(--eb-radius-klein);
+  background: var(--flaeche); color: var(--text); font-size: var(--fs-15); font-weight: var(--fw-halbfett);
+  transition: border-color var(--eb-d1) var(--eb-ease);
+}
+@media (hover: hover) { .eb-blatt-fertig:hover { border-color: var(--rand-stark); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .eb-blatt[open] { animation: eb-blatt-hoch var(--eb-d2) var(--eb-ease) backwards; }   /* nicht „both“: sonst wirkt das Ziehen nicht */
+  .eb-blatt[open]::backdrop { animation: eb-einblenden var(--eb-d2) ease-out both; }
+  .eb-blatt.eb-schliesst { animation: eb-blatt-runter 200ms cubic-bezier(.4, 0, 1, 1) both; }
+  .eb-blatt.eb-schliesst::backdrop { animation: eb-ausblenden 200ms ease-in both; }
+}
+@media (min-width: 600px) and (prefers-reduced-motion: no-preference) {
+  .eb-blatt[open] { animation-name: eb-blatt-zoom; }
+}
+@keyframes eb-blatt-hoch { from { transform: translateY(100%); } }
+@keyframes eb-blatt-zoom { from { opacity: 0; transform: scale(.97); } }
+@keyframes eb-blatt-runter { to { transform: translateY(100%); } }
+@keyframes eb-einblenden { from { opacity: 0; } }
+@keyframes eb-ausblenden { to { opacity: 0; } }
+
+/* ------------------------------------------------------------ Tipps: Zeilen mit Haarlinien in einer Karte */
+.eb-tipps { list-style: none; margin: var(--eb-abstand) 0; padding: 0 var(--eb-innen); }
+/* Raster: Symbol | Titel | Ausblenden; Text und Link laufen unter dem Knopf weiter (volle Breite) */
+.eb-tipp {
+  --farbe: var(--info);
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; column-gap: 14px;
+  grid-template-areas: "symbol titel zu" ". text text" ". link link";
+  padding: 18px 0;
+}
+.eb-tipp + .eb-tipp { border-top: 1px solid var(--rand); }
+:where(.eb-tipp) :where(p) { margin: 0; }
+.eb-tipp-symbol { grid-area: symbol; display: grid; margin-top: 1px; color: var(--farbe); }
+.eb-tipp-symbol .eb-ikon { width: 20px; height: 20px; }
+.eb-tipp-titel { grid-area: titel; min-width: 0; font-size: var(--fs-15); font-weight: var(--fw-halbfett); line-height: 1.4; }
+.eb-tipp-text { grid-area: text; min-width: 0; margin-top: 4px; font-size: var(--fs-15); line-height: 1.5; color: var(--text-2); text-wrap: pretty; }
+.eb-tipp-link {
+  grid-area: link; justify-self: start;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 2px 0 -12px;
+  color: var(--gruen-text); text-decoration: none; font-size: var(--fs-15); font-weight: var(--fw-halbfett);
+}
+.eb-tipp-link .eb-ikon { width: 16px; height: 16px; transition: transform var(--eb-d1) var(--eb-ease); }
+@media (hover: hover) {
+  .eb-tipp-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .eb-tipp-link:hover .eb-ikon { transform: translateX(2px); }
+}
+.eb-tipp-zu {
+  grid-area: zu; width: 44px; height: 44px; margin: -12px -12px -12px 0; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; justify-self: end; background: none; color: var(--text-2);
+  transition: color var(--eb-d1) var(--eb-ease), background-color var(--eb-d1) var(--eb-ease);
+}
+.eb-tipp-zu .eb-ikon { width: 18px; height: 18px; }
+@media (hover: hover) { .eb-tipp-zu:hover { background: var(--flaeche-2); color: var(--text); } }
+.eb-tipp-geht { overflow: hidden; pointer-events: none; }
+
+.eb-art-jetzt_verbrauchen { --farbe: var(--solar); }
+.eb-art-speicher_voll, .eb-art-speicher_abends, .eb-art-speicher_nachruesten { --farbe: var(--speicher); }
+.eb-art-nachbarstrom { --farbe: var(--netz); }
+.eb-art-info { --farbe: var(--info); }
+
+/* Beim Neuzeichnen (z. B. alle 10 min) keine Einstiegs-Animation wiederholen */
+.eb-still :is(.eb-pegel-basis, .eb-pegel-plus) { transition: none !important; animation: none !important; }
+
+/* ------------------------------------------------------------ Bewegung reduzieren, Kontrastmodus */
+@media (prefers-reduced-motion: reduce) {
+  .eb *, .eb-tipps *, .eb-blatt, .eb-blatt * { animation: none !important; transition: none !important; }
+}
+/* Zwangsfarben (z. B. Windows-Kontrastdesigns): Systemfarben statt Marke */
+@media (forced-colors: active) {
+  .eb-karte, .eb-kachel, .eb-tipps, .eb-blatt { border: 1px solid CanvasText; }
+  .eb-pegel { background: Canvas; outline: 1px solid CanvasText; }
+  .eb-pegel-basis, .eb-legende-farbe { background: GrayText; forced-color-adjust: none; }
+  .eb-pegel-plus, .eb-legende-mit .eb-legende-farbe { background: Highlight; forced-color-adjust: none; }
+  .eb-cta { border: 2px solid ButtonText; }
+}
