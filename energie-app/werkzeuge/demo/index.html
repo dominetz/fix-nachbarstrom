@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="de-AT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FIX PV Energie-App · Demo</title>
+<meta name="claude:search" content="Klickbare Vorschau der FIX PV Energie-App mit Beispieldaten, im Handy-Rahmen auf dunkler Bühne. Man meldet sich mit dem Demo-Zugang an und klickt durch Live-Ansicht mit Energiefluss, Tages- und Monatsverlauf, Meldungen und den Jahresrückblick als Story. Ein Umschalter wechselt zwischen Mittag und Abend. Ähnlich einem klickbaren App-Prototyp oder einer Produktdemo.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="preload" href="fonts/inter-variabel.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/inter-variabel.woff2") format("woff2");
+}
+/* Bühne wie die dunkle App, in beiden Themen der Vorschau gleich */
+:root { color-scheme: dark; --bg: #060807; --flaeche: #0E1311; --flaeche-2: #141A18; --linie: #1E2824;
+  --text: #E8EEEA; --text-2: #A3B0A9; --gruen: #57B33E; --gruen-hell: #7CDB5C; --gruen-tint: #12210F; }
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased; overflow-x: clip;
+  display: flex; flex-direction: column; height: 100dvh; }
+h1, p, dl, dd { margin: 0; }
+kbd { font: 600 0.92em/1 Inter, system-ui, sans-serif; padding: 3px 7px; border-radius: 6px; background: var(--flaeche-2);
+  border: 1px solid var(--linie); color: var(--text); }
+
+/* Schmal: Leiste oben, die App füllt den Rest */
+.kopf { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--linie); }
+.logo { display: none; height: 30px; width: auto; }   /* schmal zeigt die App ihr Logo selbst */
+.marke { font-size: 14px; font-weight: 500; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.marke b { color: var(--text); font-weight: 600; }
+.lang { display: none; }
+.szenario { flex: none; margin-left: auto; display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: var(--flaeche);
+  border: 1px solid var(--linie); }
+.szenario button { flex: none; min-height: 38px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--text-2);
+  font: 500 14px/1 Inter, system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+.szenario button span { margin-left: 6px; font-variant-numeric: tabular-nums; opacity: .75; }
+.szenario button[aria-pressed="true"] { background: var(--gruen); color: #04110A; font-weight: 600; }
+.szenario button[aria-pressed="true"] span { opacity: .8; }
+.szenario button:focus-visible { outline: 2px solid var(--gruen-hell); outline-offset: 2px; }
+.buehne { flex: 1; display: grid; }
+.geraet { position: relative; overflow: hidden; background: #000; }
+.geraet iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
+.kurz { display: none; }
+@media (max-width: 360px) { .app { display: none; } }
+@media (max-width: 600px) { .zusatz { display: none; } .kurz { display: inline; } }
+@media (max-width: 420px) { .szenario button span { display: none; } }
+
+/* Mittel: Handy-Rahmen unter der Leiste */
+@media (min-width: 520px) and (min-height: 640px) {
+  .buehne { place-items: center; padding: 18px; background: radial-gradient(60% 55% at 50% 45%, #0D1411 0%, var(--bg) 70%); }
+  .geraet { width: 414px; height: min(868px, calc(100dvh - 58px - 36px)); border: 12px solid #020303; border-radius: 54px;
+    box-shadow: 0 0 0 1px #2A3530, 0 40px 90px -20px rgb(0 0 0 / .85), 0 0 120px -30px rgb(87 179 62 / .18); }
+  .geraet iframe { border-radius: 42px; }
+}
+
+/* Breit: Text links, Handy rechts */
+@media (min-width: 900px) {
+  body { display: grid; grid-template-columns: minmax(0, 400px) auto; justify-content: center; align-items: center;
+    column-gap: clamp(48px, 8vw, 120px); padding: 24px 32px;
+    background: radial-gradient(50% 60% at 72% 50%, #0C130F 0%, var(--bg) 70%); }
+  .kopf { flex-direction: column; align-items: stretch; gap: 0; padding: 0; border: 0; max-height: calc(100dvh - 48px); overflow: auto; }
+  .logo { display: block; margin-bottom: 40px; align-self: flex-start; }
+  .marke { display: none; }
+  .lang { display: block; }
+  h1 { font-size: clamp(36px, 3.4vw, 48px); line-height: 1.05; font-weight: 600; letter-spacing: -0.02em; }
+  .lead { margin-top: 18px; font-size: 17px; color: var(--text-2); max-width: 36ch; }
+  .szenario { margin: 32px 0 0; align-self: flex-start; }
+  .szenario button { min-height: 44px; padding: 0 20px; font-size: 15px; }
+  .fakten { margin-top: 32px; display: grid; gap: 14px; }
+  .fakten div { display: grid; grid-template-columns: 7.5em 1fr; gap: 12px; padding-top: 14px; border-top: 1px solid var(--linie); }
+  .fakten dt { color: var(--text-2); font-size: 14px; }
+  .fakten dd { font-size: 15px; }
+  .klein { margin-top: 28px; font-size: 13px; color: var(--text-2); max-width: 44ch; }
+  .buehne { padding: 0; background: none; place-items: center; }
+  .geraet { width: 414px; height: min(868px, calc(100dvh - 48px)); border: 12px solid #020303; border-radius: 54px;
+    box-shadow: 0 0 0 1px #2A3530, 0 40px 90px -20px rgb(0 0 0 / .85), 0 0 120px -30px rgb(87 179 62 / .18); }
+  .geraet iframe { border-radius: 42px; }
+}
+/* Breit, aber niedrig (Laptop, Vorschau neben dem Chat): alles etwas knapper */
+@media (min-width: 900px) and (max-height: 760px) {
+  body { padding-block: 16px; }
+  .kopf { max-height: calc(100dvh - 32px); }
+  .logo { height: 24px; margin-bottom: 22px; }
+  h1 { font-size: 34px; }
+  .lead { margin-top: 12px; font-size: 15px; }
+  .szenario { margin-top: 22px; }
+  .fakten { margin-top: 22px; gap: 10px; }
+  .fakten div { padding-top: 10px; }
+  .klein { display: none; }
+  .geraet { height: calc(100dvh - 32px); }
+}
+@media (min-width: 900px) and (max-height: 640px) {
+  .lead { display: none; }
+  .geraet { border-width: 8px; border-radius: 30px; }
+  .geraet iframe { border-radius: 22px; }
+}
+@media (prefers-reduced-motion: no-preference) { .szenario button { transition: background-color .2s, color .2s; } }
+</style>
+</head>
+<body>
+<header class="kopf">
+  <img class="logo" src="icons/logo-dunkel.png" alt="FIX PV" width="600" height="172">
+  <span class="marke"><b>FIX PV<span class="app"> Energie-App</span></b><span class="zusatz"> · Vorschau mit Beispieldaten</span><span class="kurz"> · Demo</span></span>
+  <h1 class="lang">Die Energie-App für FIX&#8209;PV&#8209;Kunden</h1>
+  <p class="lang lead">Klickbare Vorschau mit Beispieldaten. So sehen Kundinnen und Kunden ihre Anlage: live, im Tages- und Monatsverlauf, mit Meldungen und dem Solarjahr als Story.</p>
+  <div class="szenario" role="group" aria-label="Tageszeit der Vorschau">
+    <button type="button" data-szenario="mittag" aria-pressed="true">Mittag<span>13:30</span></button>
+    <button type="button" data-szenario="abend" aria-pressed="false">Abend<span>19:30</span></button>
+  </div>
+  <dl class="lang fakten">
+    <div><dt>Anmelden</dt><dd><kbd>demo</kbd> / <kbd>demo</kbd> oder in der App „Ausfüllen“ tippen</dd></div>
+    <div><dt>Demo-Tag</dt><dd>{{DATUM}}. Die Uhr startet zur gewählten Zeit und läuft weiter.</dd></div>
+    <div><dt>Anlagen</dt><dd>Zwei Beispielanlagen, eine mit Speicher und Wallbox. Umschalten oben in der App.</dd></div>
+  </dl>
+  <p class="lang klein">Beispielwerte, keine echte Anlage. Teilen und Herunterladen sind in der Vorschau abgeschaltet. Hell oder dunkel folgt der Einstellung des Geräts.</p>
+</header>
+<main class="buehne">
+  <div class="geraet">
+    <iframe id="app" src="app.html" title="FIX PV Energie-App (Demo)"></iframe>
+  </div>
+</main>
+<script>
+{
+  const rahmen = document.getElementById('app');
+  const knoepfe = [...document.querySelectorAll('[data-szenario]')];
+  let aktiv = 'mittag';
+  const zeige = (wert) => {
+    aktiv = wert;
+    for (const k of knoepfe) k.setAttribute('aria-pressed', String(k.dataset.szenario === wert));
+  };
+  addEventListener('message', (e) => {
+    if (e.source !== rahmen.contentWindow || e.data?.fixpvDemo !== 'bereit') return;
+    zeige(e.data.szenario);
+  });
+  for (const k of knoepfe) {
+    k.addEventListener('click', () => {
+      const wert = k.dataset.szenario;
+      if (wert === aktiv) return;
+      zeige(wert);
+      rahmen.contentWindow?.postMessage({ fixpvDemo: 'szenario', wert }, '*');
+    });
+  }
+}
+</script>
+</body>
+</html>

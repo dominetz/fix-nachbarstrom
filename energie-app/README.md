@@ -49,6 +49,24 @@ Das Image läuft als Nicht-Root-Nutzer auf Port 8000 und prüft sich über `/api
 `.env` enthält Zugangsdaten: nicht ins Repo, nicht ins Image (`.dockerignore` lässt sie weg).
 Werte ohne Anführungszeichen schreiben, `docker --env-file` übernimmt sie sonst wörtlich.
 
+### Klickbare Demo ohne Server
+
+Zum Herzeigen gibt es eine statische Fassung: die echte App im Handy-Rahmen, mit aufgenommenen
+Antworten des Demo-Servers statt eines Backends.
+
+```bash
+cd energie-app
+python werkzeuge/demo_seite.py --ziel /tmp/fixpv-demo --datum 2026-12-21   # rund 40 s
+python -m http.server -d /tmp/fixpv-demo 8080                              # http://localhost:8080
+```
+
+- Die Uhr startet am gewählten Tag um 13:30 oder 19:30 (Schalter auf der Seite) und läuft drei
+  Stunden weiter. Vergangene Tage, Monate und Jahre seit der Inbetriebnahme sind vollständig dabei.
+- Der Bau nimmt die Antworten über die echte API auf und prüft jede verdichtete Aufnahme gegen das
+  Original. Kein Service Worker, kein Teilen oder Herunterladen (das Teilbild wird angezeigt).
+- Vorlagen: `werkzeuge/demo/index.html` (Seite mit Rahmen) und `werkzeuge/demo/demo-api.js`
+  (beantwortet `/api/…` im Browser). Nur erfundene Werte, keine Zugangsdaten.
+
 ## Tests
 
 ```bash
