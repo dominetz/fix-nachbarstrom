@@ -3,9 +3,11 @@
 Die übrigen Module lesen die Werte zur Laufzeit als `config.NAME`, Tests können sie
 deshalb mit monkeypatch ändern.
 """
+import json
 import math
 import os
 from datetime import date, datetime
+from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -53,8 +55,47 @@ def _https_adresse(name: str) -> str | None:
         return None
     teile = urlsplit(text)
     if teile.scheme != "https" or not teile.hostname or teile.username or teile.password:
-        raise RuntimeError(f"{name} muss eine https://-Adresse ohne Zugangsdaten sein (ist {text!r}).")
+        # Sicherheit (Gemeinschaft): Mit Zugangsdaten oder Abfrage (etwa ?token=…) den Wert nicht zeigen, die
+        # Meldung landet im Startprotokoll.
+        gezeigt = "" if teile.username or teile.password or teile.query else f" (ist {text!r})"
+        raise RuntimeError(f"{name} muss eine https://-Adresse ohne Zugangsdaten sein{gezeigt}.")
     return text
+
+
+def _auswahl(name: str, erlaubt: tuple[str, ...], standard: str) -> str:
+    """Einer der erlaubten Werte (Groß-/Kleinschreibung egal); leer: `standard`. Ungültig verhindert den Start."""
+    text = os.environ.get(name, "").strip().lower()
+    if not text:
+        return standard
+    if text not in erlaubt:
+        raise RuntimeError(f"{name} muss einer dieser Werte sein: {', '.join(erlaubt)} (ist {text!r}).")
+    return text
+
+
+def _zuordnung(name: str) -> dict[str, str]:
+    """JSON-Objekt {"<anlagen_id>": "<schluessel>"} mit Texten; leer: {}. Ungültig verhindert den Start."""
+    text = os.environ.get(name, "").strip()
+    if not text:
+        return {}
+    try:
+        daten = json.loads(text)
+    except ValueError:
+        raise RuntimeError(f"{name} ist kein gültiges JSON.") from None
+    if not isinstance(daten, dict) or not all(
+            isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip() for k, v in daten.items()):
+        raise RuntimeError(f'{name} muss ein JSON-Objekt {{"<anlagen_id>": "<schlüssel>"}} mit Texten sein.')
+    return {k.strip(): v.strip() for k, v in daten.items()}
+
+
+def _datum(name: str) -> date | None:
+    """ISO-Datum YYYY-MM-DD; leer: None. Ungültig verhindert den Start."""
+    text = os.environ.get(name, "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise RuntimeError(f"{name} muss ein Datum im Format JJJJ-MM-TT sein (ist {text!r}).") from None
 
 
 # Woher die Anlagendaten kommen: "demo" (Beispieldaten) oder "huawei" (FusionSolar Northbound API)
@@ -139,6 +180,47 @@ NACHBARSTROM_URL = _https_adresse("NACHBARSTROM_URL")
 # Demo: unbegrenzt.
 VERLAUF_MONATE_JE_TAG: int | None = (_anzahl("VERLAUF_MONATE_JE_TAG", 10, 1, 100)
                                      if DATENQUELLE == "huawei" else None)
+
+# --- Gemeinschaft (B1): Stufen, Vergleich, Freunde, GEA, SmartAssistant, Wallbox, Huawei-OAuth
+# (VERTRAG-GEMEINSCHAFT.md Abschnitt 2). Nichts Geheimes im Code; Tokens und Schlüssel nie protokollieren.
+
+# Ordner für energie.db und vergleich.json; wird bei Bedarf mit Rechten 0700 angelegt.
+DATEN_ORDNER = Path(os.environ.get("DATEN_ORDNER", "").strip() or "./daten")
+# Anonymer Vergleich für Kunden ohne eigene Wahl: an (Widerspruch in den Einstellungen) oder aus (nur wer zustimmt)
+VERGLEICH_STANDARD = _schalter("VERGLEICH_STANDARD", True)
+
+# Gemeinschaftliche Erzeugungsanlage (GEA, Mehrparteienhaus): Werte des Netzbetreibers (EDA).
+# Quelle: "aus", "demo" (aus den Demo-Daten), "datei" (gea-<schlüssel>-<jahr>.json in GEA_ORDNER) oder
+# "http" (Nachbarstrom-Plattform unter GEA_URL mit GEA_TOKEN).
+GEA_QUELLE = _auswahl("GEA_QUELLE", ("aus", "demo", "datei", "http"), "demo" if DATENQUELLE == "demo" else "aus")
+# Welche Anlage zu welcher GEA gehört: JSON {"<anlagen_id>": "<gea_schlüssel>"}. Nur diese Anlagen haben eine GEA.
+GEA_ZUORDNUNG: dict[str, str] = (_zuordnung("GEA_ZUORDNUNG")
+                                 or ({"demo-3": "gea-demo-sonnenhof"} if DATENQUELLE == "demo" else {}))
+# Ordner der GEA-Dateien; None = <DATEN_ORDNER>/gea (zur Laufzeit, weil DATEN_ORDNER sich ändern kann)
+GEA_ORDNER: Path | None = Path(os.environ["GEA_ORDNER"].strip()) if os.environ.get("GEA_ORDNER", "").strip() else None
+GEA_URL = _https_adresse("GEA_URL")
+GEA_TOKEN = os.environ.get("GEA_TOKEN", "").strip()     # Bearer-Token der Plattform, nie protokollieren
+
+# Optionale Förderzeile auf der SmartAssistant-Karte: nur mit Text, Quelle und Enddatum, danach nicht mehr.
+SMARTASSISTANT_FOERDERUNG_TEXT = os.environ.get("SMARTASSISTANT_FOERDERUNG_TEXT", "").strip()
+SMARTASSISTANT_FOERDERUNG_QUELLE = os.environ.get("SMARTASSISTANT_FOERDERUNG_QUELLE", "").strip()
+SMARTASSISTANT_FOERDERUNG_BIS: date | None = _datum("SMARTASSISTANT_FOERDERUNG_BIS")
+
+# Huawei-Kontingent im OAuth-Modus: Aufrufe je Eigentümer und Tag, der Rest unter der Reserve nur für
+# Vorrang-Aufrufe (Abrufe für wartende Kunden bzw. Sicherheitsbefehle).
+KONTINGENT_BASIS_TAG = _anzahl("KONTINGENT_BASIS_TAG", 1000, 1, 1_000_000)
+KONTINGENT_STEUERUNG_TAG = _anzahl("KONTINGENT_STEUERUNG_TAG", 100, 1, 1_000_000)
+KONTINGENT_BASIS_RESERVE = _anzahl("KONTINGENT_BASIS_RESERVE", 100, 0, 1_000_000)
+KONTINGENT_STEUERUNG_RESERVE = _anzahl("KONTINGENT_STEUERUNG_RESERVE", 10, 0, 1_000_000)
+
+# Huawei OAuth (Freigabe des Eigentümers für Steuerbefehle). TOKEN_SCHLUESSEL: 32 Byte base64url,
+# Pflicht, sobald HUAWEI_OAUTH_CLIENT_ID gesetzt ist (geprüft beim Start in huawei/oauth.py).
+TOKEN_SCHLUESSEL = os.environ.get("TOKEN_SCHLUESSEL", "").strip()
+HUAWEI_OAUTH_CLIENT_ID = os.environ.get("HUAWEI_OAUTH_CLIENT_ID", "").strip()
+HUAWEI_OAUTH_CLIENT_SECRET = os.environ.get("HUAWEI_OAUTH_CLIENT_SECRET", "").strip()
+HUAWEI_OAUTH_AUTORISIERUNG_URL = _https_adresse("HUAWEI_OAUTH_AUTORISIERUNG_URL")
+HUAWEI_OAUTH_TOKEN_URL = _https_adresse("HUAWEI_OAUTH_TOKEN_URL")
+HUAWEI_OAUTH_RUECKRUF_URL = _https_adresse("HUAWEI_OAUTH_RUECKRUF_URL")
 
 ZEITZONE_NAME = os.environ.get("ZEITZONE", "").strip() or "Europe/Vienna"
 try:

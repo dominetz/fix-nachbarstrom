@@ -94,7 +94,7 @@ def playwright_art() -> tuple[str, str]:
 
 
 @pytest.fixture(scope="module")
-def server(playwright_art):
+def server(playwright_art, tmp_path_factory):
     """uvicorn im Demo-Modus auf einem freien Port; liefert die Basis-URL."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -103,6 +103,8 @@ def server(playwright_art):
                 if k not in ("DATENQUELLE", "ENERGIE_SECRET", "COOKIE_SECURE", "SITZUNG_TAGE", "ENERGIE_KUNDEN",
                              "ZEITZONE") and not k.startswith(("HUAWEI_", "KONTAKT_"))}
     umgebung.update(DATENQUELLE="demo", COOKIE_SECURE="0", ENERGIE_SECRET=secrets.token_urlsafe(48))
+    # Gemeinschaft (B2): SQLite-Datei (Freunde, Einstellungen, Kontingent) im Temp-Ordner, nie ./daten im Repo
+    umgebung["DATEN_ORDNER"] = str(tmp_path_factory.mktemp("browser") / "daten")
     basis = f"http://127.0.0.1:{port}"
     with tempfile.TemporaryFile() as protokoll:
         prozess = subprocess.Popen(

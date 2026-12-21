@@ -773,7 +773,8 @@ def test_einblicke_endpunkt_fuer_beide_demo_anlagen(demo):
     eins = antwort.json()
     vertrag.einblicke(eins)
     assert eins["datum"] == "2026-06-17" and NOCH_GELADEN not in eins["annahmen"]["hinweis"]
-    assert 6 <= len(eins["abzeichen"]) <= 8
+    # Gemeinschaft (B1): Chronik der Stufen (stufe_…, abschluss_…) steht hinter den festen Abzeichen
+    assert 6 <= len([a for a in eins["abzeichen"] if not a["id"].startswith(("stufe_", "abschluss_"))]) <= 8
     assert eins["speicher_potenzial"] is None and "speicher_nachruesten" not in [t["art"] for t in eins["tipps"]]
     assert eins["rekord_tag"] is not None and eins["vorteil_jahr_eur"] > 0
     zwei = demo.get("/api/anlagen/demo-2/einblicke").json()
@@ -831,7 +832,10 @@ def test_jahr_endpunkt_tage_fuer_beide_demo_anlagen(demo, anlage_id, jahr, ohne_
     assert j["tage"] == [round(pv[d], 2) if d in pv else None for d in kalender]
     assert ohne_daten == max((seit - erster).days, 0)                   # Tage des Jahres vor der Inbetriebnahme
     assert j["tage"][:ohne_daten] == [None] * ohne_daten and None not in j["tage"][ohne_daten:]
-    assert len(antwort.content) < 8_000, len(antwort.content)          # Zahlen statt Objekten: bleibt klein
+    # Gemeinschaft (B1): ohne die neuen Felder der Story (Stufen, Vergleich, GEA) gemessen
+    neu = {"stufen", "stufen_hinweis", "stufen_schaetzung", "vergleich_band", "vergleich_gemeinsam", "gea"}
+    bisher = json.dumps({k: v for k, v in j.items() if k not in neu}, ensure_ascii=False, separators=(",", ":"))
+    assert len(bisher.encode()) < 8_000, len(bisher.encode())          # Zahlen statt Objekten: bleibt klein
 
 
 @pytest.mark.parametrize("anlage_id, jahr, status", [
@@ -855,7 +859,7 @@ def test_nur_angemeldet_und_nur_eigene_anlagen(jetzt, starten, endpunkt):
     assert client.get(f"/api/anlagen/demo-1/{endpunkt}").status_code == 401
     anmelden(client)
     fremd = client.get(f"/api/anlagen/NE%3D35436844/{endpunkt}")
-    unbekannt = client.get(f"/api/anlagen/demo-3/{endpunkt}")
+    unbekannt = client.get(f"/api/anlagen/demo-4/{endpunkt}")   # demo-3 gibt es seit Gemeinschaft (B1)
     assert fremd.status_code == unbekannt.status_code == 404 and fremd.json() == unbekannt.json()
 
 
@@ -916,7 +920,7 @@ async def test_demo_2_jahr_plausibel_und_eigene_lastkurve(jetzt):
 
 def test_demo_kunde_sieht_beide_anlagen(demo):
     anlagen = demo.get("/api/anlagen").json()
-    assert [a["id"] for a in anlagen] == ["demo-1", "demo-2"]
+    assert [a["id"] for a in anlagen] == ["demo-1", "demo-2", "demo-3"]   # Gemeinschaft (B1): demo-3 dazu
     for i, eintrag in enumerate(anlagen):
         vertrag.anlage(eintrag, f"anlagen[{i}]")
     assert demo.get("/api/anlagen/demo-2/live").status_code == 200

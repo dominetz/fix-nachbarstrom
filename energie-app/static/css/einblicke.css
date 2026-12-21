@@ -92,7 +92,8 @@
 
 /* ------------------------------------------------------------ Vorteil: das Jahr als Heldenzahl */
 .eb-held { margin: 12px 0 0; }
-.eb-held-sicht { display: block; font-size: var(--fs-56); font-weight: var(--fw-leicht); line-height: 1.05; letter-spacing: -.025em; }
+/* Bei 200 % Schrift auf schmalen Geräten deckelt die Breite die Heldenzahl (bei Standardschrift ab 295 px wirkungslos) */
+.eb-held-sicht { display: block; font-size: min(var(--fs-56), 19vw); font-weight: var(--fw-leicht); line-height: 1.05; letter-spacing: -.025em; }
 .eb-held-sicht .eb-einheit { font-size: var(--fs-22); }
 .eb-held-unter { margin: 6px 0 0; font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--text-2); }
 
@@ -132,7 +133,11 @@
 @media (max-width: 19.99em) {
   .eb-kacheln, .eb-zeitraeume { grid-template-columns: minmax(0, 1fr); }
   .eb-zeitraum + .eb-zeitraum { padding-left: 0; border-left: 0; margin-top: 12px; }
+  /* „geschätzt“ in jeder Augenbraue als eigene Zeile, sonst ragt sie bei 200 % über den Rand */
+  .eb-zusatz { display: block; }
+  .eb-zusatz-punkt { display: none; }
 }
+.eb-kachel { grid-template-columns: minmax(0, 1fr); }
 
 /* ------------------------------------------------------------ Rekord heute: Feier (ein Lichtschweif) */
 .eb-feier { overflow: hidden; }
@@ -190,6 +195,8 @@
 @media (hover: hover) { .eb-cta:hover { filter: brightness(1.06); } }
 .eb-cta:active { transform: scale(.985); }
 .eb-cta:focus-visible { outline: 2px solid var(--fokus); outline-offset: 3px; border-radius: 999px; }
+/* Große Schrift: der Knopf darf umbrechen statt über den Rand zu ragen */
+@media (max-width: 19.99em) { .eb-cta { max-width: 100%; padding-block: 10px; white-space: normal; text-align: center; } }
 .eb-cta-alt {
   display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
   color: var(--text); font-size: var(--fs-15); font-weight: var(--fw-mittel); text-decoration: none;
@@ -197,6 +204,11 @@
 }
 .eb-cta-alt .eb-ikon { width: 18px; height: 18px; color: var(--gruen-text); }
 @media (hover: hover) { .eb-cta-alt:hover { text-decoration: underline; text-underline-offset: 3px; } }
+/* Große Schrift: Telefonnummer darf an ihren Leerzeichen umbrechen, lange Augenbrauen ebenso */
+@media (max-width: 19.99em) {
+  .eb-cta-alt { max-width: 100%; white-space: normal; }
+  .eb-kopfzeile > .eb-augenbraue { min-width: 0; overflow-wrap: break-word; hyphens: auto; }
+}
 .eb-fussnote { margin: var(--eb-abstand) 0 0; font-size: var(--fs-13); line-height: 1.45; color: var(--text-3); text-wrap: pretty; }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -220,7 +232,7 @@
 .eb-abz:focus-visible { outline-offset: -2px; border-radius: 12px; }
 .eb-abz-symbol { display: grid; color: var(--text-2); }
 .eb-abz-symbol .eb-ikon { width: 20px; height: 20px; }
-.eb-abz-titel { min-width: 0; font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.35; text-wrap: pretty; }
+.eb-abz-titel { min-width: 0; font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.35; text-wrap: pretty; overflow-wrap: break-word; hyphens: auto; }
 .eb-neu-chip { font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--gruen-text); white-space: nowrap; }
 .eb-abz-datum {
   font-size: var(--fs-13); font-weight: var(--fw-normal); color: var(--text-2);
@@ -297,7 +309,7 @@ html:has(.eb-blatt[open]) { overflow: hidden; }
 .eb-blatt-zu .eb-ikon { width: 18px; height: 18px; }
 .eb-blatt-symbol { display: grid; margin: 20px 0 16px; color: var(--text-2); }
 .eb-blatt-symbol .eb-ikon { width: 28px; height: 28px; }
-.eb-blatt-titel { margin: 6px 0 0; font-size: var(--fs-22); font-weight: var(--fw-halbfett); line-height: 1.25; letter-spacing: -.01em; text-wrap: balance; }
+.eb-blatt-titel { margin: 6px 0 0; font-size: var(--fs-22); font-weight: var(--fw-halbfett); line-height: 1.25; letter-spacing: -.01em; text-wrap: balance; overflow-wrap: break-word; hyphens: auto; } /* „Unabhängigkeit“ bei 200 % Text */
 .eb-blatt-status { display: inline-flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: var(--fs-15); color: var(--text-2); font-variant-numeric: tabular-nums; }
 .eb-blatt-status .eb-ikon { width: 18px; height: 18px; color: var(--gruen-text); }
 .eb-blatt-text { margin: var(--eb-abstand) 0 0; max-width: 40ch; font-size: var(--fs-15); line-height: 1.5; color: var(--text-2); text-wrap: pretty; }
@@ -364,6 +376,288 @@ html:has(.eb-blatt[open]) { overflow: hidden; }
 .eb-art-nachbarstrom { --farbe: var(--netz); }
 .eb-art-info { --farbe: var(--info); }
 
+/* ------------------------------------------------------------ Stufenmarke (global: Einblicke, Freunde, Story)
+   Fünf Segmente im Stufenton (currentColor), die übrigen in --rand; die Story setzt --stufe-* und
+   --stufenmarke-aus auf ihrer dunklen Bühne. Vorläufig: Segmente in --rand-stark. Nie Fläche, nie Glanz. */
+.stufenmarke { display: inline-block; flex: none; overflow: visible; vertical-align: middle; color: var(--text-2); }
+.stufenmarke .stufenmarke-aus { fill: var(--stufenmarke-aus, var(--rand)); fill-opacity: 1; }
+.stufenmarke-bronze { color: var(--stufe-bronze, #8C5B3F); }
+.stufenmarke-silber { color: var(--stufe-silber, #5A6571); }
+.stufenmarke-gold { color: var(--stufe-gold, #80661C); }
+.stufenmarke-platin { color: var(--stufe-platin, #33404E); }
+.stufenmarke-diamant { color: var(--stufe-diamant, #0B110E); }
+.stufenmarke-vorlaeufig { color: var(--rand-stark); }
+
+/* Stufenton einer Zeile (Wort, Wertpunkt); ohne Stufe und vorläufig in --text-2 */
+.stufe-bronze { --eb-ton: var(--stufe-bronze, #8C5B3F); }
+.stufe-silber { --eb-ton: var(--stufe-silber, #5A6571); }
+.stufe-gold { --eb-ton: var(--stufe-gold, #80661C); }
+.stufe-platin { --eb-ton: var(--stufe-platin, #33404E); }
+.stufe-diamant { --eb-ton: var(--stufe-diamant, #0B110E); }
+.stufe-keine, .eb-vorlaeufig { --eb-ton: var(--text-2); }
+
+/* ------------------------------------------------------------ Stufen: eine Zeile je Kategorie (K 5.4) */
+.eb-stufen { list-style: none; margin: 6px 0 -6px; padding: 0; }
+.eb-stufen-eintrag + .eb-stufen-eintrag { border-top: 1px solid var(--rand); }
+.eb-stufe {
+  display: grid; grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "kopf kopf" "wert band" "skala skala" "texte texte"; align-items: baseline; column-gap: 12px;
+  width: calc(100% + 16px); margin: 0 -8px; padding: 16px 8px 15px;
+  border: 0; border-radius: 12px; background: none; color: var(--text); text-align: left;
+  font: inherit; -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--eb-d1) var(--eb-ease);
+}
+@media (hover: hover) { .eb-stufe:hover { background: var(--flaeche-2); } }
+.eb-stufe:active { background: var(--flaeche-2); }
+.eb-stufe:focus-visible { outline-offset: -2px; border-radius: 12px; }
+.eb-stufe-kopf {
+  grid-area: kopf; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 2px 12px; min-width: 0;
+}
+.eb-stufe-name { min-width: 0; font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.35; }
+.eb-stufe-rang, .eb-sd-rang, .eb-sd-jahr-rang {
+  position: relative; display: inline-flex; align-items: center; gap: 10px; flex: none;
+}
+/* Raum für den Lichtschweif, ohne das Raster zu verschieben; bei großer Schrift rückt die Marke unter das Wort */
+.eb-stufe-rang {
+  overflow: hidden; margin: -3px -6px; padding: 3px 6px; border-radius: 6px;
+  flex: 0 1 auto; flex-wrap: wrap; row-gap: 4px; max-width: calc(100% + 12px);
+}
+.eb-stufe-wort {
+  font-size: var(--fs-15); font-weight: var(--fw-halbfett); line-height: 1.35; letter-spacing: .005em;
+  color: var(--eb-ton, var(--text)); white-space: nowrap;
+}
+.eb-stufe-ohne { font-size: var(--fs-13); font-weight: var(--fw-mittel); letter-spacing: 0; color: var(--text-2); }
+.eb-stufe-wert {
+  grid-area: wert; margin-top: 6px; white-space: nowrap;
+  font-size: var(--fs-28); font-weight: var(--fw-leicht); line-height: 1.1; letter-spacing: -.015em;
+}
+.eb-stufe-wert .eb-einheit { font-size: var(--fs-15); letter-spacing: 0; }
+/* Zeitraum als Bildunterschrift des Werts; das Band rechts bleibt an der Grundlinie der Zahl */
+.eb-stufe-zeitraum {
+  display: block; margin-top: 4px; white-space: normal;
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.35; letter-spacing: 0; color: var(--text-2);
+}
+.eb-stufe-band {
+  grid-area: band; justify-self: end; margin-top: 6px; text-wrap: balance;
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.35;
+  color: var(--text-2); text-align: right; font-variant-numeric: tabular-nums;
+}
+.eb-stufe-texte { grid-area: texte; display: grid; gap: 2px; margin-top: 2px; }
+.eb-stufe-text { font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.45; color: var(--text-2); text-wrap: pretty; }
+.eb-stufe-kopf + .eb-stufe-texte { margin-top: 6px; }
+/* 320 px oder große Schrift: Stufenwort und Band rutschen unter die Zeile */
+@media (max-width: 22.49em) {
+  .eb-stufe { grid-template-columns: minmax(0, 1fr); grid-template-areas: "kopf" "wert" "band" "skala" "texte"; }
+  .eb-stufe-kopf { flex-direction: column; align-items: flex-start; }
+  .eb-stufe-band { justify-self: start; margin-top: 2px; text-align: left; }
+}
+
+/* Skala: Linie 2 px in --rand mit sechs gleichen Abschnitten (unter Bronze … Diamant), Teilstriche
+   1 × 6 px an den fünf Schwellen, Wertpunkt 6 px im Stufenton; die Linie endet unter der Punktmitte. */
+.eb-skala { grid-area: skala; position: relative; display: block; height: 6px; margin: 10px 0 4px; }
+.eb-skala::before {
+  content: ""; position: absolute; left: 3px; right: 3px; top: 2px; height: 2px; border-radius: 1px; background: var(--rand);
+}
+.eb-skala-strich {
+  position: absolute; top: 0; left: calc(2.5px + (100% - 6px) * var(--i) / 6); width: 1px; height: 6px;
+  background: var(--rand-stark); opacity: .7;
+}
+.eb-skala-punkt {
+  position: absolute; top: 0; left: calc((100% - 6px) * var(--anteil)); width: 6px; height: 6px; border-radius: 50%;
+  background: var(--eb-ton, var(--text-2)); box-shadow: 0 0 0 2px var(--eb-skala-grund, var(--flaeche));
+}
+@media (hover: hover) { .eb-stufe:hover .eb-skala-punkt { --eb-skala-grund: var(--flaeche-2); } }
+.eb-stufe:active .eb-skala-punkt { --eb-skala-grund: var(--flaeche-2); }
+.eb-skala-mit-zahlen { display: block; margin: 16px 0 0; }
+.eb-skala-mit-zahlen .eb-skala { margin: 0; }
+.eb-skala-zahlen { position: relative; display: block; height: 1.45em; margin: 6px 0 0; font-size: var(--fs-13); }
+.eb-skala-zahl {
+  position: absolute; top: 0; left: calc(3px + (100% - 6px) * var(--i) / 6); transform: translateX(-50%);
+  font-weight: var(--fw-mittel); line-height: 1.45; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+
+/* Lichtschweif über Wort und Marke, einmal, wenn die Stufe gestiegen ist (640 ms, ohne Glühen) */
+.eb-stufe-rang::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0;
+  background: linear-gradient(100deg, transparent 22%, rgb(255 255 255 / .85) 50%, transparent 78%);
+}
+@media (prefers-color-scheme: dark) {
+  .eb-stufe-rang::after { background: linear-gradient(100deg, transparent 22%, rgb(255 255 255 / .2) 50%, transparent 78%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .eb-schweif::after { animation: eb-stufe-schweif var(--eb-d3) var(--eb-ease) both; }
+}
+@keyframes eb-stufe-schweif {
+  0% { opacity: 0; transform: translateX(-80%); }
+  25%, 70% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(80%); }
+}
+
+/* Speicher-Karte: Stufe, die mit dem Speicher erreichbar gewesen wäre (Marke vor dem Satz) */
+.eb-speicher-stufe {
+  display: flex; align-items: flex-start; gap: 12px; margin: 14px 0 0;
+  font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.45; color: var(--text); text-wrap: pretty;
+}
+.eb-speicher-stufe .stufenmarke { margin-top: calc((1.45em - 8px) / 2); }
+
+/* Meilensteine der Stufen: kleine Marke hinter dem Titel */
+.eb-abz-titel .stufenmarke { margin: -2px 0 0 4px; }
+
+/* ------------------------------------------------------------ Stufen-Detail (Blatt) */
+.eb-stufen-blatt .eb-blatt-titel { margin-top: 2px; }
+.eb-sd-unter { margin: 4px 0 0; font-size: var(--fs-15); line-height: 1.45; color: var(--text-2); text-wrap: pretty; }
+.eb-sd-stand { margin: 22px 0 0; }
+.eb-sd-kopf { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
+.eb-sd-wert { font-size: var(--fs-40); font-weight: var(--fw-leicht); line-height: 1.05; letter-spacing: -.02em; white-space: nowrap; }
+.eb-sd-wert .eb-einheit { font-size: var(--fs-17); letter-spacing: 0; }
+.eb-sd-rang .eb-stufe-wort { font-size: var(--fs-17); }
+/* Große Schrift: „Noch keine Stufe“ samt Marke und „1,8 Sonnenjahre“ dürfen umbrechen statt über den Rand zu ragen */
+.eb-sd-rang { flex: 0 1 auto; flex-wrap: wrap; row-gap: 4px; max-width: 100%; }
+.eb-sd-rang .eb-stufe-ohne { white-space: normal; }
+@media (max-width: 22.49em) {
+  /* die Einheit rückt als Ganzes in die nächste Zeile; Lücke per column-gap statt des festen Leerzeichens */
+  .eb-sd-wert .eb-messwert { display: inline-flex; flex-wrap: wrap; align-items: baseline; column-gap: calc(var(--fs-17) * .28); }
+  .eb-sd-wert .eb-einheit { word-spacing: -.28em; }
+}
+.eb-sd-zeitraum { margin: 6px 0 0; font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--text-2); }
+.eb-sd-satz { margin: 10px 0 0; font-size: var(--fs-15); line-height: 1.5; color: var(--text-2); text-wrap: pretty; }
+.eb-skala-mit-zahlen + .eb-sd-satz { margin-top: 14px; }
+.eb-sd-abschnitt { margin: 24px 0 0; padding: 18px 0 0; border-top: 1px solid var(--rand); }
+.eb-sd-titel { font-size: var(--fs-15); font-weight: var(--fw-halbfett); line-height: 1.35; color: var(--text); }
+.eb-sd-verlauf { list-style: none; margin: 6px 0 0; padding: 0; }
+.eb-sd-jahr {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(4.5em, auto); align-items: center; column-gap: 16px;
+  padding: 11px 0; font-size: var(--fs-15);
+}
+.eb-sd-jahr + .eb-sd-jahr { border-top: 1px solid var(--rand); }
+.eb-sd-jahr-zeit { font-weight: var(--fw-mittel); }
+.eb-sd-jahr-wert { color: var(--text-2); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 22.49em) {
+  .eb-sd-jahr { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+  .eb-sd-jahr-rang { grid-column: 1; grid-row: 2; }
+  .eb-sd-jahr-wert { grid-column: 2; grid-row: 1 / span 2; }
+}
+
+/* Vergleich: Umschalter „Ähnliche Anlagen“ · „Alle Anlagen“ */
+.eb-umschalter {
+  display: inline-flex; max-width: 100%; margin: 12px 0 0; padding: 3px; gap: 2px;
+  border: 1px solid var(--rand); border-radius: 999px; background: var(--flaeche-2);
+}
+.eb-umschalter-knopf {
+  min-height: 42px; padding: 0 16px; border: 0; border-radius: 999px; background: none;
+  color: var(--text-2); font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.2;
+  transition: background-color var(--eb-d1) var(--eb-ease), color var(--eb-d1) var(--eb-ease);
+}
+.eb-umschalter-knopf[aria-pressed="true"] {
+  background: var(--flaeche); color: var(--text); box-shadow: 0 0 0 1px var(--rand-stark);
+}
+@media (hover: hover) { .eb-umschalter-knopf[aria-pressed="false"]:hover { color: var(--text); } }
+.eb-umschalter-knopf:focus-visible { outline-offset: 1px; border-radius: 999px; }
+.eb-sd-vergleich { margin: 14px 0 0; }
+.eb-sd-band-zeile { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.eb-sd-band { font-size: var(--fs-22); font-weight: var(--fw-leicht); line-height: 1.25; letter-spacing: -.01em; text-wrap: balance; }
+.eb-sd-band-zeile .eb-sd-satz { margin: 0; }
+.eb-sd-vergleich .eb-annahmen { margin-top: 12px; }
+
+/* Was Sie weiterbringt: Satz, „i“, sekundärer Knopf, „Nicht mehr zeigen“ */
+.eb-hebel { margin: 12px 0 0; }
+.eb-hebel + .eb-hebel { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--rand); }
+.eb-hebel-zeile { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.eb-hebel-text { font-size: var(--fs-15); line-height: 1.5; color: var(--text); text-wrap: pretty; }
+.eb-hebel-zeile .eb-i { margin-top: -10px; }
+.eb-hebel .eb-annahmen { margin-top: 10px; }
+.eb-aktionen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 14px 0 0; }
+.eb-aktion { gap: 8px; }
+.eb-aktion-zwei { flex-direction: column; gap: 1px; padding-top: 7px; padding-bottom: 7px; }
+.eb-aktion-unter { font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--text-2); }
+.eb-nicht-mehr {
+  min-height: 44px; margin-left: -8px; padding: 0 8px; border: 0; border-radius: 10px; background: none;
+  color: var(--text-2); font-size: var(--fs-15); font-weight: var(--fw-mittel);
+  transition: color var(--eb-d1) var(--eb-ease);
+}
+@media (hover: hover) { .eb-nicht-mehr:hover { color: var(--text); } }
+
+/* ------------------------------------------------------------ Karten mit Titel unter der Augenbraue */
+.eb-karte-titel { margin: 8px 0 0; font-size: var(--fs-17); font-weight: var(--fw-halbfett); line-height: 1.35; letter-spacing: -.005em; text-wrap: balance; }
+.eb-geht { overflow: hidden; pointer-events: none; }
+
+/* ------------------------------------------------------------ GEA: Gemeinsam im Haus */
+.eb-gea-held { margin: 14px 0 0; font-size: min(var(--fs-40), 14vw); font-weight: var(--fw-leicht); line-height: 1.05; letter-spacing: -.02em; }
+.eb-gea-held .eb-einheit { font-size: var(--fs-17); letter-spacing: 0; }
+.eb-gea-held-unter { margin: 6px 0 0; font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--text-2); }
+.eb-gea-zeilen { margin: 18px 0 0; }
+.eb-gea-zeile {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px;
+  padding: 11px 0; border-top: 1px solid var(--rand);
+}
+.eb-gea-zeile dt { flex: 1 1 12em; min-width: 0; font-size: var(--fs-15); line-height: 1.4; color: var(--text-2); }
+.eb-gea-zeile dd {
+  margin-left: auto; font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.4; color: var(--text);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.eb-gea-geschaetzt { font-size: var(--fs-13); }
+.eb-gea-wohnungen {
+  padding: 11px 0 0; border-top: 1px solid var(--rand);
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.45; color: var(--text-2);
+}
+.eb-gea-details { margin: 12px 0 0; border-top: 1px solid var(--rand); }
+.eb-gea-summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px;
+  list-style: none; cursor: pointer; font-size: var(--fs-15); font-weight: var(--fw-mittel); color: var(--text);
+  -webkit-tap-highlight-color: transparent;
+}
+.eb-gea-summary::-webkit-details-marker { display: none; }
+.eb-gea-summary .eb-ikon { width: 20px; height: 20px; color: var(--text-2); transition: transform var(--eb-d2) var(--eb-ease); }
+.eb-gea-details[open] > .eb-gea-summary .eb-ikon { transform: rotate(180deg); }
+@media (hover: hover) { .eb-gea-summary:hover .eb-ikon { color: var(--text); } }
+.eb-gea-summary:focus-visible { outline-offset: -2px; border-radius: 10px; }
+.eb-gea-fakten { list-style: none; margin: 0; padding: 2px 0 6px; }
+.eb-gea-fakt + .eb-gea-fakt { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rand); }
+.eb-gea-fakt-text { font-size: var(--fs-15); line-height: 1.5; color: var(--text); text-wrap: pretty; }
+.eb-gea-quelle { margin: 6px 0 0; font-size: var(--fs-13); line-height: 1.45; color: var(--text-2); text-wrap: pretty; }
+.eb-gea-quelle a {
+  color: inherit; text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); overflow-wrap: anywhere;
+}
+@media (hover: hover) { .eb-gea-quelle a:hover { color: var(--text); } }
+.eb-gea-fuss { margin-top: 10px; }
+.eb-gea-details + .eb-gea-fuss { margin-top: 4px; }
+
+/* ------------------------------------------------------------ Huawei SmartAssistant */
+.eb-sa-held { margin: 12px 0 0; }
+.eb-sa-spanne { font-size: min(var(--fs-28), 10vw); font-weight: var(--fw-leicht); line-height: 1.1; letter-spacing: -.015em; }
+.eb-sa-spanne .eb-einheit { font-size: var(--fs-15); letter-spacing: 0; }
+.eb-sa-label { margin: 4px 0 0; font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--text-2); }
+.eb-sa-zeilen { display: grid; gap: 8px; margin: 14px 0 0; }
+.eb-sa-zeile { font-size: var(--fs-15); line-height: 1.5; color: var(--text-2); text-wrap: pretty; }
+.eb-frage { min-width: 0; margin: 18px 0 0; padding: 0; border: 0; border-top: 1px solid var(--rand); }
+/* Legende als Fließelement: sonst sitzt sie auf der Haarlinie des fieldset */
+.eb-frage-titel { float: left; width: 100%; padding: 16px 0 0; font-size: var(--fs-15); font-weight: var(--fw-halbfett); line-height: 1.4; color: var(--text); }
+.eb-chips { clear: both; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0 0; }
+.eb-chip {
+  position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 18px;
+  border: 1px solid var(--eb-knopf-rand); border-radius: 999px; background: transparent; color: var(--text);
+  font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.2; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color var(--eb-d1) var(--eb-ease), background-color var(--eb-d1) var(--eb-ease);
+}
+.eb-chip-eingabe { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+@media (hover: hover) { .eb-chip:hover { border-color: var(--rand-stark); } }
+/* Gewählt: dunklere, doppelte Linie und ein Haken (nicht nur Farbe) */
+.eb-chip:has(.eb-chip-eingabe:checked) { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); background: var(--flaeche-2); }
+.eb-chip:has(.eb-chip-eingabe:checked)::before {
+  content: ""; width: 10px; height: 5px; margin: -4px 0 0 -2px; border: solid currentColor; border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+.eb-chip:has(.eb-chip-eingabe:focus-visible) { outline: 2px solid var(--fokus); outline-offset: 3px; }
+.eb-frage-hinweis { margin: 10px 0 0; font-size: var(--fs-13); line-height: 1.45; color: var(--text-3); }
+.eb-sa-euro { margin: 14px 0 0; font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.5; color: var(--text); text-wrap: pretty; }
+.eb-sa-euro.eb-sa-hinweis { font-size: var(--fs-13); color: var(--text-2); }
+.eb-sa-euro:empty { margin: 0; }
+.eb-sa-foerderung { margin: 12px 0 0; font-size: var(--fs-13); line-height: 1.45; color: var(--text-2); text-wrap: pretty; }
+.eb-sa-aktionen { margin-top: 18px; }
+
 /* Beim Neuzeichnen (z. B. alle 10 min) keine Einstiegs-Animation wiederholen */
 .eb-still :is(.eb-pegel-basis, .eb-pegel-plus) { transition: none !important; animation: none !important; }
 
@@ -378,4 +672,10 @@ html:has(.eb-blatt[open]) { overflow: hidden; }
   .eb-pegel-basis, .eb-legende-farbe { background: GrayText; forced-color-adjust: none; }
   .eb-pegel-plus, .eb-legende-mit .eb-legende-farbe { background: Highlight; forced-color-adjust: none; }
   .eb-cta { border: 2px solid ButtonText; }
+  .stufenmarke { forced-color-adjust: none; color: CanvasText; }
+  .stufenmarke .stufenmarke-aus { fill: GrayText; }
+  .eb-stufe-wort, .eb-stufe-ohne { color: CanvasText; }
+  .eb-skala::before, .eb-skala-strich { background: GrayText; forced-color-adjust: none; }
+  .eb-skala-punkt { background: CanvasText; box-shadow: none; forced-color-adjust: none; }
+  .eb-umschalter-knopf[aria-pressed="true"], .eb-chip:has(.eb-chip-eingabe:checked) { outline: 2px solid Highlight; }
 }

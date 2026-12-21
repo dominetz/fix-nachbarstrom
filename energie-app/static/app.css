@@ -62,6 +62,14 @@
   --speicher: #0B8F9C;        /* Speicher: Cyan */
   --wallbox: #5F52DB;         /* Wallbox/Auto: Violett */
 
+  /* Stufen (VERTRAG-GEMEINSCHAFT.md 8.2): nur Stufenwort, Segmente, Wertpunkt, Diamant-Linie; nie Flächen.
+     Kontraste je mind. 4,5:1 auf --bg, --flaeche und --flaeche-2 (hell und dunkel geprüft). */
+  --stufe-bronze: #8C5B3F;
+  --stufe-silber: #5A6571;
+  --stufe-gold: #80661C;
+  --stufe-platin: #33404E;
+  --stufe-diamant: #0B110E;
+
   /* Material */
   --schatten: 0 1px 1px rgb(10 20 15 / .04), 0 12px 32px -14px rgb(10 20 15 / .16);
   --schatten-held: 0 1px 1px rgb(10 20 15 / .05), 0 28px 60px -30px rgb(10 25 18 / .45);
@@ -137,6 +145,12 @@
     --netz: #CE895A;
     --speicher: #3AC6C9;
     --wallbox: #9488FF;
+
+    --stufe-bronze: #B8977A;
+    --stufe-silber: #9EA8B3;
+    --stufe-gold: #D9C894;
+    --stufe-platin: #D6DEE6;
+    --stufe-diamant: #F3F8F6;
 
     --schatten: 0 24px 60px -32px rgb(0 0 0 / .9);
     --schatten-held: 0 30px 80px -36px rgb(0 0 0 / .95);
@@ -235,6 +249,10 @@ p { overflow-wrap: break-word; }
   color: var(--gruen-text); font-weight: var(--fw-halbfett); text-decoration: underline; text-underline-offset: 3px;
   text-decoration-thickness: 1px;
 }
+/* Im Satz einer Meldung: ohne eigene Zeilenhöhe (sonst springt der Zeilenabstand vor „Erneut versuchen“);
+   die Trefferfläche von 44 px liegt unsichtbar darüber */
+.banner .link-knopf { position: relative; min-height: 0; padding: 0; }
+.banner .link-knopf::after { content: ""; position: absolute; inset: -12px -6px; }
 
 /* ------------------------------------------------------------ Startbild */
 .startbild {
@@ -751,6 +769,35 @@ a.karte:active { transform: scale(.99); }
 .kontakt-fehler { margin: 0; color: var(--text-2); font-size: var(--fs-13); }
 
 .anlage-info { margin-top: var(--abstand-abschnitt); }
+/* FusionSolar-Zugang (VERTRAG-GEMEINSCHAFT 7.6): nur bei verfügbarer Freigabe; Knopf sekundär */
+.fusionsolar { margin: var(--abstand) 0 0; padding-top: var(--abstand); border-top: 1px solid var(--rand); }
+.fusionsolar-text { margin: 0 0 12px; font-size: var(--fs-13); line-height: 1.5; text-wrap: pretty; }
+.fusionsolar-status { margin: 8px 0 0; font-size: var(--fs-13); line-height: 1.45; color: var(--stoerung-text); }
+.fusionsolar-status:empty { margin: 0; }
+/* Rückmeldung nach der Freigabe (über der Live-Szene): Symbol in der Statusfarbe, Schließen 44 px */
+.huawei-meldung { align-items: center; margin-top: 0; padding-right: 6px; }
+.huawei-meldung p { flex: 1; min-width: 0; }
+.huawei-meldung[data-ergebnis="verbunden"] .banner-icon { color: var(--gruen-text); }
+.huawei-meldung[data-ergebnis="fehler"] .banner-icon { color: var(--warnung-text); }
+.huawei-meldung[data-ergebnis="abgebrochen"] .banner-icon { color: var(--info); }
+.huawei-meldung-zu {
+  flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; background: none; color: var(--text-2);
+}
+.huawei-meldung-zu svg { width: 20px; height: 20px; }
+/* Rückfrage „Verbindung … trennen?“: kleiner Dialog in der Mitte (wie die Rückfragen der Freunde) */
+html:has(.frage-dialog[open]) { overflow: hidden; }
+.frage-dialog {
+  width: min(calc(100% - 32px), 360px); margin: auto; padding: 24px 22px 20px; border: 0;
+  border-radius: var(--radius); background: var(--flaeche); color: var(--text);
+  box-shadow: 0 0 0 1px var(--rand), 0 30px 80px -30px rgb(0 0 0 / .55);
+}
+.frage-dialog::backdrop { background: rgb(4 8 6 / .58); }
+.frage-titel { margin: 0; font-size: var(--fs-17); font-weight: var(--fw-halbfett); line-height: 1.35; text-wrap: balance; }
+.frage-text { margin: 8px 0 0; font-size: var(--fs-15); line-height: 1.5; color: var(--text-2); text-wrap: pretty; }
+.frage-knoepfe { display: grid; gap: 10px; margin: 20px 0 0; }
+.frage-knoepfe .knopf { width: 100%; }
+.frage-ja { color: var(--stoerung-text); }
 #abmelden { margin-top: 8px; }
 .angemeldet-als { margin: var(--abstand-abschnitt) 0 0; text-align: center; font-size: var(--fs-13); color: var(--text-2); overflow-wrap: anywhere; }
 .app-fuss { margin: var(--abstand) 0 0; text-align: center; font-size: var(--fs-13); color: var(--text-3); }
@@ -773,10 +820,11 @@ a.karte:active { transform: scale(.99); }
   height: calc(var(--tabs-h) + max(12px, env(safe-area-inset-bottom)) + 30px);
   background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 0%, transparent), color-mix(in srgb, var(--bg) 88%, transparent) 55%, var(--bg));
 }
-.tabs-innen { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); }
+/* 4 Tabs, mit Ladestation 5 („Wallbox“): app.js setzt --tab-anzahl und data-tabs (VERTRAG-GEMEINSCHAFT 8.5) */
+.tabs-innen { position: relative; display: grid; grid-template-columns: repeat(var(--tab-anzahl, 4), 1fr); }
 /* Markierung des aktiven Tabs: feine Linie an der Oberkante (ohne Glühen), gleitet zum neuen Tab (--tab-index aus app.js) */
 .tab-indikator {
-  position: absolute; left: 0; top: -1px; width: 25%; height: 2px;
+  position: absolute; left: 0; top: -1px; width: calc(100% / var(--tab-anzahl, 4)); height: 2px;
   display: flex; justify-content: center; pointer-events: none;
   transform: translateX(calc(var(--tab-index, 0) * 100%));
 }
@@ -789,6 +837,12 @@ a.karte:active { transform: scale(.99); }
   transition: color var(--dauer-2) var(--ease);
 }
 .tab-text { white-space: nowrap; }
+/* Große Schrift: die Beschriftung wächst mit, aber nur so weit, wie jedes Wort ganz in seine Spalte passt –
+   keine Silbentrennung, keine mehrzeiligen Tabs (wie die Tab-Leiste von iOS). Leiste = min(100vw − 24px, 520px).
+   Gleich breite Spalten: das längste Wort („Meldungen“ ≈ 5,4 em) je Spalte; Spalten nach Wortbreite (unten):
+   alle Wörter zusammen (4 Tabs ≈ 13,2 em, 5 Tabs ≈ 17 em) plus Innenabstand. Bei Standardschrift greift keine
+   der Grenzen. Neue oder längere Tab-Namen brauchen neue Faktoren. */
+.tab { font-size: min(var(--fs-13), (min(100vw - 24px, 520px) - 2px) / var(--tab-anzahl, 4) / 5.6); }
 .tab:focus-visible { outline-offset: -4px; border-radius: 18px; }
 .tab-icon { width: 28px; height: 26px; }
 .tab-icon svg { width: 24px; height: 24px; transition: transform var(--dauer-1) var(--ease); }
@@ -930,6 +984,8 @@ a.karte:active { transform: scale(.99); }
   .tab-zaehler { color: #1F0503; }
   .banner-offline { box-shadow: 0 16px 40px -16px rgb(0 0 0 / .9); }
   .ios-hinweis { box-shadow: 0 20px 50px -16px rgb(0 0 0 / .9); }
+  .frage-dialog { background: var(--glanz), var(--flaeche); }
+  .frage-dialog::backdrop { background: rgb(0 0 0 / .66); }
 }
 
 /* ------------------------------------------------------------ Große Schrift */
@@ -937,14 +993,29 @@ a.karte:active { transform: scale(.99); }
    Standardschrift greift das erst unter 320 px. Dann umbrechen (an Wortgrenzen) statt abschneiden. */
 @media (max-width: 19.99em) {
   .anlage-name, .anlage-chip-name { white-space: normal; }
-  /* Tabs: Spalten so breit wie ihr Wort („Meldungen“ braucht mehr als „Live“), der Rest wird verteilt – so passt
-     bei 150 % jedes Wort ganz. Nur wenn selbst das nicht reicht (200 % auf 320 px), bricht das Wort als letzter
-     Ausweg. Die gleitende Markierung setzt gleich breite Spalten voraus; hier sitzt sie am Tab selbst. */
-  .tabs-innen { grid-template-columns: repeat(4, minmax(0, auto)); }
-  .tab { padding-left: 4px; padding-right: 4px; }
+  /* Tabs: Spalten so breit wie ihr Wort („Meldungen“ braucht mehr als „Live“), der Rest wird verteilt. Die
+     Schrift wächst nur, solange alle Wörter ganz nebeneinander passen (siehe .tab oben); die Trennung unten
+     bleibt reiner Notanker. Die gleitende Markierung setzt gleich breite Spalten voraus; hier sitzt sie am Tab. */
+  .tabs-innen { grid-template-columns: repeat(var(--tab-anzahl, 4), minmax(0, auto)); }
+  .tab { padding-left: 4px; padding-right: 4px; font-size: min(var(--fs-13), (min(100vw - 24px, 520px) - 34px) / 13.8); }
   .tab-text { white-space: normal; max-width: 100%; overflow-wrap: break-word; hyphens: auto; text-align: center; }
   .tab-indikator { display: none; }
   .tab[aria-current="page"]::before {
+    content: ""; position: absolute; top: -1px; left: 50%; width: 24px; height: 2px; margin-left: -12px;
+    border-radius: 0 0 2px 2px; background: var(--gruen-text);
+  }
+}
+
+/* Fünf Tabs (Anlage mit Ladestation): „Meldungen“ braucht etwa 5,4 em. Unter ~376 px (bei großer Schrift früher)
+   passen fünf gleich breite Spalten nicht mehr – dann wie oben Spalten nach Wortbreite und Markierung am Tab.
+   Die Schrift wächst nur bis zur Summe der fünf Wörter (≈ 17 em) samt 6 px Luft je Tab: kein Wort wird getrennt,
+   die Leiste bleibt einzeilig (bei 200 % auf 320 px etwa 15 px statt dreizeiliger Silben). */
+@media (max-width: 23.49em) {
+  .tabs-innen[data-tabs="5"] { grid-template-columns: minmax(0, auto) minmax(min-content, auto) repeat(3, minmax(0, auto)); }
+  .tabs-innen[data-tabs="5"] .tab { padding-left: 3px; padding-right: 3px; font-size: min(var(--fs-13), (min(100vw - 24px, 520px) - 32px) / 17.6); }
+  .tabs-innen[data-tabs="5"] .tab-text { white-space: normal; max-width: 100%; overflow-wrap: break-word; hyphens: auto; text-align: center; }
+  .tabs-innen[data-tabs="5"] .tab-indikator { display: none; }
+  .tabs-innen[data-tabs="5"] .tab[aria-current="page"]::before {
     content: ""; position: absolute; top: -1px; left: 50%; width: 24px; height: 2px; margin-left: -12px;
     border-radius: 0 0 2px 2px; background: var(--gruen-text);
   }
@@ -986,6 +1057,6 @@ html[data-richtung="zurueck"]::view-transition-new(root) { animation-name: vt-re
   .meter > span { background: Highlight; }
   .anlage-chip[aria-checked="true"] { outline: 2px solid Highlight; }
   .anlage-chip[aria-checked="true"] .anlage-chip-punkt { background: Highlight; border-color: Highlight; }
-  .solarjahr, .ios-hinweis, .tabs, .kpis, .karte, .meldung, .banner, .alles-ok { border: 1px solid CanvasText; }
+  .solarjahr, .ios-hinweis, .tabs, .kpis, .karte, .meldung, .banner, .alles-ok, .frage-dialog { border: 1px solid CanvasText; }
   .skelett { background: GrayText; }
 }

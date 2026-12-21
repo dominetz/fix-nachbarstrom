@@ -25,6 +25,11 @@ def wahrheitswert(wert, pfad):
     assert isinstance(wert, bool), f"{pfad}: true/false erwartet, nicht {wert!r}"
 
 
+def wahrheitswert_oder_none(wert, pfad):
+    if wert is not None:
+        wahrheitswert(wert, pfad)
+
+
 def ganzzahl(wert, pfad):
     assert isinstance(wert, int) and not isinstance(wert, bool), f"{pfad}: Ganzzahl erwartet, nicht {wert!r}"
 
@@ -95,6 +100,8 @@ ANLAGE = {
     "id": text, "name": text, "ort": text, "leistung_kwp": nicht_negativ,
     "speicher_kwh": nicht_negativ_oder_none, "hat_wallbox": wahrheitswert, "inbetriebnahme": datum,
     "breitengrad": koordinate(90), "laengengrad": koordinate(180),     # VERTRAG-WOW, optional
+    # VERTRAG-GEMEINSCHAFT 4.1, optional (None = Geräteliste unbekannt)
+    "hat_smartassistant": wahrheitswert_oder_none, "hat_ladestation": wahrheitswert_oder_none,
 }
 LIVEWERTE = {
     "zeitpunkt": zeit, "pv_kw": nicht_negativ, "haus_kw": nicht_negativ, "netz_bezug_kw": nicht_negativ,
@@ -111,6 +118,9 @@ TAGESBILANZ = {
     "datum": datum, "pv_kwh": nicht_negativ, "verbrauch_kwh": nicht_negativ, "netz_bezug_kwh": nicht_negativ,
     "einspeisung_kwh": nicht_negativ, "eigenverbrauch_kwh": nicht_negativ, "autarkie_prozent": prozent,
     "eigenverbrauch_prozent": prozent,
+    # VERTRAG-GEMEINSCHAFT 4.1, optional (None = unbekannt)
+    "speicher_laden_kwh": nicht_negativ_oder_none, "speicher_entladen_kwh": nicht_negativ_oder_none,
+    "wallbox_kwh": nicht_negativ_oder_none, "wallbox_sonne_kwh": nicht_negativ_oder_none,
 }
 MELDUNG = {"id": text, "zeit": zeit, "stufe": stufe, "titel": text, "text": text, "erledigt": wahrheitswert}
 KONTAKT = {"firma": text, "telefon": text, "email": text, "web": text}
@@ -157,6 +167,9 @@ def tagesbilanz(objekt, pfad="bilanz"):
     quote = eigen / pv * 100 if pv > 0 else 0.0
     _ungefaehr(objekt["eigenverbrauch_prozent"], min(max(quote, 0.0), 100.0),
                f"{pfad}.eigenverbrauch_prozent (eigenverbrauch / pv * 100)", 1e-6)
+    if objekt["wallbox_kwh"] is not None and objekt["wallbox_sonne_kwh"] is not None:
+        assert objekt["wallbox_sonne_kwh"] <= objekt["wallbox_kwh"] + 1e-6, \
+            f"{pfad}: wallbox_sonne_kwh größer als wallbox_kwh"
 
 
 def zeitpunkt(objekt, pfad="punkt"):
@@ -242,6 +255,7 @@ TIPP = {"id": text, "art": tipp_art, "titel": text, "text": text, "link": text_o
 SPEICHER_POTENZIAL = {
     "groesse_kwh": nicht_negativ, "zeitraum_tage": ganzzahl, "mehr_eigenverbrauch_kwh_jahr": nicht_negativ,
     "ersparnis_eur_jahr": nicht_negativ, "autarkie_vorher_prozent": prozent, "autarkie_nachher_prozent": prozent,
+    "stufen_zeile": text_oder_none,     # VERTRAG-GEMEINSCHAFT 4.1
 }
 
 
@@ -292,12 +306,237 @@ def speicher_potenzial(objekt, pfad="speicher_potenzial"):
         f"{pfad}: Autarkie sinkt mit Speicher"
 
 
+# ------------------------------------------------------------------ VERTRAG-GEMEINSCHAFT.md (B1)
+
+KATEGORIE_SCHLUESSEL = ("unabhaengigkeit", "direktnutzung", "winter", "gemeinschaft", "lebensleistung",
+                        "solar_laden")
+STUFEN_SCHLUESSEL = ("bronze", "silber", "gold", "platin", "diamant")
+BAENDER = (1, 2, 5, 10, 15, 20, 25, 30, 40)
+# Wörter, die auf Kundentexten nie stehen dürfen (VERTRAG-GEMEINSCHAFT 7.3)
+VERBOTENE_WORTE = ("höhere Erträge", "mehr Ertrag", "+10 %", "kostenlos", "förderfähig", "!")
+
+
+def _eins_von(*erlaubt):
+    def eins_von(wert, pfad):
+        assert wert in erlaubt, f"{pfad}: {wert!r} ist keiner von {erlaubt}"
+    return eins_von
+
+
+def zahl(wert, pfad):
+    assert _zahl(wert), f"{pfad}: Zahl erwartet, nicht {wert!r}"
+
+
+def zahl_oder_none(wert, pfad):
+    if wert is not None:
+        zahl(wert, pfad)
+
+
+def https_adresse(wert, pfad):
+    text(wert, pfad)
+    assert wert.startswith("https://"), f"{pfad}: nur https ({wert!r})"
+
+
+stufen_schluessel_oder_none = _oder_none(_eins_von(*STUFEN_SCHLUESSEL))
+kategorie_schluessel = _eins_von(*KATEGORIE_SCHLUESSEL)
+
+
+def _texte(wert, pfad):
+    assert isinstance(wert, list), f"{pfad}: Liste erwartet"
+    for i, eintrag in enumerate(wert):
+        text(eintrag, f"{pfad}[{i}]")
+
+
+def _ohne_verbotene_worte(objekt, pfad):
+    """Kundentexte: keine Ausrufezeichen, keine Werbeversprechen (7.3)."""
+    if isinstance(objekt, str):
+        for wort in VERBOTENE_WORTE:
+            assert wort not in objekt, f"{pfad}: {wort!r} in {objekt!r}"
+    elif isinstance(objekt, dict):
+        for name, wert in objekt.items():
+            if name not in ("url", "quelle"):
+                _ohne_verbotene_worte(wert, f"{pfad}.{name}")
+    elif isinstance(objekt, list):
+        for i, wert in enumerate(objekt):
+            _ohne_verbotene_worte(wert, f"{pfad}[{i}]")
+
+
+VERGLEICHSBAND = {
+    "gruppe": _eins_von("mit_speicher", "ohne_speicher", "alle"), "text": text_oder_none,
+    "band_prozent": _oder_none(_eins_von(*BAENDER)), "obere_haelfte": wahrheitswert, "median_text": text_oder_none,
+    "gruppe_gerundet": ganzzahl, "stand": datum, "erklaerung": text,
+}
+HEBEL = {
+    "art": _eins_von("verhalten", "speicher", "smartassistant", "nachbarstrom"), "produkt": wahrheitswert,
+    "text": text, "von": zahl_oder_none, "bis": zahl_oder_none, "stufe": stufen_schluessel_oder_none,
+    "annahmen": text_oder_none, "aktion": _oder_none(_eins_von("beratung", "nachbarstrom", "wallbox")),
+    "beratung_text": text_oder_none,
+}
+JAHRESWERT = {"zeitraum": text, "zeitraum_text": text, "stufe": stufen_schluessel_oder_none,
+              "wert_text": text_oder_none}
+
+
+def vergleichsband(objekt, pfad="band"):
+    """Band nur aus BAENDER, nie Gruppen unter 20; Text nur mit Band oder oberer Hälfte, Median nur darunter."""
+    felder(objekt, VERGLEICHSBAND, pfad)
+    assert objekt["gruppe_gerundet"] >= 20 and objekt["gruppe_gerundet"] % 10 == 0, \
+        f"{pfad}.gruppe_gerundet: {objekt['gruppe_gerundet']}"
+    if objekt["band_prozent"] is not None:
+        assert objekt["text"] and not objekt["obere_haelfte"] and objekt["median_text"] is None, pfad
+    elif objekt["obere_haelfte"]:
+        assert objekt["text"] and objekt["median_text"] is None, pfad
+    else:
+        assert objekt["text"] is None, f"{pfad}: Text unter dem Median"
+
+
+def hebel(objekt, pfad="hebel"):
+    felder(objekt, HEBEL, pfad)
+    if objekt["von"] is not None and objekt["bis"] is not None:
+        assert objekt["von"] <= objekt["bis"] + 1e-9, f"{pfad}: von > bis"
+
+
+def jahreswert(objekt, pfad="jahreswert"):
+    felder(objekt, JAHRESWERT, pfad)
+
+
+KATEGORIE = {
+    "schluessel": kategorie_schluessel, "name": text, "untertitel": text, "erklaerung": text, "zeitraum": text,
+    "zeitraum_text": text, "einheit": _eins_von("%", "Sonnenjahre"), "wert": zahl_oder_none,
+    "wert_text": text_oder_none, "stufe": stufen_schluessel_oder_none, "stufe_nummer": ganzzahl,
+    "vorlaeufig": wahrheitswert, "naechste": stufen_schluessel_oder_none, "abstand": nicht_negativ_oder_none,
+    "fortschritt_text": text_oder_none, "zustand_text": text_oder_none, "zusatz_text": text_oder_none,
+    "hoechste": stufen_schluessel_oder_none, "hoechste_seit": datum_oder_none, "skala": _liste(zahl),
+    "skala_position": zahl_oder_none, "vergleich": _liste(vergleichsband), "vergleich_hinweis": text_oder_none,
+    "hebel": _liste(hebel), "verlauf": _liste(jahreswert),
+}
+
+
+def kategorie(objekt, pfad="kategorie"):
+    """Stufe und Nummer passen zusammen, 5 aufsteigende Schwellen, Position 0–6, höchstens 2 Bänder und
+    2 Hebel (davon höchstens 1 Produkt), höchste Stufe nur über der laufenden."""
+    felder(objekt, KATEGORIE, pfad)
+    nummer = 0 if objekt["stufe"] is None else STUFEN_SCHLUESSEL.index(objekt["stufe"]) + 1
+    assert objekt["stufe_nummer"] == nummer, f"{pfad}.stufe_nummer {objekt['stufe_nummer']} passt nicht zu {nummer}"
+    if objekt["wert"] is None:
+        assert objekt["wert_text"] is None, f"{pfad}: Werttext ohne Wert"
+    skala = objekt["skala"]
+    assert len(skala) == 5 and skala == sorted(skala), f"{pfad}.skala: {skala}"
+    if objekt["skala_position"] is not None:
+        assert 0 <= objekt["skala_position"] <= 6, f"{pfad}.skala_position: {objekt['skala_position']}"
+    if objekt["naechste"] is not None:
+        assert STUFEN_SCHLUESSEL.index(objekt["naechste"]) + 1 == nummer + 1, f"{pfad}.naechste"
+    if objekt["hoechste"] is not None:
+        assert STUFEN_SCHLUESSEL.index(objekt["hoechste"]) + 1 > nummer, f"{pfad}.hoechste nicht höher"
+        assert objekt["hoechste_seit"] is not None, f"{pfad}: höchste Stufe ohne Datum"
+    assert len(objekt["vergleich"]) <= 2, f"{pfad}.vergleich: mehr als 2 Bänder"
+    if objekt["vergleich"]:
+        assert objekt["vergleich_hinweis"] is None, f"{pfad}: Bänder und Hinweis zugleich"
+    assert len(objekt["hebel"]) <= 2, f"{pfad}.hebel: mehr als 2"
+    assert sum(1 for h in objekt["hebel"] if h["produkt"]) <= 1, f"{pfad}.hebel: mehr als 1 Produkt"
+    _ohne_verbotene_worte(objekt, pfad)
+
+
+STUFEN = {"stand": datum, "kategorien": _liste(kategorie)}
+
+
+def stufen(objekt, pfad="stufen"):
+    """Kategorien eindeutig, in der Reihenfolge von KategorieSchluessel."""
+    felder(objekt, STUFEN, pfad)
+    schluessel = [k["schluessel"] for k in objekt["kategorien"]]
+    assert schluessel == sorted(set(schluessel), key=KATEGORIE_SCHLUESSEL.index), f"{pfad}: Reihenfolge {schluessel}"
+
+
+VERGLEICH_FOLIE = {"kategorie": _oder_none(kategorie_schluessel), "gross": text, "zeile": text, "klein": text}
+
+
+def vergleich_folie(objekt, pfad="vergleich_folie"):
+    felder(objekt, VERGLEICH_FOLIE, pfad)
+
+
+GEA_DATENSTAND = {
+    "daten_bis": datum_oder_none, "werte_bis": datum_oder_none, "endgueltig_bis": datum_oder_none,
+    "quelle": _eins_von("energiedatenreport", "viertelstundenexport", "monatsreport", "ecprofiledata", "demo"),
+    "eingelesen_am": zeit, "hinweis": text_oder_none,
+}
+GEA = {
+    "name": text, "aktiv_seit": datum, "wohnungen": ganzzahl, "aufteilung": _eins_von("dynamisch", "statisch"),
+    "messkonzept": _eins_von("huawei_hinter_allgemeinzaehler", "huawei_im_vorzaehlerfeld", "unbekannt"),
+    "rolle": _eins_von("betreiber"), "datenstand": lambda wert, pfad: felder(wert, GEA_DATENSTAND, pfad),
+}
+GEA_BILANZ = {
+    "von": datum, "bis": datum, "abgegeben_kwh": nicht_negativ, "abgegeben_geschaetzt": wahrheitswert,
+    "im_haus_genutzt_kwh": nicht_negativ, "ins_netz_kwh": nicht_negativ, "genutzt_prozent": prozent_oder_none,
+    "verbrauch_wohnungen_kwh": nicht_negativ_oder_none, "deckung_prozent": prozent_oder_none,
+    "tage_mit_daten": ganzzahl, "vollstaendig": wahrheitswert,
+}
+GEA_FAKT = {"id": text, "text": text, "quelle": text, "url": https_adresse}
+
+
+def gea_bilanz(objekt, pfad="gea_bilanz"):
+    felder(objekt, GEA_BILANZ, pfad)
+    assert date.fromisoformat(objekt["von"]) <= date.fromisoformat(objekt["bis"]), f"{pfad}: von > bis"
+    assert objekt["im_haus_genutzt_kwh"] <= objekt["abgegeben_kwh"] + 1e-6, f"{pfad}: im Haus > abgegeben"
+    assert objekt["tage_mit_daten"] >= 0, f"{pfad}.tage_mit_daten"
+
+
+GEA_JAHR = {
+    "jahr": ganzzahl, "gea": lambda wert, pfad: felder(wert, GEA, pfad), "summe": gea_bilanz,
+    "monate": _liste(gea_bilanz), "bester_monat": _oder_none(gea_bilanz),
+    "fakten": _liste(lambda wert, pfad: felder(wert, GEA_FAKT, pfad)), "fusszeile": text,
+}
+
+
+def gea_jahr(objekt, pfad="gea"):
+    """Schutzregeln: unter 3 Wohnungen kein Verbrauch der Wohnungen und keine Deckung; Monate im Jahr,
+    aufsteigend; bester Monat unter den Monaten; Fußzeile nennt den Netzbetreiber."""
+    felder(objekt, GEA_JAHR, pfad)
+    jahr = objekt["jahr"]
+    if objekt["gea"]["wohnungen"] < 3:
+        for i, bilanz in enumerate([objekt["summe"], *objekt["monate"]]):
+            assert bilanz["verbrauch_wohnungen_kwh"] is None and bilanz["deckung_prozent"] is None, \
+                f"{pfad}: Verbrauch der Wohnungen bei weniger als 3 Wohnungen ({i})"
+    beginne = [date.fromisoformat(m["von"]) for m in objekt["monate"]]
+    assert all(b.year == jahr and b.day == 1 for b in beginne), f"{pfad}.monate: {beginne}"
+    assert beginne == sorted(set(beginne)), f"{pfad}.monate nicht aufsteigend"
+    if objekt["bester_monat"] is not None:
+        assert objekt["bester_monat"] in objekt["monate"], f"{pfad}.bester_monat nicht unter den Monaten"
+    assert objekt["fusszeile"].startswith("Werte des Netzbetreibers"), f"{pfad}.fusszeile"
+    ids = [f["id"] for f in objekt["fakten"]]
+    assert len(ids) == len(set(ids)), f"{pfad}.fakten: doppelte IDs"
+    _ohne_verbotene_worte({k: v for k, v in objekt.items() if k != "fakten"}, pfad)
+
+
+SMARTASSISTANT_KARTE = {
+    "art": _eins_von("vorhanden", "heizstab", "ohne_zahl"), "titel": text, "zeilen": _texte,
+    "zeilen_waermepumpe": _texte, "von_kwh": nicht_negativ_oder_none, "bis_kwh": nicht_negativ_oder_none,
+    "eur_zeile": text_oder_none, "eur_hinweis": text_oder_none, "foerderung": text_oder_none,
+    "annahmen": text_oder_none, "beratung_text": text,
+}
+
+
+def smartassistant_karte(objekt, pfad="smartassistant"):
+    """Spanne nur bei „heizstab“, auf 10 kWh gerundet, von ≤ bis; keine verbotenen Werbeworte (7.3)."""
+    felder(objekt, SMARTASSISTANT_KARTE, pfad)
+    assert objekt["zeilen"], f"{pfad}.zeilen: leer"
+    if objekt["art"] == "heizstab":
+        assert objekt["von_kwh"] is not None and objekt["bis_kwh"] is not None, f"{pfad}: Spanne fehlt"
+        assert objekt["von_kwh"] <= objekt["bis_kwh"], f"{pfad}: von > bis"
+        for feld in ("von_kwh", "bis_kwh"):
+            assert objekt[feld] % 10 == 0, f"{pfad}.{feld}: nicht auf 10 kWh gerundet"
+        assert objekt["zeilen_waermepumpe"], f"{pfad}.zeilen_waermepumpe: leer"
+    else:
+        assert objekt["von_kwh"] is None and objekt["bis_kwh"] is None, f"{pfad}: Spanne ohne Heizstab"
+        assert objekt["zeilen_waermepumpe"] == [] and objekt["eur_zeile"] is None, pfad
+    _ohne_verbotene_worte(objekt, pfad)
+
+
 EINBLICKE = {
     "datum": datum, "vorteil_heute_eur": nicht_negativ, "vorteil_monat_eur": nicht_negativ,
     "vorteil_jahr_eur": nicht_negativ, "co2_heute_kg": nicht_negativ_oder_none,
     "co2_jahr_kg": nicht_negativ_oder_none, "rekord_tag": _oder_none(tagesbilanz),
     "heute_ist_rekord": wahrheitswert, "serie_tage": ganzzahl, "abzeichen": _liste(abzeichen),
     "tipps": _liste(tipp), "speicher_potenzial": _oder_none(speicher_potenzial), "annahmen": annahmen,
+    # VERTRAG-GEMEINSCHAFT 4.1, optional
+    "stufen": _oder_none(stufen), "smartassistant": _oder_none(smartassistant_karte), "gea": _oder_none(gea_jahr),
 }
 JAHRESRUECKBLICK = {
     "jahr": ganzzahl, "bis": datum, "tage_mit_daten": ganzzahl, "summe": tagesbilanz,
@@ -305,6 +544,10 @@ JAHRESRUECKBLICK = {
     "bester_tag": _oder_none(tagesbilanz), "bester_monat": _oder_none(tagesbilanz),
     "autarkster_tag": _oder_none(tagesbilanz), "vorteil_eur": nicht_negativ, "co2_kg": nicht_negativ_oder_none,
     "vorjahr_pv_kwh": nicht_negativ_oder_none, "annahmen": annahmen,
+    # VERTRAG-GEMEINSCHAFT 4.1, optional
+    "stufen": _liste(kategorie), "stufen_hinweis": text_oder_none, "stufen_schaetzung": text_oder_none,
+    "vergleich_band": _oder_none(vergleich_folie), "vergleich_gemeinsam": _oder_none(vergleich_folie),
+    "gea": _oder_none(gea_jahr),
 }
 TAGESWERT_RUNDUNG = 0.005    # tage: auf 2 Nachkommastellen gerundet
 

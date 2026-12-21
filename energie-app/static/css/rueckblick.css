@@ -11,7 +11,10 @@
      ausdrücklich lobt. Zahlen im Ring passen sich zusätzlich dem Ring an (höchstens --fs-56).
    - Ein gefüllter grüner Knopf („Bild teilen“), alles andere sekundär mit Haarlinie.
    Alle Klassen mit Präfix rb-, keine url()-Bilder (CSP img-src 'self'). Abstände relativ zum Story-Rahmen
-   (cqw/cqh); Container-Abfragen in rem, damit große Schrift früher die kompakte Fassung wählt. */
+   (cqw/cqh); Container-Abfragen in rem, damit große Schrift früher die kompakte Fassung wählt.
+   - Gemeinschaft (VERTRAG-GEMEINSCHAFT.md 8.2, 8.4): GEA, Stufen und Vergleich bleiben typografisch und flach.
+     Den Metallton der Stufen tragen nur Stufenwort und Marke (nie Flächen, Verläufe oder Glühen); einzige
+     Bewegung ist der Lichtschweif über die höchste Stufe, einmal, 640 ms. */
 
 html.rb-offen, html.rb-offen body { overflow: hidden; }
 
@@ -33,6 +36,19 @@ html.rb-offen, html.rb-offen body { overflow: hidden; }
   --rb-fokus: #9BE07F;          /* --fokus */
   --rb-warnung: #E9B65A;        /* --warnung */
   --rb-licht: #F2FFEC;
+  /* Stufen: die dunklen Töne (8.2), auch für stufenmarke.js über --stufe-*; --rand und --rand-stark dunkel */
+  --rb-stufe-bronze: #B8977A;
+  --rb-stufe-silber: #9EA8B3;
+  --rb-stufe-gold: #D9C894;
+  --rb-stufe-platin: #D6DEE6;
+  --rb-stufe-diamant: #F3F8F6;
+  --stufe-bronze: var(--rb-stufe-bronze);
+  --stufe-silber: var(--rb-stufe-silber);
+  --stufe-gold: var(--rb-stufe-gold);
+  --stufe-platin: var(--rb-stufe-platin);
+  --stufe-diamant: var(--rb-stufe-diamant);
+  --rb-rand: #1E2623;           /* --rand */
+  --rb-rand-stark: #5E6A65;     /* --rand-stark */
   --rb-fw-anzeige: 250;         /* ultraleichte Anzeigezahlen der Story (sonst nur --fw-*) */
   --rb-ease: var(--ease, cubic-bezier(.2, .8, .2, 1));
   --rb-ease-raus: cubic-bezier(.4, 0, .9, .45);
@@ -499,6 +515,166 @@ html.rb-offen, html.rb-offen body { overflow: hidden; }
 @media (hover: hover) { .rb-knopf--zweit:hover { background: rgb(238 243 240 / .05); border-color: rgb(238 243 240 / .36); } }
 .rb-knopf[aria-busy="true"] { opacity: .7; cursor: progress; }
 
+/* ------------------------------------------------------------ Gemeinschaft: gemeinsame Teile */
+/* Heldenzahl der GEA- und Vergleichsfolie: --fs-56/300 (8.4) */
+.rb-held--leicht { font-weight: var(--fw-leicht); }
+.rb-held-vor { margin-right: .24em; color: var(--rb-text-2); }
+
+/* Stufenmarke (stufenmarke.js) auf der Bühne: dunkle Töne, übrige Segmente in --rand, vorläufig --rand-stark */
+.rb .stufenmarke { display: block; flex: none; overflow: visible; color: var(--rb-text-3); }
+.rb .stufenmarke-bronze { color: var(--rb-stufe-bronze); }
+.rb .stufenmarke-silber { color: var(--rb-stufe-silber); }
+.rb .stufenmarke-gold { color: var(--rb-stufe-gold); }
+.rb .stufenmarke-platin { color: var(--rb-stufe-platin); }
+.rb .stufenmarke-diamant { color: var(--rb-stufe-diamant); }
+.rb .stufenmarke-vorlaeufig { color: var(--rb-rand-stark); }
+/* Füllungen ausdrücklich: globale Regeln mit --rand (hell) dürfen die Bühne nicht aufhellen */
+.rb .stufenmarke .stufenmarke-an { fill: currentColor; fill-opacity: 1; }
+.rb .stufenmarke .stufenmarke-aus { fill: var(--rb-rand); fill-opacity: 1; }
+.rb .stufenmarke-vorlaeufig .stufenmarke-an { fill: var(--rb-rand-stark); }
+
+/* Stufenwort: Metallton nur auf dem Wort; vorläufig in der zweiten Textstufe */
+.rb-stufe-wort { position: relative; display: inline-block; font-weight: var(--fw-halbfett); color: var(--rb-text-2); }
+.rb-ton--bronze { color: var(--rb-stufe-bronze); }
+.rb-ton--silber { color: var(--rb-stufe-silber); }
+.rb-ton--gold { color: var(--rb-stufe-gold); }
+.rb-ton--platin { color: var(--rb-stufe-platin); }
+.rb-ton--diamant { color: var(--rb-stufe-diamant); }
+.rb-ton--keine { font-weight: var(--fw-mittel); color: var(--rb-text-3); }
+.rb-stufe-wort.ist-vorlaeufig { color: var(--rb-text-2); }
+
+/* ------------------------------------------------------------ GEA: gemeinsam im Haus (nach CO₂) */
+.rb-folie--gea .rb-held { margin-top: auto; }
+.rb-folie--gea .rb-unter { max-width: 28ch; }
+.rb-gea-teile { width: 100%; max-width: 320px; margin-top: 3.4cqh; }
+.rb-gea-balken { display: flex; gap: 3px; height: 3px; }
+.rb-gea-haus {
+  width: calc(var(--w) * 100%); border-radius: 1.5px; background: var(--rb-gruen-hell);
+  transform-origin: left center; animation: rb-wachsen-x 1.2s var(--rb-ease) .8s both;
+}
+.rb-gea-netz { flex: 1; border-radius: 1.5px; background: var(--rb-netz); opacity: .85; }
+.rb-gea-satz { margin: 12px auto 0; max-width: 32ch; font-size: var(--fs-15); line-height: 1.4; color: var(--rb-text-2); text-wrap: balance; }
+.rb-gea-zeilen {
+  width: 100%; max-width: 320px; margin-top: 2.6cqh; padding-top: 2cqh; border-top: 1px solid var(--rb-linie);
+  display: flex; flex-direction: column; align-items: center; gap: 1cqh;
+}
+.rb-gea-zeile { margin: 0; font-size: var(--fs-15); line-height: 1.4; color: var(--rb-text-2); text-wrap: balance; }
+.rb-gea-stufe { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 14px; color: var(--rb-text); }
+.rb-folie--gea .rb-annahme { margin-top: auto; padding-top: 1.6cqh; }
+
+/* ------------------------------------------------------------ Stufen: eine Zeile je Kategorie */
+.rb-stufen {
+  --rb-schweif: calc(var(--n, 1) * 160ms + 640ms);     /* nach der letzten Zeile */
+  list-style: none; margin: auto 0; padding: 0; width: 100%; max-width: 340px; text-align: left;
+}
+.rb-stufe-zeile {
+  display: flex; flex-direction: column; gap: 7px; padding: 1.4cqh 0 1.5cqh;
+  border-top: 1px solid var(--rb-linie);
+  animation: rb-zeile var(--dauer-2, 320ms) var(--rb-ease) both; animation-delay: calc(var(--z, 0) * 160ms + 380ms);
+}
+.rb-stufe-zeile:last-child { border-bottom: 1px solid var(--rb-linie); }
+@keyframes rb-zeile { from { opacity: 0; transform: translateY(8px); } }
+/* Name und Wert in einer Zeile; reicht die Breite nicht (große Schrift), rutscht der Wert darunter */
+.rb-stufe-kopf { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.rb-stufe-name { font-size: var(--fs-17); font-weight: var(--fw-mittel); line-height: 1.25; color: var(--rb-text); }
+.rb-stufe-saison { font-weight: var(--fw-normal); color: var(--rb-text-2); }
+.rb-stufe-wert {
+  flex: none; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums;
+  font-size: var(--fs-22); font-weight: var(--fw-leicht); line-height: 1.1; letter-spacing: -.01em; color: var(--rb-text);
+}
+.rb-stufe-einheit { font-size: var(--fs-15); font-weight: var(--fw-normal); letter-spacing: 0; color: var(--rb-text-2); }
+.rb-stufe { display: flex; align-items: center; gap: 12px; font-size: var(--fs-17); line-height: 1.25; }
+
+/* Lichtschweif über Marke und Wort der höchsten Stufe (8.2, 8.4): einmal, 640 ms, --ease, links nach rechts.
+   Erst leuchten die Segmente nacheinander auf, dann wandert das Licht über das Wort. */
+.rb-stufe-zeile--hoechste .stufenmarke-an { animation: rb-segment 280ms var(--rb-ease) both; animation-delay: var(--rb-schweif); }
+.rb-stufe-zeile--hoechste .stufenmarke-an:nth-child(2) { animation-delay: calc(var(--rb-schweif) + 40ms); }
+.rb-stufe-zeile--hoechste .stufenmarke-an:nth-child(3),
+.rb-stufe-zeile--hoechste .stufenmarke-linie { animation-delay: calc(var(--rb-schweif) + 80ms); }
+.rb-stufe-zeile--hoechste .stufenmarke-an:nth-child(4) { animation-delay: calc(var(--rb-schweif) + 120ms); }
+.rb-stufe-zeile--hoechste .stufenmarke-an:nth-child(5) { animation-delay: calc(var(--rb-schweif) + 160ms); }
+@keyframes rb-segment { 45% { fill: var(--rb-licht); } }
+.rb-stufe-zeile--hoechste .rb-stufe-wort::after {
+  content: attr(data-wort); position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(100deg, transparent 35%, var(--rb-licht) 50%, transparent 65%) 100% 0 / 260% 100% no-repeat;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  opacity: 0; animation: rb-schweif 480ms var(--rb-ease) backwards; animation-delay: calc(var(--rb-schweif) + 160ms);
+}
+@keyframes rb-schweif {
+  0% { opacity: 0; background-position: 100% 0; }
+  10%, 80% { opacity: 1; }
+  100% { opacity: 0; background-position: 0 0; }
+}
+.rb-stufen-fuss {
+  width: 100%; max-width: 340px; padding-top: 1.8cqh; text-align: left;
+  animation: rb-einblenden .5s ease both; animation-delay: calc(var(--z, 0) * 160ms + 460ms);
+}
+.rb-stufen-notiz { margin: 0; font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.45; color: var(--rb-text-3); text-wrap: pretty; }
+.rb-stufen-notiz + .rb-stufen-notiz { margin-top: .45em; }
+
+/* ------------------------------------------------------------ Vergleich: Band oder gemeinsame Leistung */
+.rb-folie--vergleich .rb-held { margin-top: auto; }
+.rb-folie--vergleich .rb-unter { max-width: 26ch; margin-top: 2.6cqh; }
+.rb-vergleich--gemeinsam .rb-unter { margin-top: 1.6cqh; }
+.rb-skala { position: relative; width: 100%; max-width: 300px; height: 14px; margin-top: 3.6cqh; }
+.rb-skala-spur { position: absolute; left: 0; right: 0; top: 6px; height: 2px; border-radius: 1px; background: rgb(238 243 240 / .14); }
+.rb-skala-strich {
+  position: absolute; top: 4px; left: calc((100% - 1px) * var(--x) / 100); width: 1px; height: 6px;
+  background: rgb(238 243 240 / .3);
+}
+.rb-skala-band {
+  position: absolute; right: 0; top: 5px; width: calc(var(--p) * 1%); height: 4px; border-radius: 2px;
+  background: var(--rb-licht);
+  transform-origin: right center; animation: rb-wachsen-x 1s var(--rb-ease) .7s both;
+}
+.rb-vergleich-klein {
+  margin: auto 0 0; padding-top: 1.6cqh; max-width: 36ch; text-wrap: balance;
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.45; color: var(--rb-text-3);
+}
+
+/* Wenig Platz (verdichte() in rueckblick.js setzt die Klassen nacheinander, nur solange etwas überläuft) */
+.rb-inhalt.ist-eng .rb-gea-teile { margin-top: 2cqh; }
+.rb-inhalt.ist-eng .rb-gea-zeilen { margin-top: 1.6cqh; padding-top: 1.2cqh; gap: .6cqh; }
+.rb-inhalt.ohne-balken .rb-gea-balken { display: none; }
+.rb-inhalt.ohne-balken .rb-gea-satz { margin-top: 0; }
+.rb-inhalt.ohne-monat .rb-gea-zeile:not(.rb-gea-stufe) { display: none; }
+.rb-inhalt.ist-eng .rb-stufe-zeile { gap: 3px; padding: .8cqh 0 .9cqh; }
+.rb-inhalt.ist-eng .rb-stufen-fuss { padding-top: 1.2cqh; }
+.rb-inhalt.ohne-werte .rb-stufe-wert { display: none; }
+.rb-inhalt.ohne-notizen .rb-stufen-fuss { display: none; }
+.rb-inhalt.ohne-kacheln .rb-kacheln { display: none; }
+
+/* ------------------------------------------------------------ Schalter „Stufe im Bild zeigen“ (Danke-Folie) */
+.rb-folie--mit-schalter {
+  --rb-aktionen-h: calc(2 * max(48px, var(--fs-17) * 1.2 + 22px) + max(48px, var(--fs-15) * 1.3 + var(--fs-13) * 1.3 + 12px)
+    + var(--fs-13) * 1.35 + 30px);
+}
+.rb-schalter {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; min-height: 48px;
+  margin: 0; padding: 6px 4px; border: 0; border-radius: var(--radius-klein, 14px);
+  background: transparent; color: var(--rb-text); font: inherit; text-align: left; cursor: pointer;
+}
+.rb-schalter-text { display: flex; flex-direction: column; min-width: 0; }
+/* Titel und Vorschau dürfen umbrechen (die Vorschau ist genau das, was ins Bild kommt; bei 320 px wäre sie sonst
+   abgeschnitten); folieDanke misst die Höhe der Knopfgruppe und setzt --rb-aktionen-h danach. Ausgeglichen
+   umbrechen, damit „Top 20 %“ zusammenbleibt. Nur wenn selbst ohne Kacheln der Platz fehlt (.rb-schalter-knapp):
+   je eine Zeile, der volle Text steht in aria-describedby. */
+.rb-schalter-titel, .rb-schalter-vorschau { overflow-wrap: break-word; text-wrap: balance; }
+.rb-schalter-knapp .rb-schalter-titel, .rb-schalter-knapp .rb-schalter-vorschau { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rb-schalter-titel { font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.3; }
+.rb-schalter-vorschau { font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.3; color: var(--rb-text-2); }
+.rb-schalter-spur {
+  position: relative; flex: none; width: 44px; height: 26px; border-radius: 13px;
+  border: 1px solid var(--rb-linie-stark); transition: background-color .2s ease, border-color .2s ease;
+}
+.rb-schalter-knopf {
+  position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--rb-text-2);
+  transition: transform .2s var(--rb-ease), background-color .2s ease;
+}
+.rb-schalter[aria-checked="true"] .rb-schalter-spur { background: rgb(238 243 240 / .2); border-color: var(--rb-text); }
+.rb-schalter[aria-checked="true"] .rb-schalter-knopf { transform: translateX(18px); background: var(--rb-text); }
+@media (hover: hover) { .rb-schalter:hover .rb-schalter-spur { border-color: rgb(238 243 240 / .4); } }
+
 /* ------------------------------------------------------------ Laden und Fehler */
 .rb-status {
   position: absolute; left: 7cqw; right: 7cqw; top: var(--rb-kopf-h); bottom: 0;
@@ -569,4 +745,17 @@ html.rb-offen, html.rb-offen body { overflow: hidden; }
   .rb-mess-bogen { stroke: Highlight; }
   .rb-knopf { border: 1px solid CanvasText; }
   .rb-zone:focus-visible .rb-zone-marke { outline-color: Highlight; }
+  /* Stufen: Wort und Marke in CanvasText (8.2), übrige Segmente GrayText; kein Lichtschweif */
+  .rb .stufenmarke { color: CanvasText; forced-color-adjust: none; }
+  .rb .stufenmarke .stufenmarke-an { fill: CanvasText; }
+  .rb .stufenmarke .stufenmarke-aus { fill: GrayText; }
+  .rb-stufe-wort { color: CanvasText; }
+  .rb-stufe-zeile--hoechste .rb-stufe-wort::after { display: none; }
+  .rb-gea-haus, .rb-skala-band { background: Highlight; forced-color-adjust: none; }
+  .rb-gea-netz { background: CanvasText; forced-color-adjust: none; }
+  .rb-skala-spur, .rb-skala-strich { background: GrayText; forced-color-adjust: none; }
+  .rb-schalter { border: 1px solid CanvasText; }
+  .rb-schalter-spur { border-color: CanvasText; }
+  .rb-schalter-knopf { background: CanvasText; forced-color-adjust: none; }
+  .rb-schalter[aria-checked="true"] .rb-schalter-knopf { background: Highlight; }
 }

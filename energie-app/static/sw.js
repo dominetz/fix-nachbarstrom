@@ -3,7 +3,7 @@
    Das Backend liefert diese Datei als /sw.js aus (Scope „/“).
    Bei Änderungen an den Shell-Dateien VERSION erhöhen. */
 
-const VERSION = 'fixpv-shell-v9';
+const VERSION = 'fixpv-shell-v10';
 // Seiten der App; andere Seiten (z. B. /docs des Backends) bleiben unberührt
 const SEITEN = new Set(['/', '/static/index.html']);
 const SHELL = [
@@ -17,10 +17,16 @@ const SHELL = [
   '/static/js/einblicke.js',
   '/static/js/rueckblick.js',
   '/static/js/diagramme.js',
+  // Gemeinschaft (VERTRAG-GEMEINSCHAFT.md 8.5): Stufen und Freunde
+  '/static/js/stufenmarke.js',
+  '/static/js/freunde.js',
+  '/static/js/wallbox.js',
   '/static/css/szene.css',
   '/static/css/einblicke.css',
   '/static/css/rueckblick.css',
   '/static/css/diagramme.css',
+  '/static/css/freunde.css',
+  '/static/css/wallbox.css',
   // Schrift (index.html lädt sie vor; ohne sie fiele die App offline auf die Systemschrift zurück)
   '/static/fonts/inter-variabel.woff2',
   '/static/logo.png',

@@ -1,15 +1,20 @@
 /* FIX PV Energie-App – Frontend (ohne Build-Schritt, ohne Framework).
-   Bildschirme: Anmeldung, Live (Szene, Tipps, Solarjahr, Einblicke), Heute (Tageskurve), Monat (Balken), Meldungen.
+   Bildschirme: Anmeldung, Live (Szene, Tipps, Solarjahr, Einblicke), Heute (Tageskurve), Monat (Balken),
+   Wallbox (nur mit Ladestation), Meldungen.
    Datenmodell und Endpunkte: siehe VERTRAG.md und VERTRAG-WOW.md; Anmeldung wie energie/auth.py
    (POST /api/login {benutzer, passwort}, GET /api/ich, POST /api/logout, Sitzung als HttpOnly-Cookie).
    Module der WOW-Runde (static/js/): szene.js (LiveSzene), einblicke.js (Einblicke, Tipps),
-   rueckblick.js (Jahresrückblick als Story), format.js (gemeinsame Hilfen). Sie importieren app.js nie. */
+   rueckblick.js (Jahresrückblick als Story), format.js (gemeinsame Hilfen). Sie importieren app.js nie.
+   Gemeinschaft (VERTRAG-GEMEINSCHAFT.md 8.1, 8.5): wallbox.js (Tab „Wallbox“), freunde.js (Einladungen über
+   #einladung/<code>); FusionSolar-Freigabe in der Anlagen-Info (#huawei/<ergebnis> nach der Rückkehr). */
 
 import { LiveSzene } from './js/szene.js';
 import { zeichneEinblicke, zeichneTipps } from './js/einblicke.js';
 import { rueckblickAnbieten, rueckblickJahr, oeffneRueckblick } from './js/rueckblick.js';
 import { hochzaehlen, reduzierteBewegung, tippen } from './js/format.js';
 import { linienDiagramm, balkenDiagramm, schoenesMax } from './js/diagramme.js';
+import { zeigeWallbox } from './js/wallbox.js';
+import * as freunde from './js/freunde.js';
 
 // ======================================================================= Einstellungen
 const TZ = 'Europe/Vienna';
@@ -27,9 +32,18 @@ const SCHLUESSEL_IOS = 'fixpv.ios-hinweis';   // Hinweis „Zum Home-Bildschirm�
 const SCHLUESSEL_PRAEFIX = 'fixpv.';          // alle Merker der App (Anlage, Feier, Meilensteine, Tipps …)
 const KOPF_MAX = 96;                          // höher (große Schrift): Kopf klebt nicht, er scrollt mit
 const RUECKBLICK_CSS = '/static/css/rueckblick.css';
-const ANSICHTEN = ['live', 'heute', 'monat', 'meldungen'];
-const TITEL = { live: 'Live', heute: 'Tagesverlauf', monat: 'Monat', meldungen: 'Meldungen' };
-const TITEL_ID = { live: 'live-titel', heute: 'tag-titel', monat: 'monat-titel', meldungen: 'meldungen-titel' };
+const ANSICHTEN = ['live', 'heute', 'monat', 'wallbox', 'meldungen'];
+const TITEL = { live: 'Live', heute: 'Tagesverlauf', monat: 'Monat', wallbox: 'Wallbox', meldungen: 'Meldungen' };
+const TITEL_ID = { live: 'live-titel', heute: 'tag-titel', monat: 'monat-titel', wallbox: 'wallbox-titel', meldungen: 'meldungen-titel' };
+// Einladung über #einladung/<code>: bis nach Anmeldung und Start nur in dieser Sitzung des Tabs gemerkt (8.1)
+const SCHLUESSEL_EINLADUNG = 'fixpv.einladung';
+const EINLADUNG_CODE = /^[A-Za-z0-9_-]{24}$/;
+// Rückkehr von der FusionSolar-Freigabe (#huawei/<ergebnis>, Texte 7.6): Symbol und Satz
+const HUAWEI_MELDUNG = {
+  verbunden: { icon: 'haken', text: 'FusionSolar ist verbunden.' },
+  fehler: { icon: 'warnung', text: 'Die Verbindung mit FusionSolar hat nicht geklappt. Bitte versuchen Sie es später noch einmal.' },
+  abgebrochen: { icon: 'info', text: 'Die Verbindung mit FusionSolar wurde abgebrochen.' },
+};
 
 // ======================================================================= Zustand
 const z = {
@@ -56,6 +70,7 @@ const z = {
   einblickeFehler: null,
   einblickeLaedt: null,
   einblickeGezeichnet: null,   // { daten, kontakt, anlage } des letzten Zeichnens
+  verbindung: null,       // FusionSolar-Freigabe (GET /api/huawei/verbindung); null = unbekannt bzw. nicht angeboten
   heute: null,
   offline: false,
   cache: new Map(),
@@ -66,6 +81,8 @@ let szene = null;         // { id: Anlagen-ID, instanz: LiveSzene | null }
 let rueckblick = null;    // { steuerung: {schliessen} | null, abbrechen: bool } solange die Story offen ist
 let anlageWahl = null;    // gewählte Anlage, solange der Wechsel (View Transition) noch aussteht
 let anlageNachAblauf = null;   // nach abgelaufener Sitzung: gewählte Anlage nur im Arbeitsspeicher (nicht im Gerät)
+let wallbox = null;       // { anlage, steuerung: {stoppen} } solange die Ansicht „Wallbox“ offen ist
+let huaweiErgebnis = null;     // Rückmeldung nach der FusionSolar-Freigabe, bis sie auf „Live“ steht
 
 // ======================================================================= Hilfen: DOM
 const $ = (sel, wurzel = document) => wurzel.querySelector(sel);
@@ -105,6 +122,7 @@ function vergissMerker() {
     }
     for (const k of weg) localStorage.removeItem(k);
   } catch { /* privat */ }
+  try { sessionStorage.removeItem(SCHLUESSEL_EINLADUNG); } catch { /* privat */ }
 }
 function ansagen(text) { const a = $('#ansage'); a.textContent = ''; setTimeout(() => { a.textContent = text; }, 30); }
 // Blättern: wird der Knopf mit dem Tastaturfokus gesperrt, wandert der Fokus zum Gegenknopf (sonst auf <body>)
@@ -122,6 +140,8 @@ const PFADE = {
   // Sonnenaufgang über dem Horizont (Tagesertrag)
   sonne: '<path d="M3 16.75h18"/><path d="M7 16.75a5 5 0 0 1 10 0"/><path d="M12 7.25v2M5.64 10.39l1.41 1.41M18.36 10.39l-1.41 1.41"/>',
   blitz: '<path d="M13.25 3 5.75 13.5H12l-1.25 7.5 7.5-10.5H12L13.25 3z"/>',
+  // Stecker (Tab „Wallbox“): zwei Kontakte, Körper, Kabel – wie das Tipp-Symbol in den Einblicken
+  stecker: '<path d="M9 3v4.25M15 3v4.25"/><path d="M6.5 7.25h11v3.25a5.5 5.5 0 0 1-11 0z"/><path d="M12 16v5"/>',
   // Tagesverlauf: Solarleistung bis jetzt, Ring = jetzt
   kurve: '<path d="M3 20.25h18"/><path d="M4 17.25c2.75 0 3.75-9.5 7-9.5 2.5 0 3.6 4.5 5.36 5.73"/><circle cx="18.2" cy="14.75" r="1.6"/>',
   balken: '<path d="M3 20.25h18"/><path d="M6.25 17.25v-4.5M10.08 17.25V7.25M13.92 17.25V10M17.75 17.25V5.75"/>',
@@ -224,7 +244,8 @@ function meldungZeitText(d) {
 
 // ======================================================================= API
 class ApiFehler extends Error {
-  constructor(status, text) { super(text || `Fehler ${status}`); this.status = status; }
+  // detail: deutscher Satz des Servers (leer, wenn keiner kam)
+  constructor(status, text, detail = '') { super(text || `Fehler ${status}`); this.status = status; this.detail = detail; }
 }
 class NichtAngemeldet extends ApiFehler {
   constructor() { super(401, 'Nicht angemeldet'); }
@@ -251,7 +272,7 @@ async function api(pfad, { methode = 'GET', json, stumm401 = false } = {}) {
   if (!antwort.ok) {
     let detail = '';
     try { const d = await antwort.json(); if (typeof d?.detail === 'string') detail = d.detail; } catch { /* kein JSON */ }
-    throw new ApiFehler(antwort.status, detail);
+    throw new ApiFehler(antwort.status, detail, detail);
   }
   setzeOffline(false);
   if (antwort.status === 204) return null;
@@ -414,6 +435,11 @@ function leereDaten() {
   stopTimer();
   schliesseRueckblick();
   entferneSzene();
+  stoppeWallbox();
+  freunde.freundeZuruecksetzen?.();   // Freunde des vorigen Kontos nicht weiter zeigen
+  z.verbindung = null;
+  $('#fusionsolar').hidden = true;
+  if ($('#fusionsolar-dialog').open) $('#fusionsolar-dialog').close();
   Object.assign(z, {
     ich: null, anlagen: [], anlage: null, kontakt: null, live: null, liveZeit: 0, liveFehler: null,
     meldungen: null, meldungenZeit: 0, meldungenFehler: null, monatAuswahl: null,
@@ -447,6 +473,7 @@ async function start() {
   setzeOffline(!navigator.onLine);
   registriereServiceWorker();
   pruefeDemo();
+  sonderRoute();
   await pruefeSitzung();
 }
 
@@ -515,6 +542,8 @@ async function starteApp() {
   starteTimer();
   spaeter(ladeRueckblickCss);
   pruefeIosHinweis();
+  oeffneEinladung();
+  ladeVerbindung();
 }
 
 /** Nach dem ersten Zeichnen erledigen, wenn der Browser Zeit hat. */
@@ -557,9 +586,22 @@ function zeichneKopf() {
   // Darf auf schmalen Telefonen umbrechen – aber nur nach einem „·“, nie in „Speicher 10 kWh“
   $('#anlage-unter').textContent = anlageKurz(a, { speicherGroesse: true }).join(`${NBSP}· `);
   markiereAnlage();
+  zeichneTabs();
   zeichneAnlageInfo();
   aktualisiereFuss();
   zeichneSolarjahr();
+}
+
+const hatLadestation = (a) => a?.hat_ladestation === true;
+
+/** Tab „Wallbox“ nur mit Ladestation (VERTRAG-GEMEINSCHAFT 8.5); Spalten und Markierung folgen den sichtbaren Tabs. */
+function zeichneTabs() {
+  $('#tab-wallbox').hidden = !hatLadestation(z.anlage);
+  const innen = $('.tabs-innen');
+  const anzahl = $$('.tab', innen).filter((t) => !t.hidden).length;
+  innen.style.setProperty('--tab-anzahl', String(anzahl));
+  innen.dataset.tabs = String(anzahl);
+  if (z.ansicht) setzeTabIndikator(z.ansicht);
 }
 
 /** Kurzbeschreibung einer Anlage: „9,9 kWp“, „Speicher 10 kWh“ bzw. „Speicher“, „Wallbox“. */
@@ -567,7 +609,7 @@ function anlageKurz(a, { speicherGroesse = false, wallbox = true } = {}) {
   const teile = [];
   if (istZahl(a.leistung_kwp)) teile.push(`${zahl(a.leistung_kwp, 1)}${NBSP}kWp`);
   if (istZahl(a.speicher_kwh) && a.speicher_kwh > 0) teile.push(speicherGroesse ? `Speicher${NBSP}${zahlKurz(a.speicher_kwh)}${NBSP}kWh` : 'Speicher');
-  if (wallbox && a.hat_wallbox) teile.push('Wallbox');
+  if (wallbox && (a.hat_wallbox || hatLadestation(a))) teile.push('Wallbox');
   return teile;
 }
 
@@ -617,8 +659,15 @@ function leseRoute() {
 
 function zeigeAnsicht({ ansicht, param }, { fokus = false } = {}) {
   if (!z.anlage) return;
+  // #wallbox ohne Ladestation (auch nach dem Anlagenwechsel): Live, und die Adresse dazu
+  if (ansicht === 'wallbox' && !hatLadestation(z.anlage)) {
+    ansicht = 'live';
+    history.replaceState(null, '', '#live');
+  }
   const wechsel = z.ansicht !== ansicht;
   z.ansicht = ansicht;
+  if (ansicht !== 'wallbox') stoppeWallbox();
+  if (ansicht !== 'live' && huaweiErgebnis) { huaweiErgebnis = null; zeichneHuaweiMeldung(); }
   for (const a of ANSICHTEN) $(`#ansicht-${a}`).hidden = a !== ansicht;
   for (const t of document.querySelectorAll('.tab')) {
     if (t.dataset.ansicht === ansicht) t.setAttribute('aria-current', 'page');
@@ -638,7 +687,8 @@ function zeigeAnsicht({ ansicht, param }, { fokus = false } = {}) {
     const m = monatIso(z.monat.jahr, z.monat.monat);
     if (param && param !== m) setzeRoute(`#monat/${m}`);
     zeigeMonat();
-  } else if (ansicht === 'meldungen') zeigeMeldungen();
+  } else if (ansicht === 'wallbox') zeigeWallboxAnsicht();
+  else if (ansicht === 'meldungen') zeigeMeldungen();
   if (fokus) $(`#${TITEL_ID[ansicht]}`).focus({ preventScroll: true });
 }
 
@@ -647,10 +697,12 @@ function setzeRoute(hash) {
   history.replaceState(null, '', hash);
 }
 
-/** Hervorgehobene Fläche unter dem aktiven Tab gleitet zum neuen Tab (CSS-Übergang). */
+/** Hervorgehobene Fläche unter dem aktiven Tab gleitet zum neuen Tab (CSS-Übergang). Gezählt werden nur
+    sichtbare Tabs (ohne Ladestation fehlt „Wallbox“). */
 function setzeTabIndikator(ansicht) {
   const innen = $('.tabs-innen');
-  innen.style.setProperty('--tab-index', String(Math.max(0, ANSICHTEN.indexOf(ansicht))));
+  const sichtbar = $$('.tab', innen).filter((t) => !t.hidden);
+  innen.style.setProperty('--tab-index', String(Math.max(0, sichtbar.findIndex((t) => t.dataset.ansicht === ansicht))));
   // erst nach der ersten Platzierung gleiten (nicht beim Start von links hereinfahren)
   if (!innen.classList.contains('tabs-bereit')) requestAnimationFrame(() => requestAnimationFrame(() => innen.classList.add('tabs-bereit')));
 }
@@ -688,6 +740,7 @@ function richtungZu(ansicht) {
 
 // ======================================================================= Live
 function zeigeLive() {
+  zeichneHuaweiMeldung();
   zeichneLive();
   if (Date.now() - z.liveZeit >= LIVE_MS || !z.live) ladeLive();
   ladeHeuteKurz();
@@ -922,7 +975,7 @@ function zeichneEinblickeBereich() {
   const g = z.einblickeGezeichnet;
   if (g && g.daten === e && g.kontakt === z.kontakt && g.anlage === a) return;
   z.einblickeGezeichnet = { daten: e, kontakt: z.kontakt, anlage: a };
-  const optionen = { anlage: a, kontakt: z.kontakt };
+  const optionen = { anlage: a, kontakt: z.kontakt, api, anlagen: z.anlagen };
   zeichneEinblicke(ziel, e, optionen);
   zeichneTipps($('#tipps'), e.tipps, optionen);
 }
@@ -1658,13 +1711,145 @@ function zeichneAnlageInfo() {
   const zeile = (name, wert) => h('div', { class: 'bilanz-zeile' }, h('dt', { text: name }), h('dd', { text: wert }));
   let seit = '–';
   if (a.inbetriebnahme && /^\d{4}-\d{2}-\d{2}$/.test(a.inbetriebnahme)) seit = fDatumLang.format(isoZuUtc(a.inbetriebnahme));
-  $('#anlage-info').replaceChildren(
+  const v = z.verbindung;
+  let zugang = null;
+  if (v?.verfuegbar === true) {
+    const verbundenSeit = typeof v.seit === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.seit) ? fDatumLang.format(isoZuUtc(v.seit)) : '';
+    zugang = zeile('FusionSolar-Zugang', !v.verbunden ? 'Nicht verbunden' : verbundenSeit ? `Verbunden seit ${verbundenSeit}` : 'Verbunden');
+  }
+  $('#anlage-info').replaceChildren(...[
     zeile('Leistung', istZahl(a.leistung_kwp) ? `${zahl(a.leistung_kwp, 1)}${NBSP}kWp` : '–'),
     zeile('Speicher', istZahl(a.speicher_kwh) && a.speicher_kwh > 0 ? `${zahlKurz(a.speicher_kwh)}${NBSP}kWh` : 'nicht vorhanden'),
-    zeile('Wallbox', a.hat_wallbox ? 'vorhanden' : 'nicht vorhanden'),
+    zeile('Wallbox', a.hat_wallbox || hatLadestation(a) ? 'vorhanden' : 'nicht vorhanden'),
     zeile('In Betrieb seit', seit),
     zeile('Standort', a.ort || '–'),
-  );
+    zugang,
+  ].filter(Boolean));
+}
+
+// ----------------------------------------------------------------------- FusionSolar-Freigabe (VERTRAG-GEMEINSCHAFT 7.6)
+/** Stand der Freigabe holen. Nicht angeboten (Demo) oder nicht erreichbar: Bereich bleibt verborgen. */
+async function ladeVerbindung() {
+  try {
+    z.verbindung = await api('/api/huawei/verbindung');
+  } catch (e) {
+    if (e instanceof NichtAngemeldet) return;
+    z.verbindung = null;
+  }
+  zeichneVerbindung();
+}
+
+function zeichneVerbindung() {
+  const v = z.verbindung;
+  const zeigen = v?.verfuegbar === true && z.angemeldet === true;
+  $('#fusionsolar').hidden = !zeigen;
+  zeichneAnlageInfo();
+  if (!zeigen) return;
+  const knopf = $('#fusionsolar-knopf');
+  knopf.dataset.aktion = v.verbunden ? 'trennen' : 'verbinden';
+  knopf.textContent = v.verbunden ? 'Verbindung trennen' : 'Mit FusionSolar verbinden';
+  if (v.verbunden) knopf.setAttribute('aria-haspopup', 'dialog'); else knopf.removeAttribute('aria-haspopup');
+}
+
+async function beiFusionSolarKnopf() {
+  const knopf = $('#fusionsolar-knopf');
+  const status = $('#fusionsolar-status');
+  status.textContent = '';
+  if (knopf.dataset.aktion === 'trennen') {
+    $('#fusionsolar-dialog').showModal();
+    $('#fusionsolar-abbrechen').focus();
+    return;
+  }
+  knopf.disabled = true;
+  try {
+    const antwort = await api('/api/huawei/verbindung/start', { methode: 'POST' });
+    const adresse = String(antwort?.adresse || '');
+    // Nur zur Freigabeseite von Huawei (https); alles andere wäre ein Fehler des Servers
+    if (!/^https:\/\/[^\s]+$/.test(adresse)) throw new ApiFehler(500, '');
+    location.assign(adresse);
+  } catch (e) {
+    if (e instanceof NichtAngemeldet) return;
+    status.textContent = e.detail || 'Das hat nicht geklappt. Bitte versuchen Sie es später noch einmal.';
+  } finally {
+    knopf.disabled = false;
+  }
+}
+
+async function trenneFusionSolar() {
+  const dialog = $('#fusionsolar-dialog');
+  const knopf = $('#fusionsolar-trennen');
+  knopf.disabled = true;
+  try {
+    await api('/api/huawei/verbindung', { methode: 'DELETE' });
+    dialog.close();
+    await ladeVerbindung();
+  } catch (e) {
+    if (dialog.open) dialog.close();
+    if (e instanceof NichtAngemeldet) return;
+    $('#fusionsolar-status').textContent = e.detail || 'Das hat nicht geklappt. Bitte versuchen Sie es später noch einmal.';
+  } finally {
+    knopf.disabled = false;
+  }
+}
+
+/** Rückmeldung nach der Rückkehr von FusionSolar über der Live-Szene (bis zum nächsten Ansichtswechsel). */
+function zeichneHuaweiMeldung() {
+  const banner = $('#huawei-meldung');
+  const m = huaweiErgebnis ? HUAWEI_MELDUNG[huaweiErgebnis] : null;
+  banner.hidden = !m;
+  if (!m) return;
+  banner.dataset.ergebnis = huaweiErgebnis;
+  $('.banner-icon', banner).innerHTML = icon(m.icon);
+  $('#huawei-meldung-text').textContent = m.text;
+}
+
+// ----------------------------------------------------------------------- Wallbox (VERTRAG-GEMEINSCHAFT 8.5)
+/** Ansicht „Wallbox“: js/wallbox.js fragt selbst alle 30 s ab (nur sichtbar) und sendet nur auf „Übernehmen“. */
+function zeigeWallboxAnsicht() {
+  const a = z.anlage;
+  if (wallbox?.anlage === a) return;
+  stoppeWallbox();
+  wallbox = { anlage: a, steuerung: zeigeWallbox($('#wallbox-inhalt'), { api, anlage: a }) };
+}
+
+/** Verlassen, Anlagenwechsel, Abmelden: Abfragen enden, nicht übernommene Änderungen fallen still weg. */
+function stoppeWallbox() {
+  if (!wallbox) return;
+  const { steuerung } = wallbox;
+  wallbox = null;
+  steuerung.stoppen();
+}
+
+// ----------------------------------------------------------------------- Sonderadressen (VERTRAG-GEMEINSCHAFT 8.1)
+let einladungGemerkt = null;   // falls sessionStorage gesperrt ist
+
+/** #einladung/<code> bis nach Anmeldung und Start merken, #huawei/<ergebnis> für „Live“ vormerken; danach
+    steht #live in der Adresse (der Code bleibt nicht im Verlauf). true, wenn es eine Sonderadresse war. */
+function sonderRoute() {
+  const [art, wert = ''] = location.hash.replace(/^#\/?/, '').split('/');
+  if (art !== 'einladung' && art !== 'huawei') return false;
+  if (art === 'einladung') {
+    // Ungültige Codes zeigt freunde.js als „ungültig oder abgelaufen“ an
+    const code = EINLADUNG_CODE.test(wert) ? wert : '-';
+    einladungGemerkt = code;
+    try { sessionStorage.setItem(SCHLUESSEL_EINLADUNG, code); } catch { /* privat */ }
+  } else {
+    huaweiErgebnis = Object.hasOwn(HUAWEI_MELDUNG, wert) ? wert : 'fehler';
+  }
+  history.replaceState(null, '', '#live');
+  return true;
+}
+
+/** Nach Anmeldung und Start: gemerkte Einladung öffnen (Dialog aus js/freunde.js) und vergessen. */
+function oeffneEinladung() {
+  let code = einladungGemerkt;
+  try {
+    code = sessionStorage.getItem(SCHLUESSEL_EINLADUNG) || code;
+    sessionStorage.removeItem(SCHLUESSEL_EINLADUNG);
+  } catch { /* privat */ }
+  einladungGemerkt = null;
+  if (!code || z.angemeldet !== true || typeof freunde.einladungOeffnen !== 'function') return;
+  Promise.resolve(freunde.einladungOeffnen(code, { api })).catch((fehler) => console.error(fehler));
 }
 
 function aktualisiereFuss() {
@@ -1761,6 +1946,13 @@ function bindeEreignisse() {
   });
 
   window.addEventListener('hashchange', () => {
+    if (sonderRoute()) {
+      if (z.angemeldet !== true || $('#app').hidden) return;   // nach Anmeldung und Start (starteApp)
+      oeffneEinladung();
+      if (huaweiErgebnis) ladeVerbindung();
+      mitUebergang(() => zeigeAnsicht(leseRoute(), { fokus: true }), { richtung: richtungZu('live') });
+      return;
+    }
     const ziel = leseRoute();
     mitUebergang(() => zeigeAnsicht(ziel, { fokus: true }), { richtung: richtungZu(ziel.ansicht) });
   });
@@ -1790,6 +1982,16 @@ function bindeEreignisse() {
   }
   $('#kontakt-knopf').addEventListener('click', beiKontaktKnopf);
   $('#abmelden').addEventListener('click', abmelden);
+  $('#fusionsolar-knopf').addEventListener('click', beiFusionSolarKnopf);
+  $('#fusionsolar-trennen').addEventListener('click', trenneFusionSolar);
+  $('#fusionsolar-abbrechen').addEventListener('click', () => $('#fusionsolar-dialog').close());
+  $('#fusionsolar-dialog').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+  $('#fusionsolar-dialog').addEventListener('close', () => { if (!$('#fusionsolar').hidden) $('#fusionsolar-knopf').focus(); });
+  $('#huawei-meldung-zu').addEventListener('click', () => {
+    huaweiErgebnis = null;
+    zeichneHuaweiMeldung();
+    $(`#${TITEL_ID.live}`).focus({ preventScroll: true });
+  });
 
   window.addEventListener('online', () => {
     setzeOffline(false);

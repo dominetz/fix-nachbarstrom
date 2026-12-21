@@ -21,7 +21,14 @@ _EINSTELLUNGEN = ("DATENQUELLE", "HUAWEI_BASIS_URL", "HUAWEI_BENUTZER", "HUAWEI_
                   "COOKIE_SECURE", "SITZUNG_TAGE", "ENERGIE_KUNDEN", "ZEITZONE",
                   # Einblicke (VERTRAG-WOW): Annahmen und Nachladen
                   "BEZUGSPREIS_EUR_KWH", "EINSPEISEVERGUETUNG_EUR_KWH", "CO2_KG_KWH", "CO2_QUELLE",
-                  "NACHBARSTROM_URL", "VERLAUF_MONATE_JE_TAG")
+                  "NACHBARSTROM_URL", "VERLAUF_MONATE_JE_TAG",
+                  # Gemeinschaft (B1): Namen aus VERTRAG-GEMEINSCHAFT.md Abschnitt 2
+                  "DATEN_ORDNER", "VERGLEICH_STANDARD", "GEA_QUELLE", "GEA_ZUORDNUNG", "GEA_ORDNER", "GEA_URL",
+                  "GEA_TOKEN", "SMARTASSISTANT_FOERDERUNG_TEXT", "SMARTASSISTANT_FOERDERUNG_QUELLE",
+                  "SMARTASSISTANT_FOERDERUNG_BIS", "KONTINGENT_BASIS_TAG", "KONTINGENT_STEUERUNG_TAG",
+                  "KONTINGENT_BASIS_RESERVE", "KONTINGENT_STEUERUNG_RESERVE", "TOKEN_SCHLUESSEL",
+                  "HUAWEI_OAUTH_CLIENT_ID", "HUAWEI_OAUTH_CLIENT_SECRET", "HUAWEI_OAUTH_AUTORISIERUNG_URL",
+                  "HUAWEI_OAUTH_TOKEN_URL", "HUAWEI_OAUTH_RUECKRUF_URL")
 for _name in list(os.environ):
     if _name in _EINSTELLUNGEN or _name.startswith("KONTAKT_"):
         del os.environ[_name]
@@ -95,6 +102,18 @@ def _einstellungen(monkeypatch):
     monkeypatch.setattr(config, "COOKIE_SECURE", True)
     monkeypatch.setattr(config, "SITZUNG_TAGE", 30)
     monkeypatch.setattr(config, "ENERGIE_SECRET", TEST_SCHLUESSEL)
+
+
+# Gemeinschaft (B2): jeder Test bekommt eine eigene, leere SQLite-Datei im tmp_path (nie im Repo).
+@pytest.fixture(autouse=True)
+def _daten_ordner(monkeypatch, tmp_path):
+    """config.DATEN_ORDNER = tmp_path / "daten"; die Datenbank-Instanz davor und danach schließen."""
+    from energie import datenbank
+
+    datenbank.zuruecksetzen()
+    monkeypatch.setattr(config, "DATEN_ORDNER", tmp_path / "daten")
+    yield tmp_path / "daten"
+    datenbank.zuruecksetzen()
 
 
 @pytest.fixture

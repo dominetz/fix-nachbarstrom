@@ -18,6 +18,15 @@
    die Reihe, zeigt der Kreis zwölf Monatsfelder aus feinen Höhenlinien (mittlerer Tagesertrag je Monat)
    und den stärksten Tag als einzelnen Strahl – es wird nichts erfunden.
 
+   Gemeinschaft (VERTRAG-GEMEINSCHAFT.md 7.4 und 8.4): nach dem Klima drei Folien, jede nur mit Daten.
+   „Gemeinsam im Haus“ zeigt die GEA (Summen des Netzbetreibers, Aufteilung im Haus und ins Netz als feine
+   Linie), „Ihre Stufen“ eine Zeile je Kategorie (Stufenwort im Metallton, Marke aus stufenmarke.js, danach ein
+   einziger Lichtschweif über die höchste Stufe), „Anonymer Vergleich“ das Band („Top 20 %“ auf einer feinen
+   Skala) bzw. die gemeinsame Leistung aller Anlagen. Den Metallton tragen nur Wort und Marke; die
+   Bühne nutzt immer die dunklen Stufentöne (--rb-stufe-*, im Teilbild als Konstanten). Das Teilbild bekommt
+   auf Wunsch (Schalter auf der Danke-Folie, Standard aus, nicht gemerkt) eine Zeile „Gold in Unabhängigkeit“,
+   nie GEA, Gemeinschaft, Produkte oder Gruppengrößen.
+
    Schnittstelle (VERTRAG-WOW.md):
      rueckblickAnbieten(heute, { demo, anlage }) → true vom 1.12. bis 31.1. (Wiener Zeit) oder im Demo-Modus;
                                                   mit `anlage` zusätzlich false, wenn sie erst danach in Betrieb ging
@@ -31,6 +40,7 @@
    und hält beim Festhalten bzw. in verborgenen Tabs an. Zahlen: alles Geschätzte gekennzeichnet, mit Annahme. */
 
 import { h, s, zahl, euro, monatName, datumLang, hochzaehlen, reduzierteBewegung, tippen, TZ } from './format.js';
+import { stufenMarke } from './stufenmarke.js';
 
 const CSS_URL = new URL('../css/rueckblick.css', import.meta.url).href;
 const LOGO_HELL_URL = new URL('../icons/logo-dunkel.png', import.meta.url).href; // helle Schrift für dunklen Grund
@@ -53,6 +63,12 @@ const F = {
   gruen: '#57B33E', gruenText: '#86DB6B', linie: 'rgba(238, 243, 240, 0.14)',
 };
 const LICHT = [242, 255, 236];         // fast weißes Licht (Spitze des stärksten Tags)
+
+// Stufen (VERTRAG-GEMEINSCHAFT.md 4.2, 8.2): Reihenfolge wie KategorieSchluessel, Namen und dunkle Töne der Bühne
+const KATEGORIEN = ['unabhaengigkeit', 'direktnutzung', 'winter', 'gemeinschaft', 'lebensleistung', 'solar_laden'];
+const STUFEN = ['bronze', 'silber', 'gold', 'platin', 'diamant'];
+const STUFEN_NAMEN = { bronze: 'Bronze', silber: 'Silber', gold: 'Gold', platin: 'Platin', diamant: 'Diamant' };
+const STUFEN_TON = { bronze: '#B8977A', silber: '#9EA8B3', gold: '#D9C894', platin: '#D6DEE6', diamant: '#F3F8F6' };
 
 // ====================================================================== Öffentliche Schnittstelle
 
@@ -108,6 +124,12 @@ const mengeText = (kg) => (kg >= 1000 ? `${zahl(kg / 1000)}${NB}t` : kg >= 1 ? `
 const mitCo2Zeichen = (text) => String(text || '').replace(/CO2/g, 'CO₂');
 /** Annahmen fürs Teilbild: ohne Klammerzusatz „(Beispielwerte)“ – das geteilte Bild nennt die Werte „geschätzt“. */
 const ohneBeispielZusatz = (text) => String(text || '').replace(/\s*\(\s*Beispielwerte?\s*\)/gi, '').replace(/\s+([.,;])/g, '$1').trim();
+/** Annahmen fürs Teilbild: ohne die Sätze zur Gemeinschaftlichen Erzeugungsanlage („… GEA-Preis von 8 ct je kWh.“,
+ *  „… ohne die Gemeinschaftliche Erzeugungsanlage gerechnet.“). Sie bleiben in der App; ins geteilte Bild kommen weder
+ *  Zahlen noch Hinweise der Gemeinschaft (VERTRAG-GEMEINSCHAFT 5.3 Nr. 4 und 8.4). */
+const ohneHausSatz = (text) => String(text || '')
+  .replace(/[^.]*(?:\bGEA\b|Gemeinschaftliche[\s\u00a0]+Erzeugungsanlage|Energiegemeinschaft|Wohnungen\s+im\s+Haus)[^.]*\.(?=\s|$)/gi, ' ')
+  .replace(/\s+/g, ' ').trim();
 /** Vorteil-Folie: Der CO₂-Teil der Annahmen („und 123 g CO₂ je kWh Netzstrom (Quelle)“) gehört zur Klima-Folie. */
 const ohneCo2Teil = (text) => String(text || '')
   .replace(/\s+und\s+[\d.,\s\u00a0\u202f]+g\s+CO₂ je kWh Netzstrom(?:\s*\([^)]*\))?/, '').trim();
@@ -195,6 +217,24 @@ function passeEin(el, anteil = 1) {
   if (breite > platz && platz > 0) {
     const groesse = parseFloat(getComputedStyle(el).fontSize);
     el.style.fontSize = `${Math.floor(groesse * (platz / breite) * 0.97)}px`;
+  }
+}
+
+/** Ragt der Inhalt einer Folie unten über seinen Platz hinaus? (Layoutmaße, unabhängig von Eintritts-Animationen) */
+function ueberlaeuft(inhalt) {
+  const letztes = inhalt.lastElementChild;
+  if (!letztes) return false;
+  const unten = inhalt.clientHeight - parseFloat(getComputedStyle(inhalt).paddingBottom);
+  return letztes.offsetTop + letztes.offsetHeight > unten + 1;
+}
+
+/** Fügt nacheinander Klassen hinzu, bis der Inhalt passt (große Schrift, kleine Geräte); Reihenfolge = Verzicht. */
+function verdichte(inhalt, klassen) {
+  if (!inhalt?.isConnected) return;
+  inhalt.classList.remove(...klassen);
+  for (const klasse of klassen) {
+    if (!ueberlaeuft(inhalt)) break;
+    inhalt.classList.add(klasse);
   }
 }
 
@@ -580,7 +620,88 @@ function kennzahlen(d, anlage, jahr) {
     annahmen: d.annahmen || {},
     sj,
     besterTagKurz: bt ? datumLang(bt.datum, { jahr: false }) : '',
+    stufeImBild: stufeFuersBild(d),
   };
+}
+
+// ---------------------------------------------------------------------- Stufen, Vergleich, GEA (Daten)
+
+const gueltigeStufe = (stufe) => (STUFEN.includes(stufe) ? stufe : null);
+const stufenNummer = (stufe) => STUFEN.indexOf(stufe) + 1;
+
+/** Kategorien des Jahres in der Reihenfolge von KategorieSchluessel, nur mit Wert oder Stufe (ohne beides
+    gibt es im Rückblick nichts zu zeigen, etwa die Gemeinschaft einer Anlage, die nicht dabei ist). */
+function stufenListe(d) {
+  const liste = Array.isArray(d.stufen) ? d.stufen : [];
+  return KATEGORIEN.flatMap((schluessel) => liste.filter((k) => k && k.schluessel === schluessel))
+    .filter((k) => gueltigeStufe(k.stufe) || (typeof k.wert_text === 'string' && k.wert_text.trim()));
+}
+
+/** Höchste Stufe einer Liste (bei Gleichstand die erste in der Reihenfolge von KategorieSchluessel). */
+function hoechsteStufe(liste) {
+  let beste = null;
+  for (const k of liste) {
+    const stufe = gueltigeStufe(k.stufe);
+    if (stufe && (!beste || stufenNummer(stufe) > stufenNummer(beste.stufe))) beste = k;
+  }
+  return beste;
+}
+
+/**
+ * Die Zeile fürs Teilbild (VERTRAG-GEMEINSCHAFT.md 8.4): höchste Stufe ohne Gemeinschaft, dazu das Band aus
+ * `vergleich_band`, wenn es dieselbe Kategorie betrifft. Nie GEA, Gemeinschaft, Produkte oder Gruppengrößen.
+ */
+function stufeFuersBild(d) {
+  const k = hoechsteStufe(stufenListe(d).filter((x) => x.schluessel !== 'gemeinschaft'));
+  if (!k || typeof k.name !== 'string' || !k.name.trim()) return null;
+  const vb = d.vergleich_band;
+  const band = vb && vb.kategorie === k.schluessel && typeof vb.gross === 'string' && vb.gross.trim() ? vb.gross.trim() : '';
+  return { stufe: k.stufe, nummer: stufenNummer(k.stufe), vorlaeufig: !!k.vorlaeufig, kategorie: k.name.trim(), band };
+}
+
+/** „62,6 %“ → { zahl: '62,6', einheit: '%' }, „1,8 Sonnenjahre“ → { zahl: '1,8', einheit: 'Sonnenjahre' }. */
+function wertTeile(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  const m = /^(.*\d)[\s\u00a0\u202f]*(\D+)$/.exec(t);
+  return m ? { zahl: m[1], einheit: m[2].trim() } : { zahl: t, einheit: '' };
+}
+/** Wert für Bildschirmleser: „62,6 %“ → „62,6 Prozent“. */
+const wertGesprochen = (text) => String(text || '').trim().replace(/[\s\u00a0\u202f]*%$/, ' Prozent');
+/** Stufenwort mit Zusatz: „Gold“, „Gold, vorläufig“, „Noch keine Stufe“. */
+function stufenWort(stufe, vorlaeufig) {
+  if (!gueltigeStufe(stufe)) return 'Noch keine Stufe';
+  return vorlaeufig ? `${STUFEN_NAMEN[stufe]}, vorläufig` : STUFEN_NAMEN[stufe];
+}
+
+/** GEA-Jahr für die Folie „Gemeinsam im Haus“, nur mit Strom, der im Haus genutzt wurde. */
+function geaDaten(d) {
+  const g = d.gea;
+  const su = g?.summe;
+  if (!g || !su || !istZahl(su.im_haus_genutzt_kwh) || !(su.im_haus_genutzt_kwh > 0)) return null;
+  const wohnungen = Number.isInteger(g.gea?.wohnungen) && g.gea.wohnungen > 0 ? g.gea.wohnungen : null;
+  const abgegeben = istZahl(su.abgegeben_kwh) && su.abgegeben_kwh > 0 ? su.abgegeben_kwh : null;
+  const prozent = istZahl(su.genutzt_prozent) ? klemme(su.genutzt_prozent, 0, 100)
+    : abgegeben ? klemme((su.im_haus_genutzt_kwh / abgegeben) * 100, 0, 100) : null;
+  const bm = g.bester_monat && istZahl(g.bester_monat.im_haus_genutzt_kwh) && g.bester_monat.im_haus_genutzt_kwh > 0
+    ? g.bester_monat : null;
+  return {
+    jahr: Number(g.jahr) || null,
+    imHaus: su.im_haus_genutzt_kwh,
+    insNetz: istZahl(su.ins_netz_kwh) && su.ins_netz_kwh >= 0 ? su.ins_netz_kwh : null,
+    prozent,
+    wohnungen,
+    besterMonat: bm ? { name: monatName(isoMonat(bm.von)), kwh: bm.im_haus_genutzt_kwh } : null,
+    fusszeile: typeof g.fusszeile === 'string' ? g.fusszeile.trim() : '',
+  };
+}
+
+/** Vergleichsfolie: das Band (bis Top 30 %), sonst die gemeinsame Leistung, sonst nichts. */
+function vergleichDaten(d) {
+  const gut = (v) => v && typeof v.gross === 'string' && v.gross.trim() && typeof v.zeile === 'string' && v.zeile.trim();
+  if (gut(d.vergleich_band)) return { art: 'band', ...d.vergleich_band };
+  if (gut(d.vergleich_gemeinsam)) return { art: 'gemeinsam', ...d.vergleich_gemeinsam };
+  return null;
 }
 
 function vorjahrVergleich(k, jahr) {
@@ -601,7 +722,7 @@ function sonnenjahrText(k) {
     : 'je Monat ein Bogen, im Kreis vom Jänner oben im Uhrzeigersinn; je weiter außen, desto mehr Sonnenstrom am Tag';
   const tag = k.besterTagKurz ? ` Der längste Strahl ist Ihr stärkster Tag, der ${k.besterTagKurz}.` : '';
   const monat = k.besterMonat ? ` Am meisten im ${monatName(k.besterMonatIndex + 1)}.` : '';
-  return `Grafik „Sonnenjahr“: ${art}.${tag}${monat}`;
+  return `Grafik zum Solarjahr: ${art}.${tag}${monat}`;
 }
 
 // ====================================================================== Bühne (Lichtfelder und Sonnenjahr, eine Bildschleife nur für den Ring)
@@ -1014,6 +1135,159 @@ function folieCo2(ctx, meta) {
   };
 }
 
+// ---------------------------------------------------------------------- Gemeinschaft: GEA, Stufen, Vergleich
+
+// Was bei wenig Platz (große Schrift, kleine Geräte) nacheinander wegfällt; Bildschirmleser hören immer alles
+const GEA_VERZICHT = ['ist-eng', 'ohne-balken', 'ohne-monat'];
+const STUFEN_VERZICHT = ['ist-eng', 'ohne-werte', 'ohne-notizen'];
+const DANKE_VERZICHT = ['ohne-kacheln'];
+
+/** Stufenmarke in der großen Fassung (stufenmarke.js); die Story färbt sie mit den dunklen Tönen (CSS). */
+function grosseMarke(stufe, vorlaeufig) {
+  const st = gueltigeStufe(stufe);
+  return stufenMarke(st, st ? stufenNummer(st) : 0, { vorlaeufig: !!(st && vorlaeufig), gross: true });
+}
+
+/** Stufenwort im Metallton (vorläufig neutral); `data-wort` trägt den Lichtschweif der höchsten Stufe. */
+function stufenWortEl(stufe, vorlaeufig) {
+  const st = gueltigeStufe(stufe);
+  const text = stufenWort(st, vorlaeufig);
+  return h('span', {
+    class: `rb-stufe-wort rb-ton--${st || 'keine'}${st && vorlaeufig ? ' ist-vorlaeufig' : ''}`,
+    'data-wort': text, text,
+  });
+}
+
+/** GEA (7.4): Summen des Netzbetreibers. Die Abgabe als feine Linie: im Haus genutzt und ins Netz. */
+function folieGea(ctx, meta) {
+  const { d } = ctx;
+  const g = geaDaten(d);
+  const jahr = g.jahr || ctx.jahr;
+  const z = zaehler(g.imHaus, (x) => zahl(x, 0), { dauer: 1800 });
+  const held = h('p', ein(1, 'rb-held rb-held--leicht'), z.el, h('span', { class: 'rb-einheit', 'aria-hidden': 'true', text: 'kWh' }));
+  const an = g.wohnungen === 1 ? 'an 1 Wohnung' : g.wohnungen ? `an ${g.wohnungen} Wohnungen` : 'an die Wohnungen';
+  const satz = `Sonnenstrom gingen ${jahr} ${an} im Haus.`;
+  const aufteilung = g.prozent !== null && g.insNetz !== null
+    ? `${zahl(g.prozent, 1)}${NB}% der Abgabe blieben im Haus, ${zahl(g.insNetz, 0)}${NB}kWh gingen ins Netz.` : '';
+  const monat = g.besterMonat ? `Stärkster Monat: ${g.besterMonat.name} mit ${zahl(g.besterMonat.kwh, 0)}${NB}kWh.` : '';
+  const gk = stufenListe(d).find((k) => k.schluessel === 'gemeinschaft' && gueltigeStufe(k.stufe));
+  const stufeText = gk ? `Gemeinschaft: ${stufenWort(gk.stufe, gk.vorlaeufig)}.` : '';
+  const inhalt = h('div', { class: 'rb-inhalt' },
+    h('h2', { ...ein(0, 'rb-ueber'), text: 'Gemeinsam im Haus' }),
+    held,
+    h('p', ein(2, 'rb-unter'), h('span', { class: 'rb-sr', text: `${zahl(g.imHaus, 0)}${NB}kWh ` }), satz),
+    g.prozent !== null ? h('div', ein(3, 'rb-gea-teile'),
+      // links grün, was im Haus blieb; rechts Kupfer, was ins Netz ging (wie „Selbst versorgt“); der Satz erklärt es
+      h('div', { class: 'rb-gea-balken', 'aria-hidden': 'true', style: `--w:${(g.prozent / 100).toFixed(3)}` },
+        h('span', { class: 'rb-gea-haus' }), h('span', { class: 'rb-gea-netz' })),
+      aufteilung ? h('p', { class: 'rb-gea-satz', text: aufteilung }) : null) : null,
+    monat || gk ? h('div', ein(4, 'rb-gea-zeilen'),
+      monat ? h('p', { class: 'rb-gea-zeile', text: monat }) : null,
+      gk ? h('p', { class: 'rb-gea-zeile rb-gea-stufe' },
+        h('span', { class: 'rb-sr', text: stufeText }),
+        h('span', { 'aria-hidden': 'true' }, 'Gemeinschaft: ', stufenWortEl(gk.stufe, gk.vorlaeufig), '.'),
+        h('span', { class: 'rb-gea-marke', 'aria-hidden': 'true' }, grosseMarke(gk.stufe, gk.vorlaeufig))) : null) : null,
+    g.fusszeile ? h('p', { ...ein(5, 'rb-annahme rb-gea-fuss'), text: g.fusszeile }) : null);
+  const el = folie('gea', meta, inhalt);
+  return {
+    el,
+    ansage: `Gemeinsam im Haus: ${zahl(g.imHaus, 0)}${NB}kWh ${satz} ${[aufteilung, monat, stufeText, g.fusszeile].filter(Boolean).join(' ')}`.trim(),
+    start() { passeEin(held); verdichte(inhalt, GEA_VERZICHT); z.start(350); },
+    anpassen() { passeEin(held); verdichte(inhalt, GEA_VERZICHT); },
+  };
+}
+
+/** Eine Zeile der Stufen-Folie: Name und Wert, darunter Marke und Stufenwort; für Bildschirmleser ein Satz. */
+function stufenZeile(k, i, hoechste) {
+  const st = gueltigeStufe(k.stufe);
+  const vorl = !!(st && k.vorlaeufig);
+  const name = String(k.name || '').trim();
+  const zt = String(k.zeitraum_text || '').trim();
+  // Winter: „Winter 2025/26“ – die Saison steht leiser hinter dem Namen
+  const saison = name && zt.startsWith(`${name} `) ? zt.slice(name.length + 1) : '';
+  const wt = wertTeile(k.wert_text);
+  const satz = `${name}${saison ? ` ${saison}` : ''}: ${stufenWort(st, vorl)}${st ? `, Stufe ${stufenNummer(st)} von 5` : ''}`
+    + `${wt ? `, ${wertGesprochen(k.wert_text)}` : ''}.`;
+  return {
+    satz,
+    el: h('li', { class: `rb-stufe-zeile${hoechste ? ' rb-stufe-zeile--hoechste' : ''}`, style: `--z:${i}` },
+      h('span', { class: 'rb-stufe-kopf', 'aria-hidden': 'true' },
+        h('span', { class: 'rb-stufe-name' }, name, saison ? h('span', { class: 'rb-stufe-saison', text: ` ${saison}` }) : null),
+        wt ? h('span', { class: 'rb-stufe-wert' }, h('span', { class: 'rb-stufe-zahl', text: wt.zahl }),
+          wt.einheit ? h('span', { class: 'rb-stufe-einheit', text: `${NB}${wt.einheit}` }) : null) : null),
+      h('span', { class: `rb-stufe${st ? '' : ' rb-stufe--keine'}`, 'aria-hidden': 'true' },
+        grosseMarke(st, vorl), stufenWortEl(st, vorl)),
+      h('span', { class: 'rb-sr', text: satz })),
+  };
+}
+
+/** Stufen des Jahres (8.4): Zeilen erscheinen nacheinander, danach ein Lichtschweif über die höchste Stufe. */
+function folieStufen(ctx, meta) {
+  const { d, jahr } = ctx;
+  const liste = stufenListe(d);
+  const beste = hoechsteStufe(liste);
+  const zeilen = liste.map((k, i) => stufenZeile(k, i, k === beste));
+  const notizen = [d.stufen_hinweis, d.stufen_schaetzung].filter((t) => typeof t === 'string' && t.trim()).map((t) => t.trim());
+  const inhalt = h('div', { class: 'rb-inhalt' },
+    h('h2', { ...ein(0, 'rb-ueber'), text: `Ihre Stufen ${jahr}` }),
+    h('ul', { class: 'rb-stufen', style: `--n:${zeilen.length}` }, ...zeilen.map((z) => z.el)),
+    notizen.length ? h('div', { class: 'rb-stufen-fuss', style: `--z:${zeilen.length}` },
+      ...notizen.map((t) => h('p', { class: 'rb-stufen-notiz', text: t }))) : null);
+  const el = folie('stufen', meta, inhalt);
+  return {
+    el,
+    ansage: `Ihre Stufen ${jahr}. ${zeilen.map((z) => z.satz).join(' ')} ${notizen.join(' ')}`.trim(),
+    start() { verdichte(inhalt, STUFEN_VERZICHT); },
+    anpassen() { verdichte(inhalt, STUFEN_VERZICHT); },
+  };
+}
+
+/** „Top 20 %“ → { vor: 'Top', zahl: '20', einheit: '%' }; „2,7 GWh“ → { vor: '', zahl: '2,7', einheit: 'GWh' }. */
+function grossTeile(text) {
+  const t = String(text || '').trim();
+  const m = /^(\D*?)[\s\u00a0\u202f]*(\d(?:[\d.,\s\u00a0\u202f]*\d)?)[\s\u00a0\u202f]*(\D*)$/.exec(t);
+  return m ? { vor: m[1].trim(), zahl: m[2], einheit: m[3].trim() } : { vor: '', zahl: t, einheit: '' };
+}
+
+/** Skala der Anlagen von schwach (links) bis stark (rechts): feine Spur mit Teilstrichen je 10 %, das Band
+    „Top p %“ leuchtet am rechten Ende. Zeigt nur das Band, nie einen Rang. */
+function perzentilSkala(p) {
+  return h('div', { ...ein(2, 'rb-skala'), 'aria-hidden': 'true', style: `--p:${p}` },
+    h('span', { class: 'rb-skala-spur' }),
+    ...Array.from({ length: 11 }, (_, i) => h('span', { class: 'rb-skala-strich', style: `--x:${i * 10}` })),
+    h('span', { class: 'rb-skala-band' }));
+}
+
+/** Vergleich (8.4): das Band als große Aussage mit Skala, sonst die gemeinsame Leistung aller Anlagen. */
+function folieVergleich(ctx, meta) {
+  const v = vergleichDaten(ctx.d);
+  const band = v.art === 'band';
+  const t = grossTeile(v.gross);
+  const pm = band ? /^Top[\s\u00a0\u202f]+(\d{1,2})[\s\u00a0\u202f]*%$/.exec(v.gross.trim()) : null;
+  const p = pm ? Number(pm[1]) : 0;
+  const ueber = band ? 'Anonymer Vergleich' : 'Alle FIX-PV-Anlagen';
+  // sichtbar in Teilen gesetzt („Top“ leiser, Einheit klein), für Bildschirmleser als ein Ausdruck
+  const held = h('p', ein(1, 'rb-held rb-held--leicht'),
+    h('span', { class: 'rb-sr', text: v.gross.trim() }),
+    t.vor ? h('span', { class: 'rb-held-vor', 'aria-hidden': 'true', text: t.vor }) : null,
+    h('span', { class: 'rb-held-zahl', 'aria-hidden': 'true', text: t.zahl }),
+    t.einheit ? h('span', { class: 'rb-einheit', 'aria-hidden': 'true', text: t.einheit }) : null);
+  const klein = typeof v.klein === 'string' ? v.klein.trim() : '';
+  const el = folie('vergleich', meta,
+    h('div', { class: `rb-inhalt rb-vergleich-inhalt rb-vergleich--${v.art}` },
+      h('h2', { ...ein(0, 'rb-ueber'), text: ueber }),
+      held,
+      p > 0 && p < 100 ? perzentilSkala(p) : null,
+      h('p', { ...ein(3, 'rb-unter'), text: v.zeile.trim() }),
+      klein ? h('p', { ...ein(4, 'rb-vergleich-klein'), text: klein }) : null));
+  return {
+    el,
+    ansage: `${ueber}: ${v.gross.trim()}. ${v.zeile.trim()}.${klein ? ` ${klein}.` : ''}`.replace(/\.\./g, '.'),
+    start() { passeEin(held); },
+    anpassen() { passeEin(held); },
+  };
+}
+
 function folieDanke(ctx, meta) {
   const { k, jahr, kontakt, story } = ctx;
   const ca = (text) => [h('span', { class: 'rb-ca-klein', text: 'ca.' }), `${NB}${text}`];
@@ -1027,12 +1301,12 @@ function folieDanke(ctx, meta) {
   const status = h('p', { class: 'rb-teilen-status', role: 'status' });
   const teilen = h('button', { type: 'button', class: 'rb-knopf rb-knopf--primaer' }, ikon('teilen'), h('span', { text: 'Bild teilen' }));
   teilen.addEventListener('click', () => story.teilen(teilen, status));
+  const schalter = k.stufeImBild ? stufenSchalter(k.stufeImBild, story) : null;
   const web = webKurz(kontakt);
   // Schlussbild wie ein Siegel: das Sonnenjahr vom Anfang, in der Mitte das Zeichen von FIX PV
   const siegel = ringPlatz([h('img', { ...ein(2, 'rb-siegel-logo'), src: LOGO_HELL_URL, alt: '', width: 600, height: 172 })]);
   siegel.classList.add('rb-ring-platz--siegel');
-  const el = folie('danke', meta,
-    h('div', { class: 'rb-inhalt' },
+  const inhalt = h('div', { class: 'rb-inhalt' },
       h('p', { ...ein(0, 'rb-ueber'), text: `Ihr Solarjahr ${jahr}` }),
       siegel,
       h('h2', { ...ein(1, 'rb-danke-titel'), text: 'Danke für Ihr Vertrauen.' }),
@@ -1041,17 +1315,70 @@ function folieDanke(ctx, meta) {
         h('span', { class: 'rb-sr', text: ' Ihr Team von FIX PV.' })),
       h('ul', { ...ein(3, 'rb-kacheln'), 'aria-label': `Ihr Jahr ${jahr} in Zahlen` },
         ...kacheln.map(([name, wert]) => h('li', { class: 'rb-kachel' },
-          h('span', { class: 'rb-kachel-name', text: name }), h('span', { class: 'rb-kachel-wert' }, ...wert))))),
+          h('span', { class: 'rb-kachel-name', text: name }), h('span', { class: 'rb-kachel-wert' }, ...wert)))));
+  const el = folie(schalter ? 'danke rb-folie--mit-schalter' : 'danke', meta,
+    inhalt,
     h('div', ein(5, 'rb-aktionen'),
+      schalter,
       teilen,
       h('button', { type: 'button', class: 'rb-knopf rb-knopf--zweit', onclick: () => story.vonVorn() }, ikon('nochmal'), h('span', { text: 'Nochmals ansehen' })),
       status));
   const zahlen = kacheln.map(([n, w]) => `${n} ${w.map((x) => (typeof x === 'string' ? x : x.textContent)).join('')}`).join(', ');
+  // Platz unten nach der echten Höhe der Knopfgruppe: Schalter und Knöpfe brechen bei großer Schrift um
+  // (die Rechnung in rueckblick.css bleibt der Startwert). Die Knöpfe brauchen Platz: notfalls ohne Kacheln;
+  // reicht es dann noch nicht (320 × 568 bei 200 %), stehen Titel und Vorschau des Schalters je einzeilig.
+  const platzUnten = () => {
+    const hoehe = el.querySelector('.rb-aktionen')?.offsetHeight || 0;
+    if (hoehe > 0) el.style.setProperty('--rb-aktionen-h', `${hoehe}px`);
+  };
+  const zuEng = () => {
+    const sichtbar = [...inhalt.children].filter((x) => x.offsetHeight > 0);
+    const letztes = sichtbar[sichtbar.length - 1];
+    const unten = inhalt.clientHeight - parseFloat(getComputedStyle(inhalt).paddingBottom);
+    return !!letztes && letztes.offsetTop + letztes.offsetHeight > unten + 1;
+  };
+  const passeUnten = () => {
+    el.classList.remove('rb-schalter-knapp');
+    platzUnten();
+    verdichte(inhalt, DANKE_VERZICHT);
+    if (!schalter || !zuEng()) return;
+    el.classList.add('rb-schalter-knapp');
+    platzUnten();
+    verdichte(inhalt, DANKE_VERZICHT);
+  };
   return {
     el,
     ansage: `Danke für Ihr Vertrauen. Ihr Solarjahr ${jahr} in Zahlen: ${zahlen}. Mit „Bild teilen“ können Sie Ihr Solarjahr als Bild teilen.`,
-    start() { story.bereiteTeilbildVor().catch(() => {}); },
+    start() {
+      passeUnten();
+      story.bereiteTeilbildVor().catch(() => {});
+    },
+    anpassen() { passeUnten(); },
   };
+}
+
+let schalterNr = 0;
+/** Schalter „Stufe im Bild zeigen“ (8.4): Standard aus, wird nicht gemerkt; darunter, welche Zeile ins Bild käme. */
+function stufenSchalter(zeile, story) {
+  schalterNr += 1;
+  const titelId = `rb-schalter-titel-${schalterNr}`;
+  const vorschauId = `rb-schalter-vorschau-${schalterNr}`;
+  const vorschau = bildZeileTeile(zeile).join('');
+  const knopf = h('button', {
+    type: 'button', role: 'switch', class: 'rb-schalter', 'aria-checked': story.mitStufe ? 'true' : 'false',
+    'aria-labelledby': titelId, 'aria-describedby': vorschauId,
+  },
+  h('span', { class: 'rb-schalter-text' },
+    h('span', { id: titelId, class: 'rb-schalter-titel', text: 'Stufe im Bild zeigen' }),
+    h('span', { id: vorschauId, class: 'rb-schalter-vorschau', text: vorschau })),
+  h('span', { class: 'rb-schalter-spur', 'aria-hidden': 'true' }, h('span', { class: 'rb-schalter-knopf' })));
+  knopf.addEventListener('click', () => {
+    story.mitStufe = !story.mitStufe;
+    knopf.setAttribute('aria-checked', story.mitStufe ? 'true' : 'false');
+    story.teilbild = null;                        // neu zeichnen, mit bzw. ohne Zeile
+    story.bereiteTeilbildVor().catch(() => {});
+  });
+  return knopf;
 }
 
 function folienFuer(ctx) {
@@ -1063,6 +1390,10 @@ function folienFuer(ctx) {
   if (k.hatVerbrauch) liste.push({ id: 'autarkie', baue: folieAutarkie, dauer: 6500 });
   if (k.vorteil) liste.push({ id: 'vorteil', baue: folieVorteil, dauer: 7000 });
   if (k.co2) liste.push({ id: 'co2', baue: folieCo2, dauer: 6500 });
+  // Gemeinschaft (VERTRAG-GEMEINSCHAFT.md 8.4): jede Folie nur mit Daten
+  if (geaDaten(d)) liste.push({ id: 'gea', baue: folieGea, dauer: 8000 });
+  if (stufenListe(d).length) liste.push({ id: 'stufen', baue: folieStufen, dauer: 8000 });
+  if (vergleichDaten(d)) liste.push({ id: 'vergleich', baue: folieVergleich, dauer: 6000 });
   liste.push({ id: 'danke', ring: true, baue: folieDanke });
   return liste;
 }
@@ -1084,6 +1415,7 @@ class Story {
     this.abbau = [];
     this.klickSperre = 0;
     this.aufgebaut = false;
+    this.mitStufe = false;                  // Stufe im Teilbild: Standard aus, wird nicht gemerkt
     this.steuerung = { schliessen: () => this.schliessen() };
   }
 
@@ -1464,9 +1796,10 @@ class Story {
 
   bereiteTeilbildVor() {
     if (!this.teilbild) {
-      this.teilbild = zeichneTeilbild(this.ctx)
+      const auftrag = zeichneTeilbild(this.ctx, this.mitStufe)
         .then((leinwand) => new Promise((fertig, fehler) => leinwand.toBlob((b) => (b ? fertig(b) : fehler(new Error('toBlob leer'))), 'image/png')))
-        .catch((fehler) => { this.teilbild = null; throw fehler; });
+        .catch((fehler) => { if (this.teilbild === auftrag) this.teilbild = null; throw fehler; });
+      this.teilbild = auftrag;
     }
     return this.teilbild;
   }
@@ -1578,8 +1911,67 @@ function lichtfeld(g, x, y, r, farbe, staerke) {
   g.fillRect(x - r, y - r, r * 2, r * 2);
 }
 
-async function zeichneTeilbild(ctx) {
+/** Stufenmarke im Teilbild (8.2, Maße wie `gross` × 5/3): erreichte Segmente im Stufenton, übrige in --rand. */
+function zeichneMarke(g, x, y, stufe, vorlaeufig) {
+  const n = stufenNummer(stufe);
+  const lang = 20;
+  const dick = 5;
+  const luecke = 8;
+  const breite = 5 * lang + 4 * luecke;
+  const ton = vorlaeufig ? '#5E6A65' : STUFEN_TON[stufe];      // vorläufig: --rand-stark
+  g.save();
+  g.lineCap = 'round';
+  g.lineWidth = dick;
+  for (let i = 0; i < 5; i += 1) {
+    const x0 = x + i * (lang + luecke);
+    g.strokeStyle = i < n ? ton : '#1E2623';                   // --rand (dunkel)
+    g.beginPath(); g.moveTo(x0 + dick / 2, y); g.lineTo(x0 + lang - dick / 2, y); g.stroke();
+  }
+  if (n === 5) {                                               // Diamant: Haarlinie unter der ganzen Marke
+    g.lineWidth = 2;
+    g.lineCap = 'butt';
+    g.strokeStyle = ton;
+    g.beginPath(); g.moveTo(x, y + dick / 2 + 6); g.lineTo(x + breite, y + dick / 2 + 6); g.stroke();
+  }
+  g.restore();
+  return breite;
+}
+
+/** Text der Stufen-Zeile, in Stufenwort und Rest geteilt (Schalter und Teilbild sagen dasselbe). */
+function bildZeileTeile(z) {
+  return [STUFEN_NAMEN[z.stufe], ` in ${z.kategorie}${z.vorlaeufig ? ', vorläufig' : ''}${z.band ? ` · ${z.band}` : ''}`];
+}
+
+function zeichneStufenZeile(g, z, mitte, y, breite) {
+  const [wort, rest] = bildZeileTeile(z);
+  const markeB = 5 * 20 + 4 * 8;
+  const luft = 24;
+  let groesse = 32;
+  const messen = () => {
+    schrift(g, 600, groesse);
+    const a = g.measureText(wort).width;
+    schrift(g, 400, groesse);
+    return a + g.measureText(rest).width;
+  };
+  while (markeB + luft + messen() > breite && groesse > 20) groesse -= 1;
+  const wText = messen();
+  const x0 = mitte - (markeB + luft + wText) / 2;
+  zeichneMarke(g, x0, y - Math.round(groesse * 0.36), z.stufe, z.vorlaeufig);
+  g.textAlign = 'left';
+  g.textBaseline = 'alphabetic';
+  schrift(g, 600, groesse);
+  g.fillStyle = z.vorlaeufig ? F.text2 : STUFEN_TON[z.stufe];
+  g.fillText(wort, x0 + markeB + luft, y);
+  const wWort = g.measureText(wort).width;
+  schrift(g, 400, groesse);
+  g.fillStyle = F.text;
+  g.fillText(rest, x0 + markeB + luft + wWort, y);
+}
+
+// Parameter ohne geschweifte Klammern: Die Sicherheitstests lesen den Rumpf ab der ersten „{“.
+async function zeichneTeilbild(ctx, mitStufe = false) {
   const { k, jahr, kontakt } = ctx;
+  const stufe = mitStufe ? k.stufeImBild : null;   // Zeile „{Stufe} in {Kategorie}“ nur auf Wunsch (8.4)
   const B = 1080;
   const H = 1350;
   const RAND = 84;
@@ -1595,8 +1987,10 @@ async function zeichneTeilbild(ctx) {
   // Bühne: fast schwarz, ein grünes Lichtfeld hinter dem Sonnenjahr, ein kühles oben
   g.fillStyle = F.buehne;
   g.fillRect(0, 0, B, H);
-  const ringY = 540;
-  const D = 740;
+  // Mit der Stufen-Zeile rückt das Sonnenjahr etwas nach oben und wird kleiner (Platz über den Kennzahlen)
+  const ringY = stufe ? 514 : 540;
+  const D = stufe ? 696 : 740;
+  const m = D / 740;
   lichtfeld(g, mitte, ringY, 560, '87, 179, 62', 0.15);
   lichtfeld(g, B * 0.16, -60, 620, '238, 243, 240', 0.045);
 
@@ -1629,14 +2023,17 @@ async function zeichneTeilbild(ctx) {
     g.drawImage(ebene, mitte - D / 2, ringY - D / 2);
     schrift(g, 600, 17);
     g.fillStyle = F.text3;
-    sperrText(g, k.sj.art === 'tage' ? 'EIN LICHTSTRAHL JE TAG' : 'EIN BOGEN JE MONAT', mitte, ringY - 92, 17 * 0.16, 'center');
+    sperrText(g, k.sj.art === 'tage' ? 'EIN LICHTSTRAHL JE TAG' : 'EIN BOGEN JE MONAT', mitte, ringY - Math.round(92 * m), 17 * 0.16, 'center');
   }
   // Mitte: Jahresertrag
-  textZeile(g, k.pvText, mitte, ringY + 38, { gewicht: 250, groesse: 124, ausrichtung: 'center', breite: D * 0.5 });
-  schrift(g, 400, 28);
+  textZeile(g, k.pvText, mitte, ringY + Math.round(38 * m), { gewicht: 250, groesse: Math.round(124 * m), ausrichtung: 'center', breite: D * 0.5 });
+  schrift(g, 400, Math.round(28 * m));
   g.fillStyle = F.text2;
   g.textAlign = 'center';
-  g.fillText('kWh Sonnenstrom', mitte, ringY + 94);
+  g.fillText('kWh Sonnenstrom', mitte, ringY + Math.round(94 * m));
+
+  // Stufe (nur mit Schalter): Marke und „Gold in Unabhängigkeit · Top 20 %“, mittig über den Kennzahlen
+  if (stufe) zeichneStufenZeile(g, stufe, mitte, 931, B - 2 * RAND);
 
   // Kennzahlen: drei Spalten mit Haarlinien
   const zahlen = [
@@ -1672,7 +2069,7 @@ async function zeichneTeilbild(ctx) {
 
   // Fußnote mit Annahmen (ehrlich, auch im geteilten Bild)
   const a = k.annahmen;
-  const hinweis = ohneBeispielZusatz(mitCo2Zeichen(a.hinweis));
+  const hinweis = ohneHausSatz(ohneBeispielZusatz(mitCo2Zeichen(a.hinweis)));
   const notiz = [`${k.zeitraum}.`, /geschätzt/i.test(hinweis) ? '' : 'Werte mit „ca.“ sind geschätzt.', hinweis,
     k.co2 && istZahl(a.co2_kg_kwh) && !/CO₂/.test(hinweis) ? `CO₂: ${co2Faktor(a.co2_kg_kwh)} je kWh${a.co2_quelle ? ` (${a.co2_quelle})` : ''}.` : '',
     !k.co2 ? `E-Auto: ${AUTO_KWH_JE_100KM} kWh je 100 km.` : ''].filter(Boolean).join(' ');

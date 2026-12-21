@@ -14,6 +14,9 @@ Anlage        <- stations [H26 5.1.1.1]: plantCode -> id, plantName -> name, pla
                  Geräteliste, ihre Werte liefert die API aber nicht [H26 8.10] (laut Huawei Austria
                  derzeit nicht unterstützt). Die App zeigte sonst eine Wallbox mit 0 kW; ihre Ladung
                  steckt in haus_kw.
+                 hat_ladestation: 45577 oder 45578 in der Geräteliste [H26 8.10] (zeigt den Tab Wallbox),
+                 hat_smartassistant: 23070 in der Geräteliste (VERTRAG-GEMEINSCHAFT.md 4.1); beide None,
+                 solange die Geräteliste der Anlage unbekannt ist.
                  latitude/longitude -> breitengrad/laengengrad, auf zwei Nachkommastellen gerundet
                  (Ortsebene, rund 1 km; mehr braucht die App für den Sonnenstand nicht). null, leer
                  ("" laut [IO]), ungültig, nur eines der beiden oder 0/0 (ANNAHME: nicht gepflegt)
@@ -44,7 +47,8 @@ Tagesverlauf  <- Verlauf (device/history [H26 5.1.2.3]): 5-Minuten-Werte derselb
 Monatsverlauf <- getKpiStationDay [H26 5.1.4.2], ein Aufruf liefert alle Tage des Monats (kWh):
                  PVYield (fehlt er: inverterYield bzw. inverter_power + Laden − Entladen, ANNAHME),
                  ongrid_power (Einspeisung), buyPower (Bezug), use_power (Verbrauch), chargeCap,
-                 dischargeCap. ANNAHME: alle Anlagen in ZEITZONE (einen Sammelabruf rechnet Huawei in
+                 dischargeCap (auch als speicher_laden_kwh/speicher_entladen_kwh; Wallbox-Werte gibt es
+                 nicht, also None). ANNAHME: alle Anlagen in ZEITZONE (einen Sammelabruf rechnet Huawei in
                  der Zeitzone einer seiner Anlagen).
 Meldung       <- getAlarmList [H26 5.1.3.1]: nur aktive Alarme, Sprache de_DE. lev 1 und 2 -> stoerung,
                  3 -> warnung, 4 (Huawei "warning", die leichteste Stufe) -> info.
@@ -120,6 +124,7 @@ TYP_SPEICHER = 39
 TYP_ZAEHLER = 47
 TYP_EMMA = 23070            # SmartAssistant (EMMA)
 TYP_PV_SPEICHER = 23093     # PV&ESS: Wechselrichter und Speicher in einem Gerät
+LADESTATION_TYPEN = (45577, 45578)   # Gemeinschaft (B1): Ladestationen [H26 8.10], nur für hat_ladestation
 WECHSELRICHTER_TYPEN = (TYP_WECHSELRICHTER, TYP_STRANG_WECHSELRICHTER, TYP_PV_SPEICHER)
 SPEICHER_TYPEN = (TYP_SPEICHER, TYP_PV_SPEICHER)
 NETZ_TYPEN = (TYP_ZAEHLER, TYP_NETZZAEHLER, TYP_EMMA)   # Reihenfolge = Vorrang
@@ -285,7 +290,9 @@ def _bilanz_aus_kpi(datum: date, werte: dict) -> Tagesbilanz | None:
         bezug = max(verbrauch - pv + einspeisung + speicher_netto, 0.0)
     if verbrauch is None or bezug is None:
         return None
-    return bilanz_berechnen(datum, pv, verbrauch, bezug, einspeisung)
+    # Gemeinschaft (B1): Speicherwerte für Direktnutzung und Stufen (VERTRAG-GEMEINSCHAFT.md 4.1)
+    return bilanz_berechnen(datum, pv, verbrauch, bezug, einspeisung,
+                            speicher_laden=laden, speicher_entladen=entladen)
 
 
 def _bilanz_aus_punkten(datum: date, punkte: list[Zeitpunkt]) -> Tagesbilanz:
@@ -474,6 +481,9 @@ class HuaweiDatenquelle:
         for station in stationen:
             code = str(station["plantCode"])
             breite, laenge = _koordinaten(station)
+            # Gemeinschaft (B1): Geräte laut Geräteliste, None solange sie unbekannt ist
+            geraete = self._geraete.get(code)
+            typen = set(_gruppen(geraete.wert)) if geraete is not None else None
             anlagen.append(Anlage(
                 id=code,
                 name=str(station.get("plantName") or code),
@@ -484,6 +494,8 @@ class HuaweiDatenquelle:
                 inbetriebnahme=_datum(station.get("gridConnectionDate")) or self._jetzt().date(),
                 breitengrad=breite,
                 laengengrad=laenge,
+                hat_smartassistant=None if typen is None else TYP_EMMA in typen,
+                hat_ladestation=None if typen is None else any(t in typen for t in LADESTATION_TYPEN),
             ))
         return anlagen
 

@@ -2,9 +2,11 @@
 """Baut die klickbare Demo der Energie-App: eine statische Seite, die ohne Server läuft.
 
 Die Demo zeigt die echte App (Dateien aus static/) mit den Antworten des Demo-Servers
-(DATENQUELLE=demo, Anlagen demo-1 und demo-2, Zugang demo/demo). Dieses Skript nimmt die
+(DATENQUELLE=demo, Anlagen demo-1 bis demo-3, Zugang demo/demo). Dieses Skript nimmt die
 Antworten über die echte API auf (TestClient, gleiche Wege wie im Betrieb) und legt sie neben
 die App. demo/demo-api.js beantwortet dann die Abrufe der App (/api/…) aus diesen Aufnahmen.
+Ändern (Einstellungen, Einladungen, Freunde entfernen, Wallbox) spielt demo-api.js im Browser
+nach, ab jedem Laden neu; die Datenbank der Aufnahme liegt in einem temporären Ordner.
 
 Zeit: Die Uhr der Seite beginnt beim Öffnen an einem festen Zeitpunkt (Szenario „Mittag“ oder
 „Abend“ am gewählten Tag) und läuft von dort weiter. Aufgenommen wird FENSTER_MINUTEN lang
@@ -23,12 +25,14 @@ Zum Ansehen genügt jeder Dateiserver, z. B. `python -m http.server -d /tmp/fixp
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
 import os
 import re
 import secrets
 import shutil
 import sys
+import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -42,14 +46,21 @@ sys.path.insert(0, str(APP))
 _EINSTELLUNGEN = ("DATENQUELLE", "HUAWEI_BASIS_URL", "HUAWEI_BENUTZER", "HUAWEI_PASSWORT", "ENERGIE_SECRET",
                   "COOKIE_SECURE", "SITZUNG_TAGE", "ENERGIE_KUNDEN", "ZEITZONE",
                   "BEZUGSPREIS_EUR_KWH", "EINSPEISEVERGUETUNG_EUR_KWH", "CO2_KG_KWH", "CO2_QUELLE",
-                  "NACHBARSTROM_URL", "VERLAUF_MONATE_JE_TAG")
+                  "NACHBARSTROM_URL", "VERLAUF_MONATE_JE_TAG",
+                  # Gemeinschaft (B2): Namen aus VERTRAG-GEMEINSCHAFT.md Abschnitt 2
+                  "DATEN_ORDNER", "VERGLEICH_STANDARD", "GEA_QUELLE", "GEA_ZUORDNUNG", "GEA_ORDNER", "GEA_URL",
+                  "GEA_TOKEN", "SMARTASSISTANT_FOERDERUNG_TEXT", "SMARTASSISTANT_FOERDERUNG_QUELLE",
+                  "SMARTASSISTANT_FOERDERUNG_BIS", "KONTINGENT_BASIS_TAG", "KONTINGENT_STEUERUNG_TAG",
+                  "KONTINGENT_BASIS_RESERVE", "KONTINGENT_STEUERUNG_RESERVE", "TOKEN_SCHLUESSEL",
+                  "HUAWEI_OAUTH_CLIENT_ID", "HUAWEI_OAUTH_CLIENT_SECRET", "HUAWEI_OAUTH_AUTORISIERUNG_URL",
+                  "HUAWEI_OAUTH_TOKEN_URL", "HUAWEI_OAUTH_RUECKRUF_URL")
 for _name in list(os.environ):
     if _name in _EINSTELLUNGEN or _name.startswith("KONTAKT_"):
         del os.environ[_name]
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from energie import config  # noqa: E402
+from energie import config, datenbank  # noqa: E402
 from energie.cache import DatenquelleMitCache, Zwischenspeicher  # noqa: E402
 from energie.demo import DemoDatenquelle  # noqa: E402
 from energie.main import erstelle_app  # noqa: E402
@@ -60,6 +71,9 @@ SZENARIEN = {"mittag": (13, 30), "abend": (19, 30)}
 FENSTER_MINUTEN = 180
 # Was die App zu einer Anlage laufend abfragt (der Tag und der Monat sind die von heute)
 LAUFEND = ("live", "tag", "monat", "einblicke", "meldungen", "jahr")
+# Gemeinschaft (B2): feste Antworten ohne Anlage; dazu je Anlage mit Ladestation die Zeitleiste <id>/wallbox
+FEST = ("/api/ich", "/api/anlagen", "/api/kontakt", "/api/gesundheit", "/api/einstellungen", "/api/freunde",
+        "/api/huawei/verbindung")
 # Spalten eines Tagesverlaufs in der Reihenfolge des Servers (modelle.Zeitpunkt)
 PUNKT_FELDER = ("pv_kw", "haus_kw", "netz_bezug_kw", "netz_einspeisung_kw", "speicher_soc", "wallbox_kw")
 # Bilder, die app.html, die Story und index.html brauchen (die übrigen gehören zum Manifest)
@@ -90,6 +104,13 @@ def einstellen() -> None:
     config.KUNDEN_JSON = ""
     config.COOKIE_SECURE = True
     config.ENERGIE_SECRET = secrets.token_urlsafe(48)   # nur für diese Aufnahme
+    # Gemeinschaft (B2): Datenbank der Aufnahme (Demo-Freunde, Kontingent) in einem temporären Ordner, nie
+    # ./daten im Repo; am Ende geschlossen und gelöscht (atexit: zuletzt angemeldet, zuerst ausgeführt)
+    ordner = Path(tempfile.mkdtemp(prefix="fixpv-demo-daten-"))
+    config.DATEN_ORDNER = ordner / "daten"
+    datenbank.zuruecksetzen()
+    atexit.register(shutil.rmtree, ordner, ignore_errors=True)
+    atexit.register(datenbank.zuruecksetzen)
 
 
 def server(uhr: Uhr, quelle: DemoDatenquelle) -> TestClient:
@@ -294,9 +315,68 @@ def nimm_festes_auf(heute: date) -> dict:
         "jahrZukunft": hole(client, f"/api/anlagen/demo-1/jahr?jahr={heute.year + 1}", 422)["detail"],
         "jahrFrueh": hole(client, "/api/anlagen/demo-1/jahr?jahr=2001", 422)["detail"],
     }
+    texte |= gemeinschaft_texte(client)
     abmelden = client.post("/api/logout").json()
     hole(client, "/api/ich", 401)   # nach dem Abmelden wieder abgemeldet
     return {"login": login, "logout": abmelden, "texte": texte}
+
+
+def gemeinschaft_texte(client: TestClient) -> dict:
+    """Gemeinschaft (B2): Fehlertexte für Einstellungen, Freunde, Wallbox und FusionSolar (VERTRAG-GEMEINSCHAFT
+    7.7), gemessen am Server. Die Einladungen dafür werden wieder gelöscht, Wallbox-Versuche zählen nicht."""
+    def detail(methode: str, ziel: str, status: int, koerper=None) -> str:
+        antwort = client.request(methode, ziel, json=koerper)
+        if antwort.status_code != status:
+            raise Fehler(f"{methode} {ziel}: erwartet {status}, bekommen {antwort.status_code} {antwort.text[:300]}")
+        return antwort.json()["detail"]
+
+    einstellungen = hole(client, "/api/einstellungen")
+    texte = {
+        "anzeigename": detail("PUT", "/api/einstellungen", 422, einstellungen | {"anzeigename": "x"}),
+        "fremdeAnlage": detail("PUT", "/api/einstellungen", 422, einstellungen | {"freunde_anlagen": ["gibt-es-nicht"]}),
+        "einladungUngueltig": detail("POST", "/api/freunde/einladung/pruefen", 404, {"code": "A" * 24}),
+        "einladungWeg": detail("DELETE", "/api/freunde/einladungen/000000000000", 404),
+        "freundschaftWeg": detail("DELETE", "/api/freunde/gibt-es-nicht", 404),
+    }
+    neu = [client.post("/api/freunde/einladungen") for _ in range(10)]
+    if any(antwort.status_code != 201 for antwort in neu):
+        raise Fehler(f"Einladungen: {[antwort.status_code for antwort in neu]}")
+    texte["einladungenVoll"] = detail("POST", "/api/freunde/einladungen", 409)
+    texte["eigeneEinladung"] = detail("POST", "/api/freunde/einladung/pruefen", 422, {"code": neu[0].json()["code"]})
+    for antwort in neu:
+        if client.delete(f"/api/freunde/einladungen/{antwort.json()['id']}").status_code != 204:
+            raise Fehler("Einladung ließ sich nicht löschen")
+    if hole(client, "/api/freunde")["einladungen"] or hole(client, "/api/einstellungen") != einstellungen:
+        raise Fehler("Messen der Fehlertexte hat Spuren hinterlassen")
+
+    anlagen = hole(client, "/api/anlagen")
+    mit = next(a["id"] for a in anlagen if a.get("hat_ladestation"))
+    ohne = next(a["id"] for a in anlagen if not a.get("hat_ladestation"))
+    nenn = hole(client, f"/api/anlagen/{mit}/wallbox")["nennleistung_kw"]
+    ziel = f"/api/anlagen/{mit}/wallbox/einstellungen"
+    texte |= {
+        "keineWallbox": detail("GET", f"/api/anlagen/{ohne}/wallbox", 404),
+        "wallboxLademodus": detail("PUT", ziel, 422, {"modus": "turbo", "max_leistung_kw": nenn}),
+        "wallboxHoechstleistung": detail("PUT", ziel, 422, {"modus": "sofort", "max_leistung_kw": 0}),
+        "wallboxMindestleistung": detail("PUT", ziel, 422, {"modus": "sonne_netz", "max_leistung_kw": nenn,
+                                                             "min_leistung_kw": 0}),
+        "wallboxViertelstunde": detail("PUT", ziel, 422, {"modus": "zeitplan", "max_leistung_kw": nenn,
+                                                           "zeitplan_beginn": "22:10", "zeitplan_ende": "06:00"}),
+        "wallboxGleicheZeit": detail("PUT", ziel, 422, {"modus": "zeitplan", "max_leistung_kw": nenn,
+                                                         "zeitplan_beginn": "22:00", "zeitplan_ende": "22:00"}),
+        "wallboxZielenergie": detail("PUT", ziel, 422, {"modus": "sofort", "max_leistung_kw": nenn, "ziel_kwh": 0}),
+        "huaweiNichtEingerichtet": detail("POST", "/api/huawei/verbindung/start", 409),
+    }
+    # 429 ohne Verbrauch: einen Augenblick lang ist die Grenze gleich der Reserve (für die App bleibt nichts)
+    grenze = config.KONTINGENT_STEUERUNG_TAG
+    config.KONTINGENT_STEUERUNG_TAG = config.KONTINGENT_STEUERUNG_RESERVE
+    try:
+        texte["wallboxKeineAenderung"] = detail("PUT", ziel, 429, {"modus": "sonne", "max_leistung_kw": nenn})
+    finally:
+        config.KONTINGENT_STEUERUNG_TAG = grenze
+    if hole(client, f"/api/anlagen/{mit}/wallbox")["kontingent"]["verbraucht"] != 0:
+        raise Fehler("Messen der Wallbox-Texte hat das Kontingent verbraucht")
+    return texte
 
 
 def nimm_szenario_auf(heute: date, stunde: int, minute: int) -> dict:
@@ -311,13 +391,15 @@ def nimm_szenario_auf(heute: date, stunde: int, minute: int) -> dict:
     heute_voll: dict[str, dict] = {}
     with server(uhr, DemoDatenquelle()) as client:   # mit Lebenszyklus: Vorwärmen wie nach dem Start
         anmelden(client)
-        fest = {p: hole(client, p) for p in ("/api/ich", "/api/anlagen", "/api/kontakt", "/api/gesundheit")}
+        fest = {p: hole(client, p) for p in FEST}
         anlagen = [a["id"] for a in fest["/api/anlagen"]]
+        ladestationen = [a["id"] for a in fest["/api/anlagen"] if a.get("hat_ladestation")]
         for schritt in range(FENSTER_MINUTEN + 1):
             uhr.jetzt = start + timedelta(minutes=schritt)
             ms = int(uhr.jetzt.timestamp() * 1000)
             for aid in anlagen:
-                for art in LAUFEND:
+                arten = LAUFEND + (("wallbox",) if aid in ladestationen else ())
+                for art in arten:
                     antwort = hole(client, pfad(aid, art, heute))
                     leiste = leisten.setdefault(f"{aid}/{art}", [])
                     if not leiste or not gleich(leiste[-1][1], antwort):
@@ -333,7 +415,7 @@ def nimm_szenario_auf(heute: date, stunde: int, minute: int) -> dict:
             pruefe(original["punkte"], voll["punkte"][:n], f"{aid} heute ({n} Punkte)")
             eintrag[1] = {"§heute": n, "bilanz": original["bilanz"]}
             pruefe(original, tag_entpacken(heute_voll[aid], n) | {"bilanz": original["bilanz"]}, f"{aid} heute")
-        for art in ("monat", "einblicke", "meldungen", "jahr", "live"):
+        for art in ("monat", "einblicke", "meldungen", "jahr", "live") + (("wallbox",) if aid in ladestationen else ()):
             for eintrag in leisten[f"{aid}/{art}"]:
                 kompakt = verdichten(eintrag[1])
                 pruefe(eintrag[1], entpacken(kompakt), f"{aid} {art}")

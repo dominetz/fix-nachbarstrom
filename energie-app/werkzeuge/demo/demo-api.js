@@ -5,6 +5,8 @@
      läuft sie normal weiter, nach dem aufgenommenen Zeitfenster lädt die Seite neu,
    - beantwortet die Abrufe der App unter /api/ aus den Aufnahmen in demo/*.json
      (gleiche Antworten wie der Demo-Server, kurz verzögert wie über das Netz),
+   - spielt Ändern nach (Einstellungen, Einladungen, Freunde entfernen, Wallbox), im Arbeitsspeicher
+     und je Laden neu, mit den Prüfungen und Fehlertexten des Servers,
    - ersetzt, was in einer Vorschau nicht geht: Teilen und Herunterladen (zeigt das Teilbild an).
    Szenario und Anmeldung überdauern das Neuladen in window.name, ohne Speicher-APIs (die in einer
    Vorschau fehlen können). index.html schaltet das Szenario per postMessage. */
@@ -128,6 +130,172 @@
   function json(status, daten) {
     return new Response(JSON.stringify(daten), { status, headers: { 'content-type': 'application/json' } });
   }
+  const leer = () => new Response(null, { status: 204 });
+
+  // ------------------------------------------------------------------ Gemeinschaft (B2): Ändern im Browser
+  // Zustand `sim` im Arbeitsspeicher, je Laden neu, gefüllt aus den Aufnahmen. Prüfungen wie der Server
+  // (VERTRAG-GEMEINSCHAFT 6.2, 6.4), Fehlertexte aus den Aufnahmen (basis.texte, gemessen beim Bau).
+  const GRENZE_EINLADUNGEN = 10;
+  const EINLADUNG_S = 7 * 86400;
+  const MODI = ['sonne', 'sonne_netz', 'sofort', 'zeitplan'];
+  const UHRZEIT = /^([01]\d|2[0-3]):(00|15|30|45)(?::00)?$/;
+  const WALLBOX_FELDER = ['modus', 'min_leistung_kw', 'max_leistung_kw', 'zeitplan_beginn', 'zeitplan_ende', 'ziel_kwh'];
+  let simP = null;
+  function simulation() {
+    simP ??= basisP.then((basis) => ({
+      einstellungen: structuredClone(basis.fest['/api/einstellungen']),
+      standardName: basis.fest['/api/einstellungen'].anzeigename,
+      freunde: structuredClone(basis.fest['/api/freunde']),
+      codes: new Map(),     // Code → Einladungs-ID der eigenen offenen Einladungen (nie in einer Antwort außer bei POST)
+      wallbox: {},          // Anlagen-ID → Einstellungen seit dem Laden
+      befehle: 0,           // übernommene Wallbox-Änderungen seit dem Laden (zählen im Kontingent)
+    }));
+    return simP;
+  }
+  const zufall = (n) => crypto.getRandomValues(new Uint8Array(n));
+  const hex = (n) => Array.from(zufall(n), (b) => b.toString(16).padStart(2, '0')).join('');
+  /** 24 Zeichen base64url wie secrets.token_urlsafe(18) auf dem Server. */
+  const neuerCode = () => btoa(String.fromCharCode(...zufall(18))).replace(/\+/g, '-').replace(/\//g, '_');
+  function ausJson(text) {
+    try { return JSON.parse(text || 'null'); } catch { return undefined; }
+  }
+  const objekt = (d) => d !== null && typeof d === 'object' && !Array.isArray(d);
+  const ungueltig = () => json(422, { detail: [{ type: 'model_attributes_type', loc: ['body'], msg: 'Input should be a valid dictionary' }] });
+  /** Wie anzeigename_normalisieren() auf dem Server: NFC, Leerraum zu einem Leerzeichen, ohne Steuerzeichen. */
+  function normalisiert(text) {
+    return text.normalize('NFC').replace(/\s/gu, ' ').replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/gu, '')
+      .split(' ').filter(Boolean).join(' ');
+  }
+  function uhrzeit(x) {
+    const m = typeof x === 'string' ? UHRZEIT.exec(x.trim()) : null;
+    return m ? `${m[1]}:${m[2]}` : null;
+  }
+  const zehntel = (x) => (typeof x === 'number' && Number.isFinite(x) ? Math.round(x * 10) / 10 : null);
+
+  /** Status aus der Zeitleiste, Einstellungen und Kontingent aus `sim`. */
+  function wallboxStatus(id, aufnahme, s) {
+    const status = entpacken(aufnahme);
+    if (s.wallbox[id]) status.einstellungen = { ...s.wallbox[id] };
+    const k = status.kontingent;
+    if (k) {
+      k.verbraucht += s.befehle;
+      k.rest = Math.max(k.grenze - k.reserve - k.verbraucht, 0);
+    }
+    return status;
+  }
+
+  async function wallboxEinstellen(id, koerper, basis, t) {
+    if (!basis.fest['/api/anlagen'].some((a) => a.id === id)) return json(404, { detail: t.nichtGefunden });
+    const zeitleiste = (await szenarioP).leisten[`${id}/wallbox`];
+    if (!zeitleiste) return json(404, { detail: t.keineWallbox });
+    const s = await simulation();
+    const status = wallboxStatus(id, ausLeiste(zeitleiste), s);
+    const d = ausJson(koerper);
+    if (!objekt(d)) return ungueltig();
+    const fehler = (text) => json(422, { detail: text });
+    const { mindestleistung_kw: min, nennleistung_kw: nenn } = status;
+    if (!MODI.includes(d.modus)) return fehler(t.wallboxLademodus);
+    const hoechst = zehntel(d.max_leistung_kw);
+    if (hoechst === null || hoechst < min || hoechst > nenn) return fehler(t.wallboxHoechstleistung);
+    let mindest = null;
+    if (d.modus === 'sonne_netz') {
+      mindest = zehntel(d.min_leistung_kw);
+      if (mindest === null || mindest < min || mindest > hoechst) return fehler(t.wallboxMindestleistung);
+    }
+    let beginn = null;
+    let ende = null;
+    if (d.modus === 'zeitplan') {
+      beginn = uhrzeit(d.zeitplan_beginn);
+      ende = uhrzeit(d.zeitplan_ende);
+      if (beginn === null || ende === null) return fehler(t.wallboxViertelstunde);
+      if (beginn === ende) return fehler(t.wallboxGleicheZeit);
+    }
+    const ziel = d.ziel_kwh ?? null;
+    if (ziel !== null && !(Number.isInteger(ziel) && ziel >= 1 && ziel <= 100)) return fehler(t.wallboxZielenergie);
+    const neu = { modus: d.modus, min_leistung_kw: mindest, max_leistung_kw: hoechst, zeitplan_beginn: beginn,
+      zeitplan_ende: ende, ziel_kwh: ziel };
+    if (WALLBOX_FELDER.every((f) => neu[f] === (status.einstellungen?.[f] ?? null))) {
+      return json(200, { geaendert: false, status });   // gleich wie bisher: zählt nicht
+    }
+    if (status.kontingent && status.kontingent.rest <= 0) return json(429, { detail: t.wallboxKeineAenderung });
+    s.wallbox[id] = neu;
+    s.befehle += 1;    // ein Steuerbefehl je Übernehmen, egal wie viele Werte sich ändern
+    return json(200, { geaendert: true, status: wallboxStatus(id, ausLeiste(zeitleiste), s) });
+  }
+
+  async function gemeinschaft(methode, pfad, koerper, basis, t) {
+    const s = await simulation();
+    if (pfad === '/api/einstellungen') {
+      if (methode === 'GET') return json(200, s.einstellungen);
+      if (methode !== 'PUT') return json(405, { detail: 'Method Not Allowed' });
+      const d = ausJson(koerper);
+      if (!objekt(d) || typeof d.anzeigename !== 'string' || !Array.isArray(d.freunde_anlagen)
+        || ['vergleich', 'angebote', 'freunde_werte'].some((k) => typeof d[k] !== 'boolean')
+        || d.freunde_anlagen.some((a) => typeof a !== 'string')) return ungueltig();
+      const name = normalisiert(d.anzeigename);
+      const laenge = [...name].length;
+      if (name !== normalisiert(s.standardName) && (laenge < 2 || laenge > 40)) return json(422, { detail: t.anzeigename });
+      const eigene = basis.fest['/api/anlagen'].map((a) => a.id);
+      if (d.freunde_anlagen.some((a) => !eigene.includes(a))) return json(422, { detail: t.fremdeAnlage });
+      s.einstellungen = { anzeigename: name, vergleich: d.vergleich, angebote: d.angebote,
+        freunde_werte: d.freunde_werte, freunde_anlagen: [...new Set(d.freunde_anlagen)].sort() };
+      s.freunde.ich.anzeigename = name;
+      return json(200, s.einstellungen);
+    }
+    if (pfad === '/api/freunde') {
+      return methode === 'GET' ? json(200, s.freunde) : json(405, { detail: 'Method Not Allowed' });
+    }
+    if (pfad === '/api/freunde/einladungen') {
+      if (methode !== 'POST') return json(405, { detail: 'Method Not Allowed' });
+      if (s.freunde.einladungen.length >= GRENZE_EINLADUNGEN) return json(409, { detail: t.einladungenVoll });
+      const jetzt = Math.floor(DemoDatum.now() / 1000);
+      const einladung = { id: hex(6), erstellt: zeitWien(jetzt), ablauf: zeitWien(jetzt + EINLADUNG_S) };
+      const code = neuerCode();
+      s.freunde.einladungen.push(einladung);
+      s.codes.set(code, einladung.id);
+      return json(201, { ...einladung, code });
+    }
+    const einladung = /^\/api\/freunde\/einladungen\/([^/]+)$/.exec(pfad);
+    if (einladung) {
+      if (methode !== 'DELETE') return json(405, { detail: 'Method Not Allowed' });
+      const id = decodeURIComponent(einladung[1]);
+      const i = s.freunde.einladungen.findIndex((e) => e.id === id);
+      if (i < 0) return json(404, { detail: t.einladungWeg });
+      s.freunde.einladungen.splice(i, 1);
+      for (const [code, eid] of s.codes) if (eid === id) s.codes.delete(code);
+      return leer();
+    }
+    if (pfad === '/api/freunde/einladung/pruefen' || pfad === '/api/freunde/einladung/annehmen') {
+      if (methode !== 'POST') return json(405, { detail: 'Method Not Allowed' });
+      const d = ausJson(koerper);
+      if (!objekt(d) || typeof d.code !== 'string') return ungueltig();
+      // Die Demo kennt nur erfundene Freunde: fremde Codes gibt es hier nicht, eigene erkennt sie.
+      return s.codes.has(d.code) ? json(422, { detail: t.eigeneEinladung }) : json(404, { detail: t.einladungUngueltig });
+    }
+    const freund = /^\/api\/freunde\/([^/]+)$/.exec(pfad);
+    if (freund) {
+      if (methode !== 'DELETE') return json(405, { detail: 'Method Not Allowed' });
+      const kennung = decodeURIComponent(freund[1]);
+      const i = s.freunde.freunde.findIndex((f) => f.kennung === kennung);
+      if (i < 0) return json(404, { detail: t.freundschaftWeg });
+      s.freunde.freunde.splice(i, 1);
+      return leer();
+    }
+    if (pfad === '/api/huawei/verbindung') {
+      if (methode === 'GET') return json(200, basis.fest[pfad]);
+      return methode === 'DELETE' ? leer() : json(405, { detail: 'Method Not Allowed' });
+    }
+    if (pfad === '/api/huawei/verbindung/start') {
+      return methode === 'POST' ? json(409, { detail: t.huaweiNichtEingerichtet }) : json(405, { detail: 'Method Not Allowed' });
+    }
+    const wallbox = /^\/api\/anlagen\/([^/]+)\/wallbox\/einstellungen$/.exec(pfad);
+    if (wallbox) {
+      return methode === 'PUT' ? wallboxEinstellen(decodeURIComponent(wallbox[1]), koerper, basis, t)
+        : json(405, { detail: 'Method Not Allowed' });
+    }
+    return json(404, { detail: 'Not Found' });
+  }
+  const GEMEINSCHAFT = /^\/api\/(einstellungen$|freunde(\/|$)|huawei\/|anlagen\/[^/]+\/wallbox\/einstellungen$)/;
 
   async function beantworte(methode, pfad, such, koerper) {
     const basis = await basisP;
@@ -149,6 +317,9 @@
       merke();
       return json(200, basis.fest.logout);
     }
+    if (GEMEINSCHAFT.test(pfad)) {   // Gemeinschaft (B2)
+      return zustand.angemeldet ? gemeinschaft(methode, pfad, koerper, basis, t) : json(401, { detail: t.nichtAngemeldet });
+    }
     if (methode !== 'GET') return json(405, { detail: 'Method Not Allowed' });
     if (!zustand.angemeldet) {
       return (pfad === '/api/ich' || pfad.startsWith('/api/anlagen')) ? json(401, { detail: t.nichtAngemeldet })
@@ -156,7 +327,7 @@
     }
     if (pfad === '/api/ich' || pfad === '/api/anlagen') return json(200, basis.fest[pfad]);
 
-    const m = /^\/api\/anlagen\/([^/]+)\/(live|tag|monat|einblicke|meldungen|jahr)$/.exec(pfad);
+    const m = /^\/api\/anlagen\/([^/]+)\/(live|tag|monat|einblicke|meldungen|jahr|wallbox)$/.exec(pfad);
     if (!m) return json(404, { detail: 'Not Found' });
     const id = decodeURIComponent(m[1]);
     const art = m[2];
@@ -168,6 +339,11 @@
     const seit = anlage.inbetriebnahme;
 
     if (art === 'live' || art === 'einblicke' || art === 'meldungen') return json(200, leiste(art));
+    if (art === 'wallbox') {   // Gemeinschaft (B2): Zeitleiste nur für Anlagen mit Ladestation
+      const zeitleiste = sz.leisten[`${id}/wallbox`];
+      return zeitleiste ? json(200, wallboxStatus(id, ausLeiste(zeitleiste), await simulation()))
+        : json(404, { detail: t.keineWallbox });
+    }
 
     if (art === 'tag') {
       const datum = such.get('datum') || heute;

@@ -1,9 +1,19 @@
 /* FIX PV Energie-App – Einblicke (Modul „Einblicke-UI“)
-   Vorteil im Jahr, CO₂, Rekordtag, Serie, Meilensteine, Speicher-Potenzial und Tipps.
+   Vorteil im Jahr, CO₂, Rekordtag, Serie, Stufen, Freunde, GEA, Speicher-Potenzial, SmartAssistant,
+   Meilensteine und Tipps.
 
-   Schnittstelle (VERTRAG-WOW.md, VERTRAG-DESIGN.md):
-     zeichneEinblicke(container, einblicke, { anlage, kontakt })   ohne Tipps
+   Schnittstelle (VERTRAG-WOW.md, VERTRAG-DESIGN.md, VERTRAG-GEMEINSCHAFT.md 8.1):
+     zeichneEinblicke(container, einblicke, { anlage, kontakt, api, anlagen })   ohne Tipps
+       api      Abruf-Funktion der App (für Freunde, Einstellungen und das Neuladen nach dem Speichern)
+       anlagen  /api/anlagen des Kunden (Einstellung „Anlagen für Freunde“)
      zeichneTipps(container, tipps, { anlage, kontakt })           Tipps (z. B. einblicke.tipps)
+
+   Reihenfolge (VERTRAG-GEMEINSCHAFT.md 8.3): Vorteil · Feier · Kacheln · Stufen · Freunde · GEA ·
+   Speicher (mit `stufen_zeile`) · SmartAssistant · Meilensteine. Der einzige gefüllte grüne Knopf bleibt
+   „Beratung anfragen“ auf der Speicher-Karte; Stufen-Hebel, SmartAssistant und Freunde nutzen .knopf-zweit.
+   Stufen: eine Zeile je Kategorie (Wort, Marke, Wert, Band, Skala mit sechs Abschnitten, Fortschritt),
+   Antippen öffnet das Detail als Blatt (Verlauf, Vergleich, Was Sie weiterbringt, So wird gerechnet).
+   Steigt eine Stufe gegenüber dem letzten Besuch, fährt einmal ein Lichtschweif über Wort und Marke.
 
    Gestaltung (VERTRAG-DESIGN.md, Abschnitt „Feinschliff“): ruhig, sachlich, präzise.
    - Eine Heldenzahl: der Vorteil im laufenden Jahr; Monat und heute stehen klein darunter.
@@ -31,11 +41,17 @@
      fixpv.feier.<anlage>.<datum>   Rekordfeier an diesem Tag schon gezeigt
      fixpv.abzeichen.<anlage>       JSON-Liste der IDs erreichter Meilensteine, die schon gezeigt wurden
      fixpv.tipp.<id>.<datum>        Tipp an diesem Tag ausgeblendet
+     fixpv.stufe.<anlage>.<kategorie>          zuletzt gesehene Stufe (für den Lichtschweif)
+     fixpv.hebel.<anlage>.<art>                Hebel ausgeblendet bis zu diesem ISO-Datum (12 Monate)
+     fixpv.angebot.smartassistant.<anlage>     SmartAssistant-Karte ausgeblendet bis zu diesem ISO-Datum
+     fixpv.warmwasser.<anlage>                 Antwort auf die Warmwasser-Frage: strom | waermepumpe | anders
    Merker mit Datum von gestern oder früher werden beim ersten Aufruf entfernt. */
 
 import {
   TZ, zahl, euro, kwh, datumLang, monatName, h, s, hochzaehlen, reduzierteBewegung, tippen,
 } from './format.js';
+import { stufenMarke, stufenName, stufenPlatz } from './stufenmarke.js';
+import { zeichneFreunde, freundeZuruecksetzen, blatt as neuesBlatt } from './freunde.js';
 
 // ======================================================================= Grundlagen
 
@@ -53,8 +69,10 @@ const centStellen = (eur) => (Math.abs(eur) >= 100 ? 0 : 2);
 const betrag = (eur) => (istZahl(eur) ? fest(euro(eur, centStellen(eur))) : '–');
 const energie = (wert) => fest(kwh(wert));
 const prozentText = (wert) => (istZahl(wert) ? `${zahl(wert, 0)}${NBSP}%` : '–');
-/** Texte aus den Daten: kein Umbruch vor Einheiten und nach „ca.“. */
-const satz = (text) => fest(text).replace(/\bca\. (?=\d)/g, `ca.${NBSP}`);
+const MONATE = 'Jänner|Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember';
+const TAG_MONAT = new RegExp(`(?<![\\p{L}\\d])(\\d{1,2})\\. (?=(?:${MONATE})(?![\\p{L}]))`, 'gu');
+/** Texte aus den Daten: kein Umbruch vor Einheiten, nach „ca.“ und zwischen Tag und Monat. */
+const satz = (text) => fest(text).replace(/\bca\. (?=\d)/g, `ca.${NBSP}`).replace(TAG_MONAT, `$1.${NBSP}`);
 const kurz = (w) => (Number.isInteger(w) ? zahl(w, 0) : zahl(w, 1));
 /** Fortschritt 0..1 → ganze Prozent, abgerundet (nie „100 %“ vor dem Ziel), ohne Gleitkomma-Fehler. */
 const ganzProzent = (p) => Math.min(Math.floor(klemme(p, 0, 1) * 100 + 1e-6), 100);
@@ -143,6 +161,11 @@ function alteMerkerEntfernen() {
       const k = window.localStorage.key(i) || '';
       const m = /^fixpv\.(?:tipp|feier)\..+\.(\d{4}-\d{2}-\d{2})$/.exec(k);
       if (m && m[1] < heute) weg.push(k);
+      // Ausgeblendete Angebote und Hebel: Wert = ISO-Datum, bis zu dem sie ausgeblendet bleiben
+      if (/^fixpv\.(?:hebel|angebot)\./.test(k)) {
+        const bis = window.localStorage.getItem(k) || '';
+        if (!istIsoDatum(bis) || bis <= heute) weg.push(k);
+      }
     }
     for (const k of weg) window.localStorage.removeItem(k);
   } catch { /* egal */ }
@@ -340,18 +363,20 @@ function teilenKnopf(daten, klasse) {
   return knopf;
 }
 
-/** Ziel des Knopfs „Beratung anfragen“: E-Mail, sonst Telefon, sonst Website. */
-function beratungsZiel(kontakt, anlage, sp) {
+/** Ziel des Knopfs „Beratung anfragen“: E-Mail, sonst Telefon, sonst Website. Mit `anliegen` steht statt
+    des Speicher-Satzes der vorbefüllte Text vom Server in der E-Mail (Hebel, SmartAssistant); gesendet
+    wird erst, wenn der Kunde die E-Mail selbst abschickt. */
+function beratungsZiel(kontakt, anlage, sp, { thema = 'Speicher-Beratung', anliegen = '' } = {}) {
   const k = kontakt || {};
   const email = String(k.email || '').trim();
   const nummer = String(k.telefon || '').replace(/[^\d+]/g, '');
   const telefon = nummer ? { href: `tel:${nummer}`, text: String(k.telefon).trim() } : null;
   if (/^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]+$/.test(email)) {
     const name = String(anlage?.name || '').trim();
-    const betreff = name ? `Speicher-Beratung – ${name}` : 'Speicher-Beratung';
+    const betreff = name ? `${thema} – ${name}` : thema;
     const zeilen = [
       'Guten Tag,', '',
-      'ich interessiere mich für einen Stromspeicher und bitte um eine unverbindliche Beratung.', '',
+      String(anliegen || '').trim().replace(/^Ich /, 'ich ') || 'ich interessiere mich für einen Stromspeicher und bitte um eine unverbindliche Beratung.', '',
       'Mit freundlichen Grüßen', '', '', '---',
       name ? `Anlage: ${name}` : null,
       anlage?.id ? `Anlagen-Nr.: ${anlage.id}` : null,
@@ -368,17 +393,17 @@ function beratungsZiel(kontakt, anlage, sp) {
 // ======================================================================= „So rechnen wir“ (i)
 
 /** Knopf „i“ und aufklappbare Erklärung; `name` ergänzt den vorgelesenen Namen („So rechnen wir: …“). */
-function erklaerung(name, { text = '', zeilen = [], fuss = '' }) {
+function erklaerung(name, { titel = 'So rechnen wir', text = '', zeilen = [], fuss = '' }) {
   const id = neueId('annahmen');
   const panel = h('div', { id, class: 'eb-annahmen', hidden: true },
-    h('p', { class: 'eb-annahmen-titel', text: 'So rechnen wir' }),
+    h('p', { class: 'eb-annahmen-titel', text: titel }),
     text ? h('p', { class: 'eb-annahmen-text', text }) : null,
     zeilen.length ? h('dl', { class: 'eb-annahmen-liste' },
       zeilen.map(([n, w]) => h('div', {}, h('dt', { text: n }), h('dd', { text: w })))) : null,
     fuss ? h('p', { class: 'eb-annahmen-fuss', text: fuss }) : null);
   const knopf = h('button', {
     type: 'button', class: 'eb-i', 'aria-expanded': 'false', 'aria-controls': id,
-  }, ikon('info'), h('span', { class: 'eb-sr', text: `So rechnen wir: ${name}` }));
+  }, ikon('info'), h('span', { class: 'eb-sr', text: `${titel}: ${name}` }));
   knopf.addEventListener('click', () => {
     const offen = knopf.getAttribute('aria-expanded') !== 'true';
     knopf.setAttribute('aria-expanded', String(offen));
@@ -394,24 +419,33 @@ function erklaerung(name, { text = '', zeilen = [], fuss = '' }) {
     den Tipp „speicher_nachruesten“ weg (das Angebot erscheint einmal, VERTRAG-DESIGN.md Feinschliff 7). */
 const speicherKarte = new Map();
 
+/** Je Einblicke-Container ein bleibender Platz für die Karte „Freunde“ (lädt selbst nach, darf beim
+    Neuzeichnen der Einblicke nicht flackern; „Alle anzeigen“ bleibt offen). */
+const freundePlatz = new WeakMap();
+/** Zuletzt gezeichnete Einblicke je Container (Neuladen nach dem Speichern der Einstellungen). */
+const gezeichnet = new WeakMap();
+
 /**
  * Zeichnet die Einblicke-Karten in `container` (ersetzt dessen Inhalt). Tipps zeichnet zeichneTipps().
  * @param {HTMLElement} container
- * @param {object} einblicke  Einblicke laut VERTRAG-WOW.md
- * @param {{anlage?: object, kontakt?: object}} optionen
+ * @param {object} einblicke  Einblicke laut VERTRAG-WOW.md und VERTRAG-GEMEINSCHAFT.md
+ * @param {{anlage?: object, kontakt?: object, api?: Function, anlagen?: object[]}} optionen
  */
-export function zeichneEinblicke(container, einblicke, { anlage = null, kontakt = null } = {}) {
+export function zeichneEinblicke(container, einblicke, { anlage = null, kontakt = null, api = null, anlagen = null } = {}) {
   const aufraeumen = neuerZyklus(container);
   alteMerkerEntfernen();
   const anlageId = String(anlage?.id ?? 'anlage');
   const e = einblicke;
   if (!e || typeof e !== 'object') {
     speicherKarte.delete(anlageId);
+    gezeichnet.delete(container);
+    freundeZuruecksetzen();            // Abmelden oder Anlagenwechsel: nichts Fremdes stehen lassen
     container.replaceChildren();
     return;
   }
 
-  const kx = { anlage, kontakt, aufraeumen, anlageId };
+  const kx = { anlage, kontakt, aufraeumen, anlageId, api, anlagen, container, e };
+  gezeichnet.set(container, e);
   const wurzel = h('div', { class: 'eb' });
   const feier = e.heute_ist_rekord && e.rekord_tag ? karteFeier(e, kx) : null;
 
@@ -427,13 +461,52 @@ export function zeichneEinblicke(container, einblicke, { anlage = null, kontakt 
     const ungerade = kacheln.length % 2 === 1;
     wurzel.append(h('div', { class: 'eb-kacheln' }, kacheln.map((baue, i) => baue(ungerade && i === 0))));
   }
+  const stufen = karteStufen(e, kx);
+  if (stufen) wurzel.append(stufen);
+  const freunde = platzFreunde(container, kx);
+  if (freunde) wurzel.append(freunde);
+  const gea = karteGea(e, kx);
+  if (gea) wurzel.append(gea);
   const sp = e.speicher_potenzial && typeof e.speicher_potenzial === 'object' ? e.speicher_potenzial : null;
   if (sp) wurzel.append(karteSpeicher(sp, e, kx));
   speicherKarte.set(anlageId, !!sp);
+  const smart = karteSmartAssistant(e, kx);
+  if (smart) wurzel.append(smart);
   const meilensteine = bereichMeilensteine(e, kx);
   if (meilensteine) wurzel.append(meilensteine);
 
   container.replaceChildren(wurzel);
+  if (freunde) {
+    zeichneFreunde(freunde, {
+      api, anlagen: Array.isArray(anlagen) ? anlagen : [],
+      beiEinstellungen: (neu, alt) => nachEinstellungen(container, neu, alt, { anlage, kontakt, api, anlagen }),
+    }).catch(() => { /* die Karte zeigt sich dann nicht */ });
+  }
+}
+
+/** Platz der Karte „Freunde“: nur mit der Abruf-Funktion der App (ohne sie gibt es keine Freunde). */
+function platzFreunde(container, kx) {
+  if (typeof kx.api !== 'function') return null;
+  let platz = freundePlatz.get(container);
+  if (!platz) {
+    platz = h('div', { class: 'eb-freunde-platz', hidden: true });
+    freundePlatz.set(container, platz);
+  }
+  return platz;
+}
+
+/** Nach dem Speichern der Einstellungen: Vergleich oder Angebote geändert → Einblicke frisch holen, damit
+    der Server Vergleich, Hebel und Angebote nach der neuen Wahl filtert (VERTRAG-GEMEINSCHAFT.md 6.3). */
+async function nachEinstellungen(container, neu, alt, optionen) {
+  if (!neu || !alt || (!!neu.vergleich === !!alt.vergleich && !!neu.angebote === !!alt.angebote)) return;
+  const id = optionen.anlage?.id;
+  const vorher = gezeichnet.get(container);
+  if (!id || typeof optionen.api !== 'function' || !vorher) return;
+  try {
+    const frisch = await optionen.api(`/api/anlagen/${encodeURIComponent(id)}/einblicke`);
+    // nur, wenn inzwischen nichts anderes gezeichnet wurde (Anlagenwechsel, Abmelden)
+    if (frisch && container.isConnected && gezeichnet.get(container) === vorher) zeichneEinblicke(container, frisch, optionen);
+  } catch { /* der nächste Abruf der App bringt den neuen Stand */ }
 }
 
 // ----------------------------------------------------------------------- Vorteil (Jahr als Heldenzahl)
@@ -647,6 +720,16 @@ function karteSpeicher(sp, e, kx) {
   const fussnote = `${tage >= 360 ? 'Aus 365 Tagen Ihrer Messwerte.'
     : tage > 0 ? `Aus ${zahl(tage)}${NBSP}Tagen hochgerechnet.` : 'Aus Ihren Messwerten.'} Hängt von Verbrauch und Wetter ab.`;
 
+  // Gemeinschaft: „Damit wäre 2026 Gold in der Unabhängigkeit erreichbar gewesen, geschätzt.“ unter dem Potenzial, mit der Marke
+  // der Stufe aus dem Speicher-Hebel der Unabhängigkeit (gleiche Schätzung wie im Stufen-Detail)
+  let stufenZeile = null;
+  if (sp.stufen_zeile) {
+    const u = (Array.isArray(e.stufen?.kategorien) ? e.stufen.kategorien : []).find((k) => k && k.schluessel === 'unabhaengigkeit');
+    const ziel = (Array.isArray(u?.hebel) ? u.hebel : []).find((x) => x && x.art === 'speicher')?.stufe;
+    const marke = stufenPlatz(ziel) ? dekorativ(stufenMarke(ziel, stufenPlatz(ziel))) : null;   // der Satz nennt die Stufe
+    stufenZeile = h('p', { class: `eb-speicher-stufe ${stufenKlasse(ziel, false)}` }, marke, h('span', { text: satz(sp.stufen_zeile) }));
+  }
+
   const ersparnisZahl = h('span');
   const karte = h('section', { class: 'eb-karte eb-speicher', 'aria-labelledby': titelId },
     h('div', { class: 'eb-kopfzeile' }, augenbraue(titelId, 'Stromspeicher', { geschaetzt: true }), iKnopf),
@@ -658,6 +741,7 @@ function karteSpeicher(sp, e, kx) {
       h('span', { class: 'eb-sr', text: betrag(sp.ersparnis_eur_jahr) }),
       h('span', { class: 'eb-speicher-pro', text: 'Ersparnis im Jahr' })),
     vergleich,
+    stufenZeile,
     knoepfe,
     h('p', { class: 'eb-fussnote', text: fussnote }),
     panel);
@@ -685,6 +769,471 @@ function annahmenSpeicher(a, tage, groesse) {
     zeilen,
     fuss: 'Unverbindliche Schätzung, kein Angebot.',
   };
+}
+
+// ----------------------------------------------------------------------- Gemeinsame Helfer (Gemeinschaft)
+
+/** ISO-Datum heute in 12 Monaten: bis dahin bleibt ein Angebot nach „Nicht mehr zeigen“ ausgeblendet. */
+function inZwoelfMonaten() {
+  const [j, m, t] = heuteWien().split('-').map(Number);
+  return new Date(Date.UTC(j + 1, m - 1, t)).toISOString().slice(0, 10);
+}
+/** Merker mit ISO-Datum, das noch nicht erreicht ist (ausgeblendet). */
+function ausgeblendet(schluessel) {
+  const bis = merkerLesen(schluessel);
+  return istIsoDatum(bis) && bis > heuteWien();
+}
+
+/** Marke neben einem Text, der die Stufe schon nennt: nicht doppelt vorlesen. */
+function dekorativ(marke) {
+  marke.setAttribute('aria-hidden', 'true');
+  return marke;
+}
+
+/** Wert-Text vom Server („62,6 %“, „1,8 Sonnenjahre“) → [Zahl, Einheit] für die Messwert-Darstellung. */
+function wertTeile(text) {
+  const t = String(text || '').trim();
+  const m = /^(.*\d)[\s\u00A0]+(\D.*)$/.exec(t);
+  return m ? [m[1], m[2]] : [t, ''];
+}
+
+/** Sekundärer Knopf als Link (Beratung, Nachbarstrom); extern → neues Fenster. Optional mit Unterzeile. */
+function linkKnopf(text, href, { extern = false, unterzeile = '' } = {}) {
+  const a = h('a', {
+    class: `knopf knopf-zweit eb-aktion${unterzeile ? ' eb-aktion-zwei' : ''}`, href,
+    target: extern ? '_blank' : null, rel: extern ? 'noopener' : null,
+  },
+  h('span', { class: 'eb-aktion-text', text }),
+  unterzeile ? h('span', { class: 'eb-aktion-unter', text: unterzeile }) : null,
+  extern ? h('span', { class: 'eb-sr', text: ' (öffnet eine neue Seite)' }) : null);
+  a.addEventListener('click', () => tippen());
+  return a;
+}
+
+/** „Beratung anfragen“ mit dem vorbefüllten Text vom Server (E-Mail, sonst Telefon oder Website). */
+function beratungKnopf(kx, thema, anliegen, unterzeile = '') {
+  const ziel = beratungsZiel(kx.kontakt, kx.anlage, null, { thema, anliegen });
+  return ziel ? linkKnopf('Beratung anfragen', ziel.href, { extern: ziel.art === 'web', unterzeile }) : null;
+}
+
+/** Adresse für „Nachbarstrom ansehen“: der Link des Nachbarstrom-Tipps, sonst die Website von FIX PV
+    (der Hebel selbst trägt keine Adresse). */
+function nachbarstromAdresse(kx) {
+  const tipp = (Array.isArray(kx.e?.tipps) ? kx.e.tipps : []).find((t) => t && t.art === 'nachbarstrom' && t.link);
+  const link = tipp ? sichererLink(tipp.link) : null;
+  if (link && link.href.startsWith('https:')) return link.href;
+  return webAdresse(kx.kontakt?.web);
+}
+
+const FOKUSSIERBAR = 'button:not([disabled]), a[href], summary, input:not([disabled])';
+/** Erstes (bzw. letztes) sichtbares Bedienelement ab `el` in Richtung `vor`. */
+function naechstesBedienelement(el, vor) {
+  for (let x = el; x; x = vor ? x.nextElementSibling : x.previousElementSibling) {
+    const alle = [...x.querySelectorAll(FOKUSSIERBAR)].filter((y) => y.getClientRects().length);
+    if (alle.length) return vor ? alle[0] : alle[alle.length - 1];
+  }
+  return null;
+}
+
+/** Karte ruhig ausblenden (Höhe auf null), Fokus zur nächsten Karte, Ansage für Bildschirmleser. */
+function karteEntfernen(karte, ansage) {
+  const hatteFokus = karte.contains(document.activeElement);
+  const fertig = () => {
+    const ziel = hatteFokus ? (naechstesBedienelement(karte.nextElementSibling, true)
+      || naechstesBedienelement(karte.previousElementSibling, false)) : null;
+    karte.remove();
+    ziel?.focus();
+    if (ansage) ansagen(ansage);
+  };
+  if (reduzierteBewegung() || typeof karte.animate !== 'function') { fertig(); return; }
+  karte.classList.add('eb-geht');
+  const hoehe = karte.offsetHeight;
+  const ani = karte.animate([
+    { opacity: 1, height: `${hoehe}px` },
+    { opacity: 0, height: `${hoehe}px`, offset: 0.4 },
+    { opacity: 0, height: '0px', paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px' },
+  ], { duration: 360, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+  ani.onfinish = fertig;
+  ani.oncancel = fertig;
+}
+
+// ----------------------------------------------------------------------- Stufen (VERTRAG-GEMEINSCHAFT.md 8.2)
+
+/** Stufenwort samt Marke; ohne Stufe „Noch keine Stufe“ mit leerer Marke. */
+function stufenRang(stufe, nummer, vorlaeufig, klasse) {
+  const platz = stufenPlatz(stufe);
+  const vorl = !!vorlaeufig && platz > 0;
+  // Das Wort ist für die Augen; vorgelesen wird die Marke („Stufe Gold, 3 von 5“), sonst doppelt
+  return h('span', { class: klasse },
+    h('span', {
+      class: `eb-stufe-wort${platz ? '' : ' eb-stufe-ohne'}`, 'aria-hidden': 'true',
+      text: platz ? `${stufenName(stufe)}${vorl ? ', vorläufig' : ''}` : 'Noch keine Stufe',
+    }),
+    stufenMarke(platz ? stufe : null, nummer, { vorlaeufig: vorl }));
+}
+/** Klassen für den Stufenton (--eb-ton) einer Zeile. */
+const stufenKlasse = (stufe, vorlaeufig) => {
+  const platz = stufenPlatz(stufe);
+  return `stufe-${platz ? stufe : 'keine'}${vorlaeufig && platz ? ' eb-vorlaeufig' : ''}`;
+};
+
+/** Skala: sechs gleiche Abschnitte (unter Bronze … Diamant), Teilstriche an den fünf Schwellen, Wertpunkt
+    bei skala_position / 6. Im Detail stehen die Schwellen unter den Teilstrichen. */
+function stufenSkala(position, { schwellen = null } = {}) {
+  const anteil = klemme(position, 0, 6) / 6;
+  const striche = [1, 2, 3, 4, 5].map((i) => {
+    const strich = h('span', { class: 'eb-skala-strich' });
+    strich.setAttribute('style', `--i: ${i}`);
+    return strich;
+  });
+  const skala = h('span', { class: 'eb-skala', 'aria-hidden': 'true' }, striche, h('span', { class: 'eb-skala-punkt' }));
+  skala.setAttribute('style', `--anteil: ${anteil.toFixed(4)}`);
+  if (!Array.isArray(schwellen) || schwellen.length !== 5 || !schwellen.every(istZahl)) return skala;
+  const marken = schwellen.map((w, i) => {
+    const el = h('span', { class: 'eb-skala-zahl', text: kurz(w) });
+    el.setAttribute('style', `--i: ${i + 1}`);
+    return el;
+  });
+  return h('span', { class: 'eb-skala-mit-zahlen', 'aria-hidden': 'true' }, skala, h('span', { class: 'eb-skala-zahlen' }, marken));
+}
+
+function karteStufen(e, kx) {
+  const kategorien = (Array.isArray(e.stufen?.kategorien) ? e.stufen.kategorien : [])
+    .filter((k) => k && typeof k.schluessel === 'string' && k.name);
+  if (!kategorien.length) return null;
+  const titelId = neueId('stufen');
+  const liste = h('ul', { class: 'eb-stufen', role: 'list' });
+  for (const k of kategorien) {
+    const zeile = stufenZeile(k, kx);
+    liste.append(h('li', { class: 'eb-stufen-eintrag' }, zeile));
+    stufeMerken(k, kx, zeile);
+  }
+  return h('section', { class: 'eb-karte eb-stufen-karte', 'aria-labelledby': titelId },
+    h('h3', { id: titelId, class: 'eb-augenbraue', text: 'Stufen' }),
+    liste);
+}
+
+/** Zeile [K 5.4]: Kategorie mit Stufenwort und Marke; Wert mit Band; Skala; Fortschritt und Zustand.
+    Der Name des Knopfs entsteht aus dem Inhalt (sichtbarer Text plus versteckte Satzzeichen), in der
+    Reihenfolge von [K 5.7]: „Unabhängigkeit: Gold, Stufe 3 von 5, 62,6 %. Noch 7,4 Prozentpunkte bis
+    Platin. Top 20 % aller Anlagen.“ Das Band steht dafür im DOM zuletzt und per Raster neben dem Wert. */
+function stufenZeile(k, kx) {
+  const platz = stufenPlatz(k.stufe);
+  const vorl = !!k.vorlaeufig && platz > 0;
+  const band = Array.isArray(k.vergleich) && k.vergleich[0]?.text ? String(k.vergleich[0].text) : '';
+  const [zahlText, einheit] = k.wert_text ? wertTeile(k.wert_text) : ['', ''];
+  const sr = (text) => h('span', { class: 'eb-sr', text });
+  const ende = (text) => (/[.?]$/.test(text) ? '' : '.');
+  const marke = stufenMarke(platz ? k.stufe : null, k.stufe_nummer, { vorlaeufig: vorl });
+  marke.setAttribute('aria-hidden', 'true');          // vorgelesen wird „Gold, Stufe 3 von 5“
+  const texte = [k.fortschritt_text, k.zustand_text].filter(Boolean).map((x) => satz(x));
+  const knopf = h('button', {
+    type: 'button', class: `eb-stufe ${stufenKlasse(k.stufe, k.vorlaeufig)}`, 'aria-haspopup': 'dialog',
+    'data-kategorie': k.schluessel,
+  },
+  h('span', { class: 'eb-stufe-kopf' },
+    h('span', { class: 'eb-stufe-name' }, k.name, sr(': ')),
+    h('span', { class: 'eb-stufe-rang' },
+      h('span', {
+        class: `eb-stufe-wort${platz ? '' : ' eb-stufe-ohne'}`,
+        text: platz ? `${stufenName(k.stufe)}${vorl ? ', vorläufig' : ''}` : 'Noch keine Stufe',
+      }),
+      platz ? sr(`, Stufe ${platz} von 5`) : null,
+      marke)),
+  // Zeitraum direkt am Wert („Letzte 12 Monate“, „Winter 2025/26“): die Story rechnet im Kalenderjahr
+  zahlText ? h('span', { class: 'eb-stufe-wert' }, sr(', '), messwert(zahlText, einheit),
+    k.zeitraum_text ? [sr(', '), h('span', { class: 'eb-stufe-zeitraum', text: String(k.zeitraum_text) })] : null,
+    sr('. ')) : sr('. '),
+  istZahl(k.skala_position) ? stufenSkala(k.skala_position) : null,
+  texte.length ? h('span', { class: 'eb-stufe-texte' },
+    texte.map((x) => h('span', { class: 'eb-stufe-text' }, x, sr(`${ende(x)} `)))) : null,
+  band ? h('span', { class: 'eb-stufe-band' }, fest(band), sr('.')) : null);
+  knopf.addEventListener('click', () => { tippen(); stufenDetail(k, kx, knopf); });
+  return knopf;
+}
+
+/** Lichtschweif, wenn die Stufe seit dem letzten Besuch gestiegen ist (einmal, beim Sichtbarwerden).
+    Beim ersten Besuch, bei gleicher oder gesunkener Stufe und bei reduzierter Bewegung: still merken. */
+function stufeMerken(k, kx, zeile) {
+  const schluessel = `fixpv.stufe.${kx.anlageId}.${k.schluessel}`;
+  const jetzt = stufenPlatz(k.stufe) ? k.stufe : 'keine';
+  const alt = merkerLesen(schluessel);
+  if (alt === jetzt) return;
+  if (alt === null || reduzierteBewegung() || stufenPlatz(jetzt) <= stufenPlatz(alt)) {
+    merkerSchreiben(schluessel, jetzt);
+    return;
+  }
+  wennSichtbar(zeile, 0.6, () => {
+    merkerSchreiben(schluessel, jetzt);
+    zeile.querySelector('.eb-stufe-rang')?.classList.add('eb-schweif');
+  }, kx.aufraeumen);
+}
+
+const HEBEL_NAMEN = { verhalten: 'Tipp', speicher: 'Stromspeicher', smartassistant: 'Huawei SmartAssistant', nachbarstrom: 'Nachbarstrom' };
+const HEBEL_THEMEN = { speicher: 'Speicher-Beratung', smartassistant: 'SmartAssistant-Beratung' };
+
+/** Detail einer Kategorie als Blatt von unten: Wert und Stufe groß, Verlauf, Vergleich, Was Sie
+    weiterbringt (höchstens zwei Hebel), So wird gerechnet. Fokus und Tastatur wie bei den Meilensteinen. */
+function stufenDetail(k, kx, ausloeser) {
+  const b = neuesBlatt({ titel: k.name, augenbraue: 'Stufen', klasse: `eb-stufen-blatt ${stufenKlasse(k.stufe, k.vorlaeufig)}` });
+  const abschnitt = (titel, ...inhalt) => {
+    const id = neueId('abschnitt');
+    return h('section', { class: 'eb-sd-abschnitt', 'aria-labelledby': id }, h('h3', { id, class: 'eb-sd-titel', text: titel }), ...inhalt);
+  };
+  const teile = [];
+  if (k.untertitel) teile.push(h('p', { class: 'eb-sd-unter', text: satz(k.untertitel) }));
+
+  // Wert und Stufe groß, darunter Zeitraum, Skala mit Schwellen und die Sätze
+  const [zahlText, einheit] = k.wert_text ? wertTeile(k.wert_text) : ['', ''];
+  const kopf = h('div', { class: 'eb-sd-kopf' },
+    zahlText ? h('p', { class: 'eb-sd-wert' }, messwert(zahlText, einheit)) : null,
+    stufenRang(k.stufe, k.stufe_nummer, k.vorlaeufig, 'eb-sd-rang'));
+  const block = h('div', { class: 'eb-sd-stand' }, kopf,
+    k.zeitraum_text ? h('p', { class: 'eb-sd-zeitraum', text: k.zeitraum_text }) : null,
+    istZahl(k.skala_position) ? stufenSkala(k.skala_position, { schwellen: k.skala }) : null,
+    [k.fortschritt_text, k.zustand_text, k.zusatz_text].filter(Boolean).map((t) => h('p', { class: 'eb-sd-satz', text: satz(t) })));
+  teile.push(block);
+
+  // Verlauf: abgeschlossene Jahre bzw. Saisons, neueste zuerst
+  const verlauf = (Array.isArray(k.verlauf) ? k.verlauf : []).filter((v) => v && v.zeitraum_text);
+  if (verlauf.length) {
+    teile.push(abschnitt('Verlauf', h('ul', { class: 'eb-sd-verlauf', role: 'list' }, verlauf.map((v) => h('li', {
+      class: `eb-sd-jahr ${stufenKlasse(v.stufe, false)}`,
+    },
+    h('span', { class: 'eb-sd-jahr-zeit', text: v.zeitraum_text }),
+    stufenRang(v.stufe, stufenPlatz(v.stufe), false, 'eb-sd-jahr-rang'),
+    h('span', { class: 'eb-sd-jahr-wert', text: v.wert_text ? fest(v.wert_text) : '' }))))));
+  }
+
+  // Vergleich: [0] Gruppe der Übersicht, [1] alle Anlagen; Umschalter nur mit zwei Gruppen
+  const baender = (Array.isArray(k.vergleich) ? k.vergleich : []).filter((v) => v && typeof v === 'object').slice(0, 2);
+  if (baender.length) {
+    const anzeige = h('div', { class: 'eb-sd-vergleich' });
+    const zeige = (v) => {
+      const { knopf: iKnopf, panel } = erklaerung('Vergleich', { text: satz(v.erklaerung || '') });
+      const haupt = v.text || v.median_text || '';
+      // natives replaceChildren() schreibt null als Text, daher vorher filtern
+      anzeige.replaceChildren(...[
+        h('div', { class: 'eb-sd-band-zeile' },
+          h('p', { class: v.text ? 'eb-sd-band' : 'eb-sd-satz', text: fest(haupt) }),
+          v.erklaerung ? iKnopf : null),
+        v.text && v.median_text ? h('p', { class: 'eb-sd-satz', text: fest(v.median_text) }) : null,
+        v.erklaerung ? panel : null,
+      ].filter(Boolean));
+    };
+    let umschalter = null;
+    if (baender.length === 2) {
+      const knoepfe = baender.map((v, i) => {
+        const knopf = h('button', {
+          type: 'button', class: 'eb-umschalter-knopf', 'aria-pressed': String(i === 0),
+          text: v.gruppe === 'alle' ? 'Alle Anlagen' : 'Ähnliche Anlagen',
+        });
+        knopf.addEventListener('click', () => {
+          knoepfe.forEach((x) => x.setAttribute('aria-pressed', String(x === knopf)));
+          zeige(v);
+          tippen();
+        });
+        return knopf;
+      });
+      umschalter = h('div', { class: 'eb-umschalter', role: 'group', 'aria-label': 'Vergleichsgruppe' }, knoepfe);
+    }
+    zeige(baender[0]);
+    teile.push(abschnitt('Vergleich', umschalter, anzeige));
+  } else if (k.vergleich_hinweis) {
+    teile.push(abschnitt('Vergleich', h('p', { class: 'eb-sd-satz', text: satz(k.vergleich_hinweis) })));
+  }
+
+  // Was Sie weiterbringt: erst Verhalten, dann höchstens ein Produkt (Reihenfolge vom Server)
+  const hebel = (Array.isArray(k.hebel) ? k.hebel : [])
+    .filter((x) => x && x.text && !(x.produkt && ausgeblendet(`fixpv.hebel.${kx.anlageId}.${x.art}`)))
+    .slice(0, 2);
+  if (hebel.length) {
+    const bereich = abschnitt('Was Sie weiterbringt', hebel.map((x) => hebelBlock(x, kx, b)));
+    bereich.classList.add('eb-sd-hebel');
+    teile.push(bereich);
+  }
+
+  if (k.erklaerung) teile.push(abschnitt('So wird gerechnet', h('p', { class: 'eb-sd-satz', text: satz(k.erklaerung) })));
+
+  b.inhalt.append(...teile);
+  // Fokus nach dem Schließen zurück auf die Zeile (auch wenn die Einblicke inzwischen neu gezeichnet wurden)
+  b.oeffne(() => (ausloeser.isConnected ? ausloeser
+    : kx.container.querySelector(`.eb-stufe[data-kategorie="${CSS.escape(k.schluessel)}"]`)));
+}
+
+/** Ein Hebel: Satz, „i“ mit den Annahmen, Aktion (sekundär) und bei Produkten „Nicht mehr zeigen“. */
+function hebelBlock(x, kx, b) {
+  const block = h('div', { class: `eb-hebel eb-hebel-${x.art}` });
+  const zeile = h('div', { class: 'eb-hebel-zeile' }, h('p', { class: 'eb-hebel-text', text: satz(x.text) }));
+  let panel = null;
+  if (x.annahmen) {
+    const erk = erklaerung(HEBEL_NAMEN[x.art] || 'Schätzung', { text: satz(x.annahmen) });
+    zeile.append(erk.knopf);
+    panel = erk.panel;
+  }
+  let aktion = null;
+  if (x.aktion === 'beratung') aktion = beratungKnopf(kx, HEBEL_THEMEN[x.art] || 'Beratung', x.beratung_text);
+  else if (x.aktion === 'nachbarstrom') {
+    const url = nachbarstromAdresse(kx);
+    aktion = url ? linkKnopf('Nachbarstrom ansehen', url, { extern: true }) : null;
+  } else if (x.aktion === 'wallbox') {
+    aktion = h('a', { class: 'knopf knopf-zweit eb-aktion', href: '#wallbox' }, h('span', { class: 'eb-aktion-text', text: 'Zur Wallbox' }));
+    aktion.addEventListener('click', () => { tippen(); b.fokusNach(null); b.schliessen(); });
+  }
+  const nichtMehr = x.produkt ? h('button', { type: 'button', class: 'eb-nicht-mehr', text: 'Nicht mehr zeigen' }) : null;
+  nichtMehr?.addEventListener('click', () => {
+    merkerSchreiben(`fixpv.hebel.${kx.anlageId}.${x.art}`, inZwoelfMonaten());
+    tippen();
+    const bereich = block.closest('.eb-sd-hebel');
+    const ziel = naechstesBedienelement(block.nextElementSibling, true)
+      || naechstesBedienelement(bereich?.nextElementSibling, true) || b.dlg.querySelector('.eb-blatt-fertig:not([hidden])');
+    block.remove();
+    if (bereich && !bereich.querySelector('.eb-hebel')) bereich.remove();
+    ziel?.focus();
+    ansagen('Für 12 Monate ausgeblendet.');
+  });
+  block.append(...[zeile, panel, aktion || nichtMehr ? h('div', { class: 'eb-aktionen' }, aktion, nichtMehr) : null].filter(Boolean));
+  return block;
+}
+
+// ----------------------------------------------------------------------- GEA: Gemeinsam im Haus (7.4)
+
+/** kWh ohne Nachkommastellen ab 100, darunter mit einer. */
+const kwhZahl = (w) => zahl(w, Math.abs(w) < 100 ? 1 : 0);
+
+function karteGea(e, kx) {
+  const g = e.gea;
+  const s0 = g?.summe;
+  if (!g || typeof g !== 'object' || !g.gea || !s0 || !istZahl(s0.im_haus_genutzt_kwh)) return null;
+  const titelId = neueId('gea');
+  const n = Math.max(0, Math.round(Number(g.gea.wohnungen) || 0));
+  const jahr = Number.isInteger(g.jahr) ? g.jahr : Number(String(s0.von || '').slice(0, 4)) || '';
+
+  const zeilen = [];
+  const zeile = (label, wert, geschaetzt = false) => zeilen.push(h('div', { class: 'eb-gea-zeile' },
+    h('dt', {}, label, geschaetzt ? h('span', { class: 'eb-zusatz eb-gea-geschaetzt' },
+      h('span', { 'aria-hidden': 'true', text: `${NBSP}· ` }), h('span', { class: 'eb-sr', text: ', ' }), 'geschätzt') : null),
+    h('dd', { text: wert })));
+  if (istZahl(s0.abgegeben_kwh)) zeile('Von der Anlage abgegeben', `${kwhZahl(s0.abgegeben_kwh)}${NBSP}kWh`, !!s0.abgegeben_geschaetzt);
+  if (istZahl(s0.ins_netz_kwh)) zeile('Ins Netz eingespeist', `${kwhZahl(s0.ins_netz_kwh)}${NBSP}kWh`);
+  if (istZahl(s0.genutzt_prozent)) zeile('Im Haus genutzt, in % der Abgabe', `${zahl(s0.genutzt_prozent, 1)}${NBSP}%`);
+  if (n >= 3 && istZahl(s0.deckung_prozent)) zeile('Bedarf der Wohnungen aus der Anlage gedeckt', `${zahl(s0.deckung_prozent, 1)}${NBSP}%`);
+
+  const fakten = (Array.isArray(g.fakten) ? g.fakten : []).filter((f) => f && f.text);
+  let details = null;
+  if (fakten.length) {
+    details = h('details', { class: 'eb-gea-details' },
+      h('summary', { class: 'eb-gea-summary' }, h('span', { text: 'Gut zu wissen' }), ikon('runter')),
+      h('ul', { class: 'eb-gea-fakten', role: 'list' }, fakten.map((f) => {
+        const link = sichererLink(f.url);
+        const quelle = f.quelle ? `Quelle: ${f.quelle}` : '';
+        return h('li', { class: 'eb-gea-fakt' },
+          h('p', { class: 'eb-gea-fakt-text', text: satz(f.text) }),
+          quelle ? h('p', { class: 'eb-gea-quelle' },
+            link && link.href.startsWith('https:')
+              ? h('a', { href: link.href, target: '_blank', rel: 'noopener' }, quelle, h('span', { class: 'eb-sr', text: ' (öffnet eine neue Seite)' }))
+              : quelle) : null);
+      })));
+    details.addEventListener('toggle', () => tippen());
+  }
+
+  return h('section', { class: 'eb-karte eb-gea', 'aria-labelledby': titelId },
+    h('h3', { id: titelId, class: 'eb-augenbraue', text: 'Gemeinsam im Haus' }),
+    h('p', { class: 'eb-karte-titel', text: String(g.gea.name || '') }),
+    h('p', { class: 'eb-gea-held' },
+      h('span', { 'aria-hidden': 'true' }, messwert(kwhZahl(s0.im_haus_genutzt_kwh), 'kWh')),
+      h('span', { class: 'eb-sr', text: `${kwhZahl(s0.im_haus_genutzt_kwh)} kWh` })),
+    h('p', { class: 'eb-gea-held-unter', text: jahr ? `Im Haus genutzt ${jahr}` : 'Im Haus genutzt' }),
+    zeilen.length ? h('dl', { class: 'eb-gea-zeilen' }, zeilen) : null,
+    n >= 1 ? h('p', { class: 'eb-gea-wohnungen', text: n === 1 ? '1 Wohnung nimmt teil.' : `${zahl(n)} Wohnungen nehmen teil.` }) : null,
+    details,
+    g.fusszeile ? h('p', { class: 'eb-fussnote eb-gea-fuss', text: satz(g.fusszeile) }) : null);
+}
+
+// ----------------------------------------------------------------------- Huawei SmartAssistant (7.3)
+
+const WARMWASSER = [['strom', 'Mit Strom'], ['waermepumpe', 'Mit Wärmepumpe'], ['anders', 'Anders']];
+const EMMA_SATZ = 'Der Huawei SmartAssistant (ehemals EMMA) ist der Energiemanager von Huawei.';
+
+/** Karte zum Huawei SmartAssistant: ohne Gerät mit ehrlicher Spanne aus den eigenen Daten (Euro erst nach
+    der Antwort „Mit Strom“, die nur auf diesem Gerät bleibt), ohne Zahl oder kurz bei vorhandenem Gerät. */
+function karteSmartAssistant(e, kx) {
+  const sa = e.smartassistant;
+  if (!sa || typeof sa !== 'object' || !sa.titel) return null;
+  const merker = `fixpv.angebot.smartassistant.${kx.anlageId}`;
+  if (ausgeblendet(merker)) return null;
+  const titelId = neueId('sa');
+  const heizstab = sa.art === 'heizstab';
+  const vorhanden = sa.art === 'vorhanden';
+  const wwSchluessel = `fixpv.warmwasser.${kx.anlageId}`;
+  let antwort = heizstab ? merkerLesen(wwSchluessel) : null;
+  if (!WARMWASSER.some(([w]) => w === antwort)) antwort = null;
+
+  const { knopf: iKnopf, panel } = erklaerung('Huawei SmartAssistant', sa.annahmen
+    ? { text: satz(sa.annahmen), fuss: EMMA_SATZ }
+    : { titel: 'Gut zu wissen', text: EMMA_SATZ });
+
+  // Spanne als Held mit dem Label „geschätzt“ (nicht bei „Mit Wärmepumpe“: dafür gibt es keine Zahl)
+  let held = null;
+  if (heizstab && istZahl(sa.von_kwh) && istZahl(sa.bis_kwh)) {
+    const von = zahl(sa.von_kwh, 0);
+    const bis = zahl(sa.bis_kwh, 0);
+    held = h('div', { class: 'eb-sa-held' },
+      h('p', { class: 'eb-sa-spanne' },
+        h('span', { 'aria-hidden': 'true' }, messwert(von === bis ? von : `${von}–${bis}`, 'kWh')),
+        h('span', { class: 'eb-sr', text: von === bis ? `${von} kWh, geschätzt` : `${von} bis ${bis} kWh, geschätzt` })),
+      h('p', { class: 'eb-sa-label', 'aria-hidden': 'true', text: 'geschätzt' }));
+  }
+  const zeilenEl = h('div', { class: 'eb-sa-zeilen' });
+  const euroEl = h('p', { class: 'eb-sa-euro', 'aria-live': 'polite' });
+  const aktualisieren = () => {
+    const wp = antwort === 'waermepumpe' && Array.isArray(sa.zeilen_waermepumpe) && sa.zeilen_waermepumpe.length;
+    const liste = (wp ? sa.zeilen_waermepumpe : Array.isArray(sa.zeilen) ? sa.zeilen : []).filter(Boolean);
+    zeilenEl.replaceChildren(...liste.map((z) => h('p', { class: 'eb-sa-zeile', text: satz(z) })));
+    if (held) held.hidden = antwort === 'waermepumpe';
+    const euro = !heizstab ? '' : antwort === 'strom' ? sa.eur_zeile : antwort === null ? sa.eur_hinweis : '';
+    euroEl.textContent = euro ? satz(euro) : '';
+    euroEl.classList.toggle('eb-sa-hinweis', antwort === null);
+  };
+
+  let frage = null;
+  if (heizstab) {
+    const gruppe = neueId('warmwasser');
+    frage = h('fieldset', { class: 'eb-frage' },
+      h('legend', { class: 'eb-frage-titel', text: 'Wie wird Ihr Warmwasser heute erwärmt?' }),
+      h('div', { class: 'eb-chips' }, WARMWASSER.map(([wert, text]) => {
+        const eingabe = h('input', { type: 'radio', class: 'eb-chip-eingabe', name: gruppe, value: wert, checked: antwort === wert });
+        eingabe.addEventListener('change', () => {
+          if (!eingabe.checked) return;
+          antwort = wert;
+          merkerSchreiben(wwSchluessel, wert);
+          tippen();
+          aktualisieren();
+        });
+        return h('label', { class: 'eb-chip' }, eingabe, h('span', { class: 'eb-chip-text', text }));
+      })),
+      h('p', { class: 'eb-frage-hinweis', text: 'Ihre Antwort bleibt auf diesem Gerät.' }));
+  }
+
+  const beratung = beratungKnopf(kx, 'SmartAssistant-Beratung', sa.beratung_text, vorhanden ? 'Weitere Geräte einbinden' : '');
+  const nichtMehr = h('button', { type: 'button', class: 'eb-nicht-mehr', text: 'Nicht mehr zeigen' });
+  const karte = h('section', { class: `eb-karte eb-sa eb-sa-${heizstab ? 'heizstab' : vorhanden ? 'vorhanden' : 'ohne-zahl'}`, 'aria-labelledby': titelId },
+    h('div', { class: 'eb-kopfzeile' }, augenbraue(titelId, 'Huawei SmartAssistant'), iKnopf),
+    h('p', { class: 'eb-karte-titel', text: sa.titel }),
+    held,
+    zeilenEl,
+    frage,
+    euroEl,
+    sa.foerderung ? h('p', { class: 'eb-sa-foerderung', text: satz(sa.foerderung) }) : null,
+    h('div', { class: 'eb-aktionen eb-sa-aktionen' }, beratung, nichtMehr),
+    panel);
+  nichtMehr.addEventListener('click', () => {
+    merkerSchreiben(merker, inZwoelfMonaten());
+    tippen();
+    karteEntfernen(karte, 'Für 12 Monate ausgeblendet.');
+  });
+  aktualisieren();
+  return karte;
 }
 
 // ----------------------------------------------------------------------- Meilensteine (API: abzeichen)
@@ -813,15 +1362,31 @@ function naechsterMeilenstein(a) {
     WCAG 2.5.3 „Label in Name“); das lange Datum steht im Blatt. Das Leerzeichen zwischen Titel und
     Datum rendert im Grid nicht, trennt aber die Wörter für Prüfwerkzeuge, die den Text ohne
     Layout zusammensetzen. */
+/** Stufe eines Stufen-Meilensteins (VERTRAG-GEMEINSCHAFT.md 5.1 Nr. 12): aus der ID `stufe_<kategorie>_<stufe>`
+    oder, bei `abschluss_<kategorie>_<zeitraum>`, aus dem letzten Wort des Titels („… Unabhängigkeit Gold“). */
+function meilensteinStufe(a) {
+  const id = String(a.id || '');
+  const m = /^stufe_[a-z_]+_(bronze|silber|gold|platin|diamant)$/.exec(id);
+  if (m) return m[1];
+  if (id.startsWith('abschluss_')) {
+    const wort = String(a.titel || '').trim().split(/\s+/).pop().toLowerCase().replace(/[^a-z]/g, '');
+    if (stufenPlatz(wort)) return wort;
+  }
+  return null;
+}
+
 function meilensteinZeile(a, neu, oeffne) {
   const am = istIsoDatum(a.erreicht_am) ? a.erreicht_am : '';
   const datum = am ? datumKurz(am) : 'erreicht';
+  const stufe = meilensteinStufe(a);
   const knopf = h('button', {
-    type: 'button', class: `eb-abz eb-erreicht${neu ? ' eb-neu' : ''}`, 'aria-haspopup': 'dialog',
+    type: 'button', class: `eb-abz eb-erreicht${neu ? ' eb-neu' : ''}${stufe ? ` eb-abz-stufe stufe-${stufe}` : ''}`, 'aria-haspopup': 'dialog',
     'aria-label': [a.titel, neu ? 'Neu' : '', datum].filter(Boolean).join(', '),
   },
   h('span', { class: 'eb-abz-symbol', 'aria-hidden': 'true' }, ikon(meilensteinSymbol(a.icon))),
-  h('span', { class: 'eb-abz-titel' }, a.titel, neu ? [' ', h('span', { class: 'eb-neu-chip', text: 'Neu' })] : null),
+  h('span', { class: 'eb-abz-titel' }, a.titel,
+    stufe ? [' ', dekorativ(stufenMarke(stufe, stufenPlatz(stufe)))] : null,
+    neu ? [' ', h('span', { class: 'eb-neu-chip', text: 'Neu' })] : null),
   ' ',
   h('span', { class: `eb-abz-datum${am ? '' : ' eb-ohne-datum'}`, text: datum }));
   knopf.addEventListener('click', () => { tippen(); oeffne(knopf); });

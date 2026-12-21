@@ -74,11 +74,13 @@ async def test_zwei_demo_anlagen_nach_vertrag():
     q, _ = quelle()
     assert isinstance(q, Datenquelle)
     anlagen = await q.anlagen()
-    assert [a.id for a in anlagen] == [ID, "demo-2"]   # VERTRAG-WOW: zweite Anlage ohne Speicher und Wallbox
+    # VERTRAG-WOW: zweite Anlage ohne Speicher und Wallbox; Gemeinschaft (B1): dritte mit GEA
+    assert [a.id for a in anlagen] == [ID, "demo-2", "demo-3"]
     for anlage in anlagen:
         vertrag.anlage(json_daten(anlage))
     assert anlagen[0].hat_wallbox and anlagen[0].speicher_kwh
     assert not anlagen[1].hat_wallbox and anlagen[1].speicher_kwh is None
+    assert not anlagen[2].hat_wallbox and anlagen[2].speicher_kwh == 15.0
 
 
 async def test_unbekannte_anlage_wirft_key_error():

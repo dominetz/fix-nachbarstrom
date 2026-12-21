@@ -1,12 +1,17 @@
 """Beispieldaten für die Kunden-App (DATENQUELLE=demo). Keine echten Kunden.
 
-Zwei erfundene Anlagen, beide sieht der Demo-Kunde (demo/demo):
-- "demo-1" (Familie Muster, Rankweil): 9,9 kWp nach Süden, Speicher 10 kWh, Wallbox.
+Drei erfundene Anlagen, alle sieht der Demo-Kunde (demo/demo):
+- "demo-1" (Familie Muster, Rankweil): 9,9 kWp nach Süden, Speicher 10 kWh, Wallbox,
+  Huawei SmartAssistant.
 - "demo-2" (Familie Beispiel, Feldkirch): 7,2 kWp nach Südwesten, ohne Speicher und ohne
   Wallbox, damit sich "Speicher nachrüsten" vorführen lässt. Andere Lastkurve: Familie mit
   Homeoffice (tagsüber mehr Grundlast, Kochen zu Mittag, mehr Wäsche).
-Koordinaten der Anlagen nur auf Ortsebene. Beide Orte liegen im Rheintal, 5 km auseinander,
-und teilen sich deshalb das Wetter des Tages (gleicher Zufallsgenerator).
+- "demo-3" (Haus Sonnenhof, Götzis): 19,8 kWp nach Süden auf einem Mehrparteienhaus, Speicher
+  15 kWh, hinter dem Allgemeinzähler. Der Überschuss geht über eine Gemeinschaftliche
+  Erzeugungsanlage (GEA) an 6 Wohnungen; die Werte dazu erfindet gea.GeaDemo
+  (VERTRAG-GEMEINSCHAFT.md 5.3 und 9.1). Last ist der Allgemeinstrom des Hauses.
+Koordinaten der Anlagen nur auf Ortsebene. Alle Orte liegen im Rheintal, höchstens 6 km
+auseinander, und teilen sich deshalb das Wetter des Tages (gleicher Zufallsgenerator).
 
 Die Werte sind ausgedacht, aber plausibel und reproduzierbar: Jeder Tag kommt aus einem
 Zufallsgenerator, dessen Startwert aus Anlage und Datum gebildet wird. Derselbe Tag liefert
@@ -19,7 +24,7 @@ Modell je 5-Minuten-Schritt:
 - Haus: Grundlast, Spitzen am Morgen, zu Mittag und am Abend, Geräte (Waschmaschine,
   Geschirrspüler, Trockner, Backofen, Wasserkocher …), im Winter mehr Licht.
 - Wallbox (nur demo-1): an manchen Abenden lädt das Auto mit 11 kW.
-- Speicher (nur demo-1): lädt mit Überschuss, entlädt für das Haus, SoC zwischen 10 und 100 %.
+- Speicher (demo-1 und demo-3): lädt mit Überschuss, entlädt für das Haus, SoC zwischen 10 und 100 %.
   Annahme: Die Wallbox wird nicht aus dem Speicher versorgt (übliche Einstellung, sonst
   wäre der Speicher nach einer halben Stunde Autoladen leer).
 - Netz: was fehlt, kommt aus dem Netz; was übrig bleibt, wird eingespeist.
@@ -28,6 +33,9 @@ In jedem Schritt gilt pv + entladen + bezug = haus + wallbox + laden + einspeisu
 (Werte auf W gerundet). Die Tagesbilanz ist die Summe der 5-Minuten-Werte × 5/60 h,
 ausgewertet mit modelle.bilanz_berechnen (Formeln in VERTRAG.md). Den Verbrauch kann man aus
 den Punkten nachrechnen, wenn man wallbox_kw mitzählt (verbrauch = haus + wallbox).
+Dazu die optionalen Tageswerte aus VERTRAG-GEMEINSCHAFT.md 4.1: Speicher laden und entladen
+(ohne Speicher 0), Wallbox und davon Sonnenstrom Σ max(wallbox − bezug; 0) × 5/60 h (nur mit
+Wallbox, sonst None: Netzbezug zählt zuerst für das Auto).
 
 Rechenzeit: Ein Tag kostet einige Millisekunden. Einblicke und Jahresrückblick brauchen bis zu
 24 Monate; deshalb merkt sich die Datenquelle die Bilanz jedes vergangenen Tages (die ändert
@@ -57,6 +65,8 @@ ANLAGE = Anlage(
     inbetriebnahme=date(2025, 4, 23),
     breitengrad=47.27,
     laengengrad=9.64,
+    hat_smartassistant=True,     # Gemeinschaft (B1): VERTRAG-GEMEINSCHAFT.md 9.1
+    hat_ladestation=True,
 )
 ANLAGE_2 = Anlage(
     id="demo-2",
@@ -68,6 +78,22 @@ ANLAGE_2 = Anlage(
     inbetriebnahme=date(2024, 9, 3),
     breitengrad=47.24,
     laengengrad=9.60,
+    hat_smartassistant=False,
+    hat_ladestation=False,
+)
+# Gemeinschaft (B1): Mehrparteienhaus mit GEA, der Kunde ist Betreiber (VERTRAG-GEMEINSCHAFT.md 9.1)
+ANLAGE_3 = Anlage(
+    id="demo-3",
+    name="Haus Sonnenhof, Götzis",
+    ort="Götzis",
+    leistung_kwp=19.8,
+    speicher_kwh=15.0,
+    hat_wallbox=False,
+    inbetriebnahme=date(2025, 2, 14),
+    breitengrad=47.33,
+    laengengrad=9.63,
+    hat_smartassistant=False,
+    hat_ladestation=False,
 )
 
 # Standort und Dach von demo-1 (die Simulation rechnet seit jeher mit 47,3° N; die Anlage zeigt
@@ -82,7 +108,7 @@ ALBEDO = 0.2           # Rückstrahlung des Bodens
 WIRKUNGSGRAD = 0.88
 WECHSELRICHTER_KW = 10.0
 
-# Speicher (z. B. LUNA2000-10) und Wallbox von demo-1
+# Speicher (z. B. LUNA2000-10, bei demo-3 LUNA2000-15 mit derselben Leistung) und Wallbox von demo-1
 SPEICHER_KW = 5.0      # höchste Lade- und Entladeleistung
 SOC_MIN = 10.0
 SOC_MAX = 100.0
@@ -319,6 +345,20 @@ def _haushalt_2(rng: random.Random, datum: date) -> _Haushalt:
     return _Haushalt(0.15 + 0.05 * winter, tuple(spitzen), tuple(geraet.liste), None)
 
 
+# Gemeinschaft (B1): Allgemeinstrom von demo-3 nach VERTRAG-GEMEINSCHAFT.md 9.1
+def _haushalt_3(rng: random.Random, datum: date) -> _Haushalt:
+    """demo-3: Allgemeinstrom eines Mehrparteienhauses mit 6 Wohnungen (die Wohnungen selbst hängen
+    an eigenen Zählern). Lift, Lüftung, Heizungspumpen und Router als Grundlast, im Winter mehr;
+    Stiegenhauslicht von 18 bis 22 Uhr, im Winter bis 0,3 kW; in der Waschküche 0 bis 3
+    Waschgänge zwischen 8 und 20 Uhr, je Gang wie die Waschmaschine von demo-1."""
+    winter = _winteranteil(datum)
+    geraet = _Geraete()
+    geraet(18.0, [(240, 0.3 * winter)])
+    for _ in range(rng.randint(0, 3)):
+        geraet(rng.uniform(8.0, 18.3), [(20, 2.0), (70, 0.25), (10, 0.5)])
+    return _Haushalt(0.30 + 0.10 * winter, (), tuple(geraet.liste), None)
+
+
 def _hauslast(haushalt: _Haushalt, ortsstunde: float, rauschen: float) -> float:
     mitte = ortsstunde + 2.5 / 60
     last = haushalt.grundlast + rauschen
@@ -354,7 +394,10 @@ _PROFIL_1 = _Profil(ANLAGE, BREITE, LAENGE, NEIGUNG, AUSRICHTUNG, WIRKUNGSGRAD, 
 # Südwestdach mit 25°, Wechselrichter 6 kW (bei 7,2 kWp kappt er an klaren Sommermittagen etwas).
 _PROFIL_2 = _Profil(ANLAGE_2, 47.24, 9.60, 25.0, 215.0, 0.87, 6.0,
                     _haushalt_2, wetter_saat="demo-1", meldung_praefix="demo-2")
-PROFILE = {p.anlage.id: p for p in (_PROFIL_1, _PROFIL_2)}
+# Gemeinschaft (B1): Süddach mit 20°, Wechselrichter 17 kW (VERTRAG-GEMEINSCHAFT.md 9.1)
+_PROFIL_3 = _Profil(ANLAGE_3, 47.33, 9.63, 20.0, 180.0, 0.87, 17.0,
+                    _haushalt_3, wetter_saat="demo-1", meldung_praefix="demo-3")
+PROFILE = {p.anlage.id: p for p in (_PROFIL_1, _PROFIL_2, _PROFIL_3)}
 
 
 # ---------------------------------------------------------------------------
@@ -473,7 +516,8 @@ def _simulieren_ohne_speicher(profil: _Profil, datum: date) -> list[_Schritt]:
     return schritte
 
 
-def _bilanz(datum: date, schritte: list[_Schritt]) -> Tagesbilanz:
+def _bilanz(datum: date, schritte: list[_Schritt], *, wallbox: bool) -> Tagesbilanz:
+    """Tagesbilanz aus den Schritten; `wallbox`: die Anlage hat Ladewerte (sonst wallbox_kwh None)."""
     dt = STUNDEN_JE_SCHRITT
     return bilanz_berechnen(
         datum,
@@ -481,6 +525,11 @@ def _bilanz(datum: date, schritte: list[_Schritt]) -> Tagesbilanz:
         verbrauch_kwh=sum(s.haus + s.wallbox for s in schritte) * dt,
         netz_bezug_kwh=sum(s.bezug for s in schritte) * dt,
         einspeisung_kwh=sum(s.einspeisung for s in schritte) * dt,
+        # Gemeinschaft (B1): optionale Tageswerte, VERTRAG-GEMEINSCHAFT.md 4.1
+        speicher_laden=sum(s.laden for s in schritte) * dt,
+        speicher_entladen=sum(s.entladen for s in schritte) * dt,
+        wallbox=sum(s.wallbox for s in schritte) * dt if wallbox else None,
+        wallbox_sonne=sum(max(s.wallbox - s.bezug, 0.0) for s in schritte) * dt if wallbox else None,
     )
 
 
@@ -511,7 +560,7 @@ def _datum_text(tag: date) -> str:
 # ---------------------------------------------------------------------------
 
 class DemoDatenquelle:
-    """Datenquelle mit erfundenen, reproduzierbaren Werten für die Anlagen "demo-1" und "demo-2".
+    """Datenquelle mit erfundenen, reproduzierbaren Werten für die Anlagen "demo-1" bis "demo-3".
 
     `jetzt` liefert die aktuelle Zeit (für Tests einstellbar), Standard: config.jetzt().
     """
@@ -563,7 +612,7 @@ class DemoDatenquelle:
                       wallbox_kw=s.wallbox if wallbox else None)
             for s in schritte
         ]
-        bilanz = _bilanz(datum, schritte)
+        bilanz = _bilanz(datum, schritte, wallbox=wallbox)
         if schritte and datum < jetzt.date():
             self._bilanzen[(anlage_id, datum)] = bilanz
         return Tagesverlauf(datum=datum, punkte=punkte, bilanz=bilanz)
@@ -608,7 +657,7 @@ class DemoDatenquelle:
         schluessel = (profil.anlage.id, datum)
         if datum < jetzt.date() and schluessel in self._bilanzen:
             return self._bilanzen[schluessel]
-        bilanz = _bilanz(datum, self._tag_bis_jetzt(profil, datum, jetzt))
+        bilanz = _bilanz(datum, self._tag_bis_jetzt(profil, datum, jetzt), wallbox=profil.anlage.hat_wallbox)
         if datum < jetzt.date() and datum >= profil.anlage.inbetriebnahme:
             self._bilanzen[schluessel] = bilanz
         return bilanz

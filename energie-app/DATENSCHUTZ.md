@@ -1,10 +1,12 @@
 # Datenschutz: Kurzbewertung der Energie-App (DSGVO)
 
-Stand 17.12.2026 (mit WOW-Runde: Live-Szene, Einblicke, Jahresrückblick; neu: Huawei-API-Vertrag in
-Abschnitt 4), Grundlage: Code in diesem Ordner und die Huawei-Unterlagen vom 17.12.2026 (nicht im
-Repo). Nur Fakten und offene Punkte, **keine Rechtsberatung**. Annahmen sind als *Annahme*
-gekennzeichnet. Vor dem Echtbetrieb rechtlich prüfen lassen. Der Demo-Modus verarbeitet keine echten
-Kundendaten (erfundene Anlagen `demo-1` und `demo-2`).
+Stand 21.12.2026 (mit WOW-Runde: Live-Szene, Einblicke, Jahresrückblick; Huawei-API-Vertrag in
+Abschnitt 4; neu: Gemeinschafts-Runde mit Datenbank, Freunden, Einstellungen, Vergleich, GEA, Wallbox und
+Huawei OAuth in Abschnitt 5), Grundlage: Code in diesem Ordner und die Huawei-Unterlagen vom 17.12.2026
+(nicht im Repo). Nur Fakten und offene Punkte, **keine Rechtsberatung**. Annahmen sind als *Annahme*
+gekennzeichnet, Punkte für die Juristin mit **juristisch prüfen**. Vor dem Echtbetrieb rechtlich prüfen
+lassen. Der Demo-Modus verarbeitet keine echten Kundendaten (erfundene Anlagen `demo-1` bis `demo-3`,
+erfundene Freunde und Vergleichsanlagen).
 
 ## 1. Welche personenbezogenen Daten die App verarbeitet
 
@@ -20,16 +22,36 @@ zeigen sie den Tagesablauf (wann jemand zu Hause ist, Urlaub, Autoladen).
 | Koordinaten der Anlage, auf 2 Nachkommastellen gerundet (ca. 1 km, Ortsebene) | Huawei, Anlagenliste | Arbeitsspeicher, bis 24 h; **an die App** (`breitengrad`/`laengengrad`) | Sonnenstand und Himmel in der Live-Szene |
 | Weitere Felder der Anlagenliste: Kontaktperson, Kontaktweg, genaue Koordinaten (laut Beispielantwort, Quelle [IO] in `huawei/client.py`) | Huawei | Arbeitsspeicher, 24 h, **nicht** an die App | keiner (siehe 3.8) |
 | Abgeleitete Einblicke: geschätzter Vorteil in €, CO2, Rekorde, Serie, Abzeichen, Tipps, Speicher-Potenzial, Jahresrückblick (bis 24 Monate bzw. jedes Jahr seit der Inbetriebnahme) | aus den Messwerten berechnet | Arbeitsspeicher, 1 min bis 24 h | Anzeige; Tipps mit Angeboten siehe 3.12 |
-| Merker der App: gesehene Abzeichen, ausgeblendete Tipps, gezeigte Rekord-Feier (Anlagen-ID, Abzeichen- bzw. Tipp-ID, Datum; keine Messwerte) | App | `localStorage` des Geräts: Tipp und Feier bis zum Folgetag, Abzeichen bis zum Abmelden; Abmelden und Ablauf der Sitzung löschen sie (`vergissMerker` in `static/app.js`) | Anzeige nicht wiederholen |
+| Merker der App: gesehene Abzeichen, ausgeblendete Tipps, gezeigte Rekord-Feier (`fixpv.abzeichen.*`, `fixpv.tipp.*`, `fixpv.feier.*`: Anlagen-ID, Abzeichen- bzw. Tipp-ID, Datum; keine Messwerte); seit der Gemeinschafts-Runde auch die zuletzt gesehene Stufe je Anlage und Kategorie (`fixpv.stufe.*`), ausgeblendete Produkt-Hebel und SmartAssistant-Karte mit Datum (`fixpv.hebel.*`, `fixpv.angebot.*`) und die Antwort auf die Warmwasser-Frage (`fixpv.warmwasser.*`: Strom, Wärmepumpe oder anders; geht nie an den Server) | App | `localStorage` des Geräts: Tipp und Feier bis zum Folgetag, Hebel und SmartAssistant-Karte bis zum gemerkten Datum (höchstens 12 Monate), Abzeichen, Stufen und Warmwasser-Antwort bis zum Abmelden; Abmelden und Ablauf der Sitzung löschen sie (`vergissMerker` in `static/app.js`) | Anzeige nicht wiederholen, Schätzung der SmartAssistant-Karte |
+| Einladungscode aus einem geöffneten Link (`#einladung/<code>`) | Link eines Freundes | `sessionStorage` des Tabs (`fixpv.einladung`), bis die App die Einladung nach der Anmeldung öffnet; Abmelden und Schließen des Tabs löschen ihn auch. Die Adresse zeigt ihn gleich nach dem Öffnen nicht mehr (`#live`); im Browserverlauf kann der Link bleiben, der Code gilt aber nur einmal und 7 Tage | Einladung nach der Anmeldung öffnen (5.2) |
+| Benutzername und Zeitpunkte von Änderungen (Bremsen): Einstellungen speichern, Einladungen erstellen, Codes prüfen oder annehmen, FusionSolar verbinden | jede dieser Anfragen | Arbeitsspeicher, 1 h (Einladungen erstellen: 24 h); ein Neustart leert ihn; nicht ins Log | Schutz vor Missbrauch und Durchprobieren von Codes |
 | Sitzungs-Cookie: Benutzername und Ablauf, signiert, nicht verschlüsselt | Server → Browser | Browser, 30 Tage (`SITZUNG_TAGE`) | Anmeldung |
 | IP-Adresse, Zeit, Pfad mit Anlagen-ID und Datum, Statuscode | jede Anfrage | Zugriffsprotokoll von uvicorn → Docker-Log; **ohne Rotation unbegrenzt** | Betrieb, Fehlersuche, Sicherheit |
 | IP-Adresse und eingegebener Benutzername bei Anmeldeversuchen | Login | Arbeitsspeicher, 15 min nach dem letzten Versuch (gelöscht beim nächsten Anmeldeversuch danach); ins Log nur die IP, wenn die Bremse greift | Schutz vor Durchprobieren |
 | Gewählte Anlagen-ID (`fixpv.anlage`) | App | `localStorage` des Geräts, bis zum Abmelden oder Ablauf der Sitzung | Auswahl merken |
+| Einstellungen je Kunde: Benutzername, zufällige Kennung (12 Zeichen, für Freundschaften), Anzeigename (nur wenn vom Namen in `ENERGIE_KUNDEN` abweichend), Wahl zu Vergleich und Angeboten, Werte für Freunde, für Freunde freigegebene Anlagen-IDs, Zeit der Änderung | Kunde; die Zeile entsteht beim ersten Aufruf von Einstellungen oder Freunden | `energie.db`, Tabelle `kunden`, bis zur Löschung (5.7) | Freunde, Widerspruch zum Vergleich, Abwahl der Angebote (5.2, 5.3) |
+| Freundschaften: die zwei Benutzernamen, seit wann | Annahme einer Einladung | `energie.db`, `freundschaften`, bis einer der beiden sie beendet oder gelöscht wird; fehlt ein Konto in `ENERGIE_KUNDEN`, ist sie sofort unsichtbar | Anzeige bei Freunden (5.2) |
+| Einladungen: zufällige ID, SHA-256 des Codes (nie der Code), einladender und annehmender Benutzer, Zeiten | Kunde | `energie.db`, `einladungen`; gilt 7 Tage, gelöscht 30 Tage nach Ablauf oder Annahme | Einmal-Code prüfen, Grenzen (5.2) |
+| Stand der Stufen je Anlage für Freunde: Datum, Stufe je Kategorie außer Gemeinschaft, Werte wie „62,6 %“ | beim Abruf der eigenen Einblicke berechnet | `energie.db`, `stufen_stand`, nur solange die Anlage mit mindestens einem Freund geteilt ist (sonst sofort bzw. beim täglichen Aufräumen gelöscht); Werte sehen Freunde nur mit Freigabe | Anzeige bei Freunden ohne Huawei-Abruf (5.2) |
+| Kontingent-Zähler: Benutzer, Art (Basis, Steuerung), UTC-Tag, Anzahl | App (Wallbox-Änderungen, Abrufe über OAuth) | `energie.db`, `kontingent`, 30 Tage | Grenzen von Huawei je Eigentümer einhalten (5.5) |
+| Huawei-Tokens je Eigentümer (Zugang, Erneuerung) mit Ablauf und „verbunden seit“; offene Anmelde-Zustände nur als Hash | Huawei OAuth nach Freigabe durch den Eigentümer | `energie.db`, `huawei_token` mit AES-GCM verschlüsselt (Schlüssel `TOKEN_SCHLUESSEL` nur in der Server-Umgebung), bis „Verbindung trennen“, abgelehnter Erneuerung oder Löschung; Zustände 10 min | Steuerbefehle, in dieser Runde noch keine (5.5) |
+| Vergleichstabellen `vergleich.json`: Quantile P1 bis P99, Median und Anzahl je Kategorie, Zeitraum und Gruppe (ab 20 Anlagen), Summen über alle Anlagen; keine Einzelwerte | wöchentlich aus den Messwerten aller Anlagen ohne Widerspruch (nur Huawei-Betrieb) | `DATEN_ORDNER`, bis zum nächsten Lauf (überschrieben) | Vergleichsbänder wie „Top 20 %“ (5.3) |
+| GEA-Summen je Monat und Jahr (abgegeben, im Haus genutzt, ins Netz, Verbrauch der Wohnungen nur ab 3 Wohnungen), Name der GEA, Datenstand | Nachbarstrom-Plattform (`GEA_URL`) oder Datei (`GEA_ORDNER`), Werte des Netzbetreibers (EDA) | Arbeitsspeicher: laufendes Jahr 24 h, Vorjahre 7 Tage; Dateien legt FIX PV selbst ab; keine Datenbank | Anzeige für den Betreiber der GEA (5.4) |
 
-Nicht verarbeitet (geprüft): keine Tracker, keine Analyse, keine Datenbank, keine Dateien auf dem
-Server, keine Anfragen an fremde Server aus der App (CSP erlaubt nur die eigene Adresse). Der
-Service Worker speichert nur App-Dateien, keine Messwerte. Ins Log kommen keine Passwörter, Tokens,
-Benutzernamen oder Messwerte. Huawei-Zugangsdaten stehen nur in der Server-Umgebung.
+Dateien auf dem Server gibt es seit der Gemeinschafts-Runde, aber nur im Ordner `DATEN_ORDNER` (Standard
+`./daten`, im Image `/app/daten` als Volume; Rechte 0700): die SQLite-Datei `energie.db` (0600, daneben
+`-wal` und `-shm`) mit den Tabellen oben und `vergleich.json`. Messwerte, Meldungen und GEA-Werte hält der
+Server weiter nur im Arbeitsspeicher. Die Datenbank selbst ist nicht verschlüsselt (nur die Tokens darin):
+Datenträger beim Hoster verschlüsseln, Sicherungen wie die Datenbank schützen und mit denselben Fristen
+löschen (**juristisch prüfen**: Frist für Sicherungen). Nicht verarbeitet (geprüft): keine Tracker, keine
+Analyse, keine Verbindung zu sozialen Netzwerken (Einladungslinks gibt der Kunde selbst weiter), keine
+Anfragen an fremde Server aus der App (CSP erlaubt nur die eigene Adresse). Der Service Worker speichert
+nur App-Dateien, keine Messwerte. Ins Log kommen keine Passwörter, Tokens, Einladungscodes, Anzeigenamen
+oder Messwerte, Benutzernamen nur beim Verbinden und Trennen der FusionSolar-Freigabe, auch wenn die App
+selbst trennt, weil Huawei die Erneuerung ablehnt oder die gespeicherte Freigabe nicht mehr lesbar ist
+(5.5). Bei Fehlern stehen dort Anlagen-IDs (Einblicke, Stufen für Freunde, Wallbox) bzw. GEA-Schlüssel und
+Jahr mit der Art des Fehlers, ohne Werte.
+Huawei-Zugangsdaten und `GEA_TOKEN` stehen nur in der Server-Umgebung.
 
 ## 2. Empfänger und Orte
 
@@ -49,6 +71,15 @@ Benutzernamen oder Messwerte. Huawei-Zugangsdaten stehen nur in der Server-Umgeb
   beginnt der Zeitraum mit dem Tag der Inbetriebnahme.
 - **Nachbarstrom-Seite** (`NACHBARSTROM_URL`, nur https): Link in einem Tipp. Beim Öffnen sieht diese
   Seite die IP-Adresse; die App gibt keine Daten mit (kein Referrer, keine Parameter).
+- **Freunde** (erst nach angenommener Einladung): Anzeigename, „Freunde seit“, je freigegebener Anlage
+  „Anlage“ bzw. „Anlage 1, 2 …“ mit den Stufen außer Gemeinschaft und dem Datum ihres Stands, Werte nur
+  mit Freigabe; nie Ort, Anlagenname, Anlagen-ID, Vergleich oder GEA-Zahlen. Das Datum zeigt ungefähr, wann
+  jemand mit Zugang zur Anlage zuletzt die Einblicke geöffnet hat. Standard-Anzeigename ist der Name aus
+  `ENERGIE_KUNDEN` (oft „Familie …“), änderbar in den Einstellungen (5.2).
+- **Andere Kunden** sehen im Vergleich nur Bänder („Top 20 %“) über mindestens 20 Anlagen, nie Werte,
+  Ränge oder Namen einzelner (5.3).
+- **Nachbarstrom-Plattform** (`GEA_URL`, nur https): Der Server holt dort die GEA-Summen; in der Anfrage
+  stehen nur GEA-Schlüssel, Jahr und das Token von FIX PV, keine Kundendaten (5.4).
 
 ## 3. Was für den Echtbetrieb fehlt
 
@@ -74,14 +105,14 @@ Benutzernamen oder Messwerte. Huawei-Zugangsdaten stehen nur in der Server-Umgeb
    die Huawei-API (Quelle, Zustimmung, Speicherdauer).
 5. **Löschkonzept:**
    - Vertragsende: Zugang aus `ENERGIE_KUNDEN` (später CRM) entfernen und neu starten (die
-     Einstellung wird beim Start gelesen). Danach gelten seine Sitzungen nicht mehr, der Server prüft
+     Einstellung wird beim Start gelesen), dazu `python -m energie.freunde --loeschen <benutzer>` (5.7). Danach gelten seine Sitzungen nicht mehr, der Server prüft
      die Kundenliste bei jeder Anfrage. Benutzernamen nicht innerhalb von `SITZUNG_TAGE` neu vergeben,
      sonst gilt ein altes Cookie für den neuen Kunden. Dazu die Anlage vom API-Konto lösen
      (Abschnitt 4, Nr. 2).
    - Logs: Rotation und Frist festlegen, z. B. `docker run --log-opt max-size=10m --log-opt max-file=3`.
      *Annahme:* 14 Tage genügen für Fehlersuche und Angriffserkennung. Nötig auch wegen Vertrag 5.4a
      und 6.3 (Abschnitt 4, Nr. 3).
-   - Arbeitsspeicher: flüchtig, ein Neustart leert alles.
+   - Arbeitsspeicher: flüchtig, ein Neustart leert ihn; `DATEN_ORDNER` bleibt (Fristen in Abschnitt 1).
    - Gerät: Abmelden und Ablauf der Sitzung löschen die Merker `fixpv.*` (gewählte Anlage, Feier,
      Abzeichen, Tipps) außer dem Hinweis `fixpv.ios-hinweis` (`vergissMerker` in `static/app.js`).
      Das Cookie entfernt der Server beim Abmelden aus dem Browser; ohne Netz bleibt es bis zum Ablauf.
@@ -118,7 +149,9 @@ Benutzernamen oder Messwerte. Huawei-Zugangsdaten stehen nur in der Server-Umgeb
     Kunde selbst schreibt. Prüfen, ob dafür Zweck, Rechtsgrundlage und eine Abwahl in der
     Datenschutzerklärung stehen müssen. Vertrag 6.3 verlangt, Werbung in der Datenschutzerklärung zu
     beschreiben, und bindet die Daten an den Zweck. Vorschlag: in der Zustimmung (Abschnitt 4, Nr. 2)
-    als eigener, abwählbarer Punkt.
+    als eigener, abwählbarer Punkt. Umgesetzt: Schalter „Hinweise auf Angebote“ in den Einstellungen,
+    Standard an; aus heißt keine Produkt-Hebel und keine SmartAssistant-Werbekarte. Standard an
+    (Werbung): **juristisch prüfen**.
 
 ## 4. Huawei-API-Vertrag: Folgen für die App
 
@@ -205,6 +238,8 @@ Rechtsberatung: Punkte mit „Juristin“ vor dem Start mit Kunden prüfen lasse
    | Teilbild und Teilen | *Annahme:* zulässig, wenn der Nutzer der Eigentümer oder von ihm berechtigt ist: Er teilt selbst, je Bild auf Knopfdruck (Vertrag 5.3), ohne Name, Ort und ID (Abschnitt 2) | ja, Teilen nennen | Quellenhinweis „Daten: Huawei FusionSolar“ in App und Teilbild erwägen (Vertrag 5.4c, d): Juristin |
    | Zugriffsprotokoll mit Anlagen-ID, ohne Rotation unbegrenzt | nicht gedeckt (Vertrag 5.4a, 6.3) | nein | Rotation vor dem Start (3.5) |
    | E-Mail an FIX PV, interne `"*"`-Zugänge, Hoster | *Annahme:* zulässig: FIX PV selbst bzw. Auftragsverarbeiter mit Vertrag (3.3) | nein | interne Zugänge nur nach Bedarf (3.6) |
+   | Stand der Stufen für Freunde (`stufen_stand`) | Grenzfall: dauerhaft gespeicherte Ableitung (Vertrag 5.4a, b), anderen Nutzern gezeigt (5.3); nur Stufen, Werte nur auf Wunsch, nur nach Freigabe je Anlage | ja, Freunde nennen | **juristisch prüfen** (5.2) |
+   | Vergleichstabellen (`vergleich.json`) | Grenzfall: dauerhafte Auswertung über alle Anlagen (Vertrag 5.4a, b; Zweck 6.3), nur Quantile ab 20 Anlagen, keine Einzelwerte | ja, Vergleich und Widerspruch nennen | **juristisch prüfen** (5.3); Anlagen ohne App-Zugang nicht einbeziehen |
 
    Die eigene Marke darf FIX PV nach der Autorisierung durch den Eigentümer laut Huawei ohne
    Einschränkung zeigen (Huawei-Mail, Antwort 5); Vertrag 5.4c und d gelten trotzdem.
@@ -213,6 +248,8 @@ Rechtsberatung: Punkte mit „Juristin“ vor dem Start mit Kunden prüfen lasse
    Huawei (Vertrag 7.1), muss FIX PV die API sofort nicht mehr nutzen und alle
    zwischengespeicherten und gespeicherten Inhalte löschen (Vertrag 7.2). Ablauf: Container stoppen
    oder mit `DATENQUELLE=demo` neu starten (leert Zwischenspeicher, Monatsarchiv und Rohdaten);
+   in `DATEN_ORDNER` `vergleich.json`, die Tabelle `stufen_stand` und die Huawei-Tokens löschen (aus
+   Huawei-Daten abgeleitet bzw. von Huawei);
    `HUAWEI_BENUTZER` und `HUAWEI_PASSWORT` aus `.env` entfernen; im Portal dem API-Konto alle Anlagen
    entziehen oder es entfernen; Logs mit Anlagen-IDs löschen; Anlagen-IDs bei den App-Zugängen
    entfernen (*Annahme:* sie zählen als über die API bezogene Inhalte); Datum festhalten. Merker auf
@@ -237,3 +274,58 @@ Rechtsberatung: Punkte mit „Juristin“ vor dem Start mit Kunden prüfen lasse
    Konditionen aus Mails. Ob schon diese Hinweise unter Vertrag 4.2b fallen: Juristin. Die aktuelle
    Referenz findet der Firmen-Administrator im Portal unter *Company Management → Northbound
    Management → Developer Guide* (Referenz 2).
+
+## 5. Gemeinschaft: Datenbank, Freunde, Einstellungen, Vergleich, GEA, Wallbox, OAuth
+
+Stand 21.12.2026, Grundlage `VERTRAG-GEMEINSCHAFT.md` und der Code (`energie/datenbank.py`,
+`einstellungen.py`, `freunde.py`, `wallbox.py`, `vergleich.py`, `gea.py`, `huawei/oauth.py`,
+`huawei/kontingent.py`). Was gespeichert wird und wie lange: Tabelle in Abschnitt 1.
+
+1. **Datenbank.** Eine SQLite-Datei `energie.db` in `DATEN_ORDNER` (Ordner 0700, Datei 0600; ein
+   vorhandener Ordner mit Rechten für andere ergibt eine Warnung im Protokoll). Die App räumt selbst auf:
+   einmal am Tag Einladungen 30 Tage nach Ablauf oder Annahme und Stände der Stufen, die niemand mehr
+   sieht; dazu Kontingent-Zähler nach 30 Tagen und abgelaufene Anmelde-Zustände (`huawei/`). Nur der
+   Server-Prozess greift zu; Sicherungen enthalten dieselben Daten (Abschnitt 1). Gelöschte Zeilen
+   überschreibt SQLite mit Nullen (`secure_delete`); nach dem täglichen Aufräumen, dem Löschen eines Kunden
+   (Nr. 7) und dem Trennen von FusionSolar überträgt die App das WAL in die Datei und kürzt es
+   (`wal_checkpoint(TRUNCATE)`), damit Gelöschtes auch nicht in freien Seiten oder im `-wal` liegen bleibt.
+2. **Freunde.** Ein Kunde erstellt eine Einladung (Einmal-Code, 7 Tage gültig) und gibt den Link selbst
+   weiter; der Code steht nur im Anker der Adresse und im Körper von POST-Anfragen, also in keinem
+   Zugriffsprotokoll, und gespeichert ist nur sein SHA-256. Freunde werden beide erst mit der Annahme.
+   Jeder kann die Freundschaft beenden (für beide sofort), den Anzeigenamen ändern und je Anlage und für
+   die Werte freigeben. Der Anzeigename hat 2 bis 40 sichtbare Zeichen, ohne Steuer-, Richtungs- und
+   Füllzeichen, und darf nicht wie „FIX PV“ aussehen, auch nicht mit ähnlichen Zeichen (Schutz vor
+   Täuschung im Dialog „Einladung von …“). Konten mit `"*"` haben keine Freunde. Ein weitergeleiteter Link lässt einen
+   Fremden Freund werden; der Einladende sieht ihn in der Liste und kann ihn entfernen. *Annahme:*
+   Rechtsgrundlage ist die Einwilligung durch Einladen bzw. Annehmen und Freigeben (Art. 6 Abs. 1 lit. a).
+   **Juristisch prüfen:** Rechtsgrundlage, Speicherung abgeleiteter Stufen (`stufen_stand`), Löschfristen,
+   Anzeigename als personenbezogenes Datum (Standard ist der Name aus `ENERGIE_KUNDEN`) und Vertrag 5.3
+   (Inhalte anderen Nutzern zeigen), besonders wenn der App-Nutzer nicht der Eigentümer ist.
+3. **Einstellungen und Widerspruch zum Vergleich.** Der Vergleich ist für Kunden ohne eigene Wahl an
+   (`VERGLEICH_STANDARD`). *Annahme:* Rechtsgrundlage ist das berechtigte Interesse (Art. 6 Abs. 1 lit. f)
+   mit Widerspruch (Art. 21) in den Einstellungen statt einer Einwilligung. Ein Widerspruch wirkt sofort
+   für die Anzeige und ab dem nächsten Wochenlauf für die Tabellen; er gilt für alle Anlagen des Kunden,
+   ein `"*"`-Konto widerspricht nicht für andere. Anlagen ohne App-Zugang gehen im Huawei-Betrieb in die
+   Tabellen ein, ohne dass jemand widersprechen kann. **Juristisch prüfen:** berechtigtes Interesse statt
+   Einwilligung, Hinweis auf das Widerspruchsrecht (Art. 21 Abs. 4), Anlagen ohne App-Zugang, Verhältnis
+   zu Vertrag 5.3 und 5.4a für die Quantil-Tabellen und `stufen_stand` (Abschnitt 4, Nr. 3). „Hinweise auf
+   Angebote“ siehe 3.12.
+4. **GEA-Anzeige.** Werte des Netzbetreibers (EDA) über die Nachbarstrom-Plattform oder eine Datei, nur
+   Summen; unter 3 Wohnungen ohne den Verbrauch der Wohnungen; nie Zählpunkte, Gemeinschafts-ID, Namen
+   oder Werte einzelner Wohnungen; keine Datenbank, nicht an Freunde, nicht ins Teilbild oder Protokoll.
+   Nur der Kunde mit der GEA-Anlage sieht sie. **Juristisch prüfen:** GEA-Anzeige als zusätzlicher Zweck
+   im Auftragsverarbeitungsvertrag (Art. 28), Schwelle von 3 Wohnungen.
+5. **Huawei OAuth und Kontingent.** Verbindet ein Eigentümer FusionSolar, speichert die App seine Tokens
+   verschlüsselt (an Benutzer und Art gebunden); „Verbindung trennen“ löscht sie, einen Widerruf bei
+   Huawei sendet die App in dieser Runde nicht (in der FusionSolar-App möglich). Das Protokoll nennt beim
+   Verbinden und Trennen den Benutzernamen, nie Tokens, Codes oder Zustände. Die Kontingent-Zähler
+   enthalten nur Anzahlen. **Juristisch prüfen:** Speicherung der OAuth-Tokens (Zweck, Frist, solange
+   keine Steuerbefehle gesendet werden).
+6. **Wallbox.** Im Huawei-Betrieb liest und steuert die App keine Wallbox (keine Schnittstelle, Abschnitt
+   „Freunde, Einstellungen und Wallbox“ im README) und speichert dazu nichts. Im Demo-Modus sind Werte erfunden, Einstellungen liegen
+   nur im Arbeitsspeicher bis zum Tagesende. Jedes Übernehmen zählt im Kontingent (nur Anzahlen).
+7. **Löschen und Auskunft.** `python -m energie.freunde --loeschen <benutzer>` löscht Einstellungen,
+   Einladungen, Freundschaften, nicht mehr geteilte Stände und die Huawei-Verbindung des Benutzers, auch
+   aus freien Seiten und WAL der Datei (Nr. 1; Sicherungen nicht); die
+   Kontingent-Zähler (nur Anzahlen) laufen nach 30 Tagen ab. Eine Auskunft (Art. 15) über die Tabellen
+   geht heute nur von Hand (`sqlite3`); offen: Export für Auskunft und Übertragbarkeit (Art. 20).

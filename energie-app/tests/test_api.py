@@ -137,7 +137,7 @@ def test_login_demo_setzt_httponly_cookie_nur_fuer_https(demo):
     assert int(keks["max-age"]) == 30 * 86400          # SITZUNG_TAGE
     ich = demo.get("/api/ich")
     assert ich.status_code == 200 and ich.json() == antwort.json()
-    assert [a["id"] for a in demo.get("/api/anlagen").json()] == ["demo-1", "demo-2"]
+    assert [a["id"] for a in demo.get("/api/anlagen").json()] == ["demo-1", "demo-2", "demo-3"]
 
 
 def test_cookie_secure_0_fuer_lokale_tests_ueber_http(demo, monkeypatch):
@@ -253,7 +253,7 @@ def test_login_bremse_nach_vielen_fehlversuchen(demo, uhr):
 def test_alle_endpunkte_liefern_das_vertragsschema(demo):
     anmelden(demo)
     anlagen = demo.get("/api/anlagen").json()
-    assert len(anlagen) == 2
+    assert len(anlagen) == 3
     for i, anlage in enumerate(anlagen):
         vertrag.anlage(anlage, f"anlagen[{i}]")
 
@@ -315,7 +315,7 @@ def test_meldungstexte_der_demo_sachlich_und_mit_datum_wie_in_der_app(feste_zeit
 def test_fremde_anlage_404(demo, endpunkt):
     anmelden(demo)
     assert demo.get(f"/api/anlagen/NE%3D35436844/{endpunkt}").status_code == 404
-    assert demo.get(f"/api/anlagen/demo-3/{endpunkt}").status_code == 404
+    assert demo.get(f"/api/anlagen/demo-4/{endpunkt}").status_code == 404   # demo-3 gibt es seit Gemeinschaft (B1)
 
 
 def test_kunde_sieht_nur_eigene_anlagen_fremde_und_unbekannte_gleich_404(starten, huawei_betrieb):

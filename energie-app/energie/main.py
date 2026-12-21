@@ -28,9 +28,13 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers, MutableHeaders
 
 from . import auth, config
+from . import datenbank, einstellungen, freunde, wallbox  # Gemeinschaft (B2): Speicher, Einstellungen, Freunde, Wallbox
+from .huawei import oauth  # Gemeinschaft (B3): FusionSolar-Freigabe je Eigentümer (OAuth)
 from .cache import DatenquelleMitCache
 from .datenquelle import Datenquelle, datenquelle_aus_config
 from .einblicke import VerlaufUnvollstaendig
+from .einblicke import einblicke_filtern, rueckblick_filtern  # Gemeinschaft (B1): Filter je Kunde (6.3)
+from . import vergleich  # Gemeinschaft (B1): Wochenlauf des anonymen Vergleichs (5.2 Nr. 4)
 from .modelle import Anlage, Einblicke, Jahresrueckblick, LiveWerte, Meldung, Monatsverlauf, Tagesverlauf
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -156,13 +160,20 @@ async def meldungen(anlage_id: EigeneAnlage, quelle: Quelle) -> list[Meldung]:
 
 
 @api.get("/anlagen/{anlage_id}/einblicke")
-async def einblicke(anlage_id: EigeneAnlage, quelle: Quelle) -> Einblicke:
+async def einblicke(anlage_id: EigeneAnlage, quelle: Quelle, kunde: AngemeldeterKunde) -> Einblicke:
     """Ersparnis, CO2, Rekord, Serie, Abzeichen, Tipps, Speicher-Potenzial (alles geschätzt, mit Annahmen)."""
-    return await _abrufen(quelle.einblicke(anlage_id), anlage_id)
+    ergebnis = await _abrufen(quelle.einblicke(anlage_id), anlage_id)
+    # Gemeinschaft (B1): Stand der Stufen für Freunde merken (6.2), dann je Kunde filtern (6.3)
+    try:
+        freunde.stufen_merken(anlage_id, ergebnis.stufen)
+    except Exception as fehler:  # noqa: BLE001 - die Einblicke kommen trotzdem
+        log.warning("Stufen für Freunde nicht gemerkt (%s): %s", anlage_id, type(fehler).__name__)
+    wahl = einstellungen.lesen(kunde)
+    return einblicke_filtern(ergebnis, vergleich=wahl.vergleich, angebote=wahl.angebote)
 
 
 @api.get("/anlagen/{anlage_id}/jahr")
-async def jahresrueckblick(anlage_id: EigeneAnlage, quelle: Quelle,
+async def jahresrueckblick(anlage_id: EigeneAnlage, quelle: Quelle, kunde: AngemeldeterKunde,
                            jahr: Annotated[int | None, Query(ge=2000, le=2100)] = None) -> Jahresrueckblick:
     """Jahresrückblick, Standard laufendes Jahr. Zukunft oder vor dem Jahr der Inbetriebnahme → 422."""
     heute = quelle.jetzt().date()
@@ -172,7 +183,9 @@ async def jahresrueckblick(anlage_id: EigeneAnlage, quelle: Quelle,
     if jahr < (await _inbetriebnahme(quelle, anlage_id)).year:
         # Schützt wie bei Tag und Monat das Huawei-Abrufkontingent vor beliebig alten Jahren.
         raise HTTPException(422, "Für dieses Jahr gibt es noch keine Daten.")
-    return await _abrufen(quelle.jahresrueckblick(anlage_id, jahr), anlage_id)
+    rueckblick = await _abrufen(quelle.jahresrueckblick(anlage_id, jahr), anlage_id)
+    wahl = einstellungen.lesen(kunde)   # Gemeinschaft (B1): Filter je Kunde (6.3)
+    return rueckblick_filtern(rueckblick, vergleich=wahl.vergleich, angebote=wahl.angebote)
 
 
 @api.get("/kontakt")
@@ -385,13 +398,24 @@ def erstelle_app(datenquelle: Datenquelle | None = None, static_verzeichnis: Pat
     @asynccontextmanager
     async def lebenszyklus(app: FastAPI):
         auth.einstellungen_pruefen()
+        oauth.einstellungen_pruefen()   # Gemeinschaft (B3): mit Client-ID Pflicht: TOKEN_SCHLUESSEL, https-Adressen
+        # Gemeinschaft (B2): SQLite öffnen (ein falscher DATEN_ORDNER zeigt sich beim Start), Demo-Freunde
+        datenbank.datenbank()
+        freunde.demo_freunde_anlegen()
         if app.state.quelle is None:   # Fehler in der Konfiguration zeigen sich so schon beim Start
             app.state.quelle = _mit_cache(datenquelle_aus_config())
         vorwaermen = asyncio.create_task(_vorwaermen(app.state.quelle))
+        # Gemeinschaft (B1): Wochenlauf des Vergleichs nur mit echten Anlagen (VERTRAG-GEMEINSCHAFT.md 5.2 Nr. 4)
+        wochenlauf = (asyncio.create_task(vergleich.wochenlauf_schleife(app.state.quelle))
+                      if config.DATENQUELLE == "huawei" else None)
         yield
         vorwaermen.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await vorwaermen
+        if wochenlauf is not None:   # Gemeinschaft (B1)
+            wochenlauf.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await wochenlauf
         await app.state.quelle.schliessen()
 
     # API-Doku nur im Demo-Modus: Swagger-UI lädt Skripte von einem fremden CDN in die eigene Herkunft.
@@ -411,6 +435,11 @@ def erstelle_app(datenquelle: Datenquelle | None = None, static_verzeichnis: Pat
     app.add_middleware(_Sicherheitskoepfe)
     app.include_router(auth.router)
     app.include_router(api)
+    # Gemeinschaft (B2): /api/einstellungen, /api/freunde…, /api/anlagen/{id}/wallbox…
+    app.include_router(einstellungen.router)
+    app.include_router(freunde.router)
+    app.include_router(wallbox.router)
+    app.include_router(oauth.router)   # Gemeinschaft (B3): /api/huawei/verbindung…
     app.include_router(seiten)
     app.mount("/static", StaticFiles(directory=static_verzeichnis, check_dir=False), name="static")
     return app

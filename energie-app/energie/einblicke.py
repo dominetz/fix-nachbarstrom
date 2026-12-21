@@ -34,14 +34,29 @@ import math
 from collections.abc import Iterable
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Context, Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from . import config
-from .modelle import (Abzeichen, Anlage, Annahmen, Einblicke, Jahresrueckblick, LiveWerte, SpeicherPotenzial,
-                      Tagesbilanz, Tipp, bilanz_berechnen, bilanz_summe)
+from .modelle import (
+    Abzeichen,
+    Anlage,
+    Annahmen,
+    Einblicke,
+    Jahresrueckblick,
+    Kategorie,
+    LiveWerte,
+    SmartAssistantKarte,
+    SpeicherPotenzial,
+    Stufen,
+    Tagesbilanz,
+    Tipp,
+    bilanz_berechnen,
+    bilanz_summe,
+)
 
 if TYPE_CHECKING:   # nur für Typangaben: cache.py importiert dieses Modul
     from .cache import DatenquelleMitCache
+    from .gea import GeaAuswertung
 
 log = logging.getLogger(__name__)
 
@@ -124,6 +139,25 @@ def _cent(eur_kwh: float) -> str:
     return f"{_kurz(eur_kwh * 100)} ct"
 
 
+# Gemeinschaft (B1): Datum in Texten wie in der App (Intl de-AT): „20. Dezember 2026“, „April 2025“.
+MONATSNAMEN = ("Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+               "November", "Dezember")
+
+
+def datum_text(tag: date, mit_jahr: bool = True) -> str:
+    text = f"{tag.day}. {MONATSNAMEN[tag.month - 1]}"
+    return f"{text} {tag.year}" if mit_jahr else text
+
+
+def monat_text(tag: date, mit_jahr: bool = True) -> str:
+    return f"{MONATSNAMEN[tag.month - 1]} {tag.year}" if mit_jahr else MONATSNAMEN[tag.month - 1]
+
+
+def runden(wert: float, stellen: int = 0) -> float:
+    """Kaufmännisch gerundet (…5 vom Nullpunkt weg) wie _zahl(), als Zahl; stellen < 0 rundet auf Zehner usw."""
+    return float(_RUNDEN.quantize(Decimal(repr(float(wert))), Decimal(1).scaleb(-stellen)))
+
+
 def co2_faktor() -> tuple[float | None, str | None]:
     """CO2-Faktor nur mit belegter Quelle; 0 oder ohne Quelle: kein CO2 (None, None)."""
     faktor, quelle = config.CO2_KG_KWH, config.CO2_QUELLE
@@ -132,8 +166,9 @@ def co2_faktor() -> tuple[float | None, str | None]:
     return faktor, quelle
 
 
-def annahmen(vorlaeufig: bool = False) -> Annahmen:
-    """Annahmen samt einem Satz für die UI; `vorlaeufig`: ältere Monate fehlen noch."""
+def annahmen(vorlaeufig: bool = False, gea_satz: str | None = None) -> Annahmen:
+    """Annahmen samt einem Satz für die UI; `vorlaeufig`: ältere Monate fehlen noch. `gea_satz`: wie der
+    Vorteil bei einer GEA gerechnet ist (Gemeinschaft, B1: VERTRAG-GEMEINSCHAFT.md 5.3 Nr. 5)."""
     bezug, verguetung = config.BEZUGSPREIS_EUR_KWH, config.EINSPEISEVERGUETUNG_EUR_KWH
     faktor, quelle = co2_faktor()
     satz = f"Geschätzt mit {_cent(bezug)} Bezugspreis und {_cent(verguetung)} Einspeisevergütung je kWh"
@@ -142,17 +177,31 @@ def annahmen(vorlaeufig: bool = False) -> Annahmen:
     if faktor is not None:
         satz += f" und {_zahl(faktor * 1000)} g CO₂ je kWh Netzstrom ({quelle})"
     satz += "."
+    if gea_satz:
+        satz += f" {gea_satz}"
     if vorlaeufig:
         satz += " Ältere Monate werden noch geladen, bis dahin fehlen einzelne Werte."
     return Annahmen(bezugspreis_eur_kwh=bezug, einspeiseverguetung_eur_kwh=verguetung,
                     co2_kg_kwh=faktor, co2_quelle=quelle, hinweis=satz)
 
 
-def vorteil_eur(tage: Iterable[Tagesbilanz]) -> float:
+def vorteil_eur(tage: Iterable[Tagesbilanz], gea: "GeaAuswertung | None" = None) -> float:
     """Geschätzter Vorteil: selbst verbrauchter Sonnenstrom spart den Bezugspreis, eingespeister
-    bringt die Vergütung (Vertrag). Je Tag gerechnet, Werte nie negativ."""
-    return sum(max(t.eigenverbrauch_kwh, 0.0) * config.BEZUGSPREIS_EUR_KWH
-               + max(t.einspeisung_kwh, 0.0) * config.EINSPEISEVERGUETUNG_EUR_KWH for t in tage)
+    bringt die Vergütung (Vertrag). Je Tag gerechnet, Werte nie negativ.
+
+    Gemeinschaft (B1): Misst Huawei hinter dem Allgemeinzähler einer GEA, zählt der Anteil q der Einspeisung,
+    den die Wohnungen im Haus genutzt haben, mit dem GEA-Preis statt der Vergütung
+    (VERTRAG-GEMEINSCHAFT.md 5.3 Nr. 5)."""
+    bezug, verguetung = config.BEZUGSPREIS_EUR_KWH, config.EINSPEISEVERGUETUNG_EUR_KWH
+    korrigiert = gea is not None and gea.vorteil_korrigiert
+    summe = 0.0
+    for t in tage:
+        preis = verguetung
+        if korrigiert:
+            q, tarif = gea.anteil(t.datum)
+            preis = (1 - q) * verguetung + q * tarif
+        summe += max(t.eigenverbrauch_kwh, 0.0) * bezug + max(t.einspeisung_kwh, 0.0) * preis
+    return summe
 
 
 def _co2_kg(pv_kwh: float) -> float | None:
@@ -226,22 +275,75 @@ async def einblicke_berechnen(quelle: "DatenquelleMitCache", anlage: Anlage) -> 
     # Datum eines Abzeichens nur, wenn der ganze Verlauf seit der Inbetriebnahme vorliegt.
     datum_bekannt = vollstaendig and beginn <= anlage.inbetriebnahme
 
+    # Gemeinschaft (B1): GEA, Stufen mit Vergleich und Chronik, SmartAssistant (VERTRAG-GEMEINSCHAFT.md 5.1 bis 5.4)
+    gea_anlage = anlage.id in config.GEA_ZUORDNUNG
+    gea_daten = await _gea_auswertung(quelle, anlage, range(heute.year - 2, heute.year + 1))
+    erweiterung = _gemeinschaft_einblicke(anlage, alle, heute, vollstaendig=vollstaendig, hat_speicher=hat_speicher,
+                                          gea_daten=gea_daten, datum_bekannt=datum_bekannt)
+    if potenzial is not None and erweiterung.stufen_zeile:
+        potenzial = potenzial.model_copy(update={"stufen_zeile": erweiterung.stufen_zeile})
+
     ergebnis = Einblicke(
         datum=heute,
-        vorteil_heute_eur=_eur(vorteil_eur([heute_bilanz])),
-        vorteil_monat_eur=_eur(vorteil_eur(t for t in dieses_jahr if t.datum.month == heute.month)),
-        vorteil_jahr_eur=_eur(vorteil_eur(dieses_jahr)),
+        vorteil_heute_eur=_eur(vorteil_eur([heute_bilanz], gea_daten)),
+        vorteil_monat_eur=_eur(vorteil_eur((t for t in dieses_jahr if t.datum.month == heute.month), gea_daten)),
+        vorteil_jahr_eur=_eur(vorteil_eur(dieses_jahr, gea_daten)),
         co2_heute_kg=_co2_kg(heute_bilanz.pv_kwh),
         co2_jahr_kg=_co2_kg(sum(t.pv_kwh for t in dieses_jahr)),
         rekord_tag=rekord,
         heute_ist_rekord=heute_ist_rekord,
         serie_tage=serie,
-        abzeichen=abzeichen(anlage, alle, heute, serie, datum_bekannt),
+        abzeichen=abzeichen(anlage, alle, heute, serie, datum_bekannt) + erweiterung.chronik,
         tipps=tipps(anlage, live, hat_speicher, alle, heute, potenzial),
         speicher_potenzial=potenzial,
-        annahmen=annahmen(vorlaeufig=not vollstaendig),
+        annahmen=annahmen(vorlaeufig=not vollstaendig, gea_satz=_gea_satz(gea_anlage, gea_daten)),
+        stufen=erweiterung.stufen,
+        smartassistant=erweiterung.smartassistant,
+        gea=gea_daten.jahre.get(heute.year) if gea_daten is not None else None,
     )
     return ergebnis, vollstaendig and live is not None
+
+
+# ------------------------------------------------------------------ Gemeinschaft (B1): Stufen, GEA, SmartAssistant
+
+class _Erweiterung(NamedTuple):
+    stufen: Stufen | None
+    chronik: list[Abzeichen]
+    stufen_zeile: str | None
+    smartassistant: SmartAssistantKarte | None
+
+
+async def _gea_auswertung(quelle: "DatenquelleMitCache", anlage: Anlage,
+                          jahre: Iterable[int]) -> "GeaAuswertung | None":
+    """GEA-Daten nur für Anlagen in GEA_ZUORDNUNG; Fehler der Quelle ergeben None (ohne GEA weiter)."""
+    if anlage.id not in config.GEA_ZUORDNUNG:
+        return None
+    from . import gea  # erst hier: gea.py nutzt Hilfen aus diesem Modul
+    return await gea.auswertung(quelle, anlage.id, jahre)
+
+
+def _gea_satz(gea_anlage: bool, gea_daten: "GeaAuswertung | None") -> str | None:
+    """Satz für annahmen.hinweis: nur bei Anlagen mit GEA (5.3 Nr. 5)."""
+    if not gea_anlage:
+        return None
+    from . import gea
+    return gea_daten.satz() if gea_daten is not None else gea.SATZ_OHNE_GEA
+
+
+def _gemeinschaft_einblicke(anlage: Anlage, alle: list[Tagesbilanz], heute: date, *, vollstaendig: bool,
+                            hat_speicher: bool | None, gea_daten: "GeaAuswertung | None",
+                            datum_bekannt: bool) -> _Erweiterung:
+    """Stufen, Chronik und Speicher-Zeile nur mit vollständigem Verlauf (sonst wären Werte und Daten falsch);
+    die SmartAssistant-Karte ebenso, außer der Kunde hat schon einen."""
+    from . import smartassistant, stufen, vergleich
+    karte = smartassistant.karte(anlage, alle, heute, gea=anlage.id in config.GEA_ZUORDNUNG)
+    if karte is not None and karte.art != "vorhanden" and not vollstaendig:
+        karte = None
+    if not vollstaendig:
+        return _Erweiterung(None, [], None, karte)
+    ergebnis = stufen.berechnen(anlage, alle, heute, hat_speicher=hat_speicher, gea=gea_daten,
+                                tabellen=vergleich.tabellen_laden(heute), datum_bekannt=datum_bekannt)
+    return _Erweiterung(ergebnis.stufen, ergebnis.chronik, ergebnis.stufen_zeile, karte)
 
 
 async def _live_oder_none(quelle: "DatenquelleMitCache", anlage_id: str) -> LiveWerte | None:
@@ -520,6 +622,44 @@ def speicher_potenzial(anlage: Anlage, alle: list[Tagesbilanz], heute: date) -> 
     )
 
 
+def _kategorien_filtern(kategorien: Iterable[Kategorie], *, vergleich: bool, angebote: bool) -> None:
+    for kategorie in kategorien:
+        if not vergleich:
+            kategorie.vergleich = []
+            kategorie.vergleich_hinweis = None
+        if not angebote:
+            kategorie.hebel = [h for h in kategorie.hebel if not h.produkt]
+
+
+def einblicke_filtern(einblicke: Einblicke, *, vergleich: bool, angebote: bool) -> Einblicke:
+    """Gemeinschaft (B1): Einblicke nach den Einstellungen eines Kunden (VERTRAG-GEMEINSCHAFT.md 6.3), auf einer
+    Kopie, damit die zwischengespeicherte Antwort für andere Kunden unverändert bleibt."""
+    if vergleich and angebote:
+        return einblicke
+    kopie = einblicke.model_copy(deep=True)
+    if kopie.stufen is not None:
+        _kategorien_filtern(kopie.stufen.kategorien, vergleich=vergleich, angebote=angebote)
+    if not angebote:
+        if kopie.speicher_potenzial is not None:
+            kopie.speicher_potenzial.stufen_zeile = None
+        if kopie.smartassistant is not None and kopie.smartassistant.art != "vorhanden":
+            kopie.smartassistant = None
+    return kopie
+
+
+def rueckblick_filtern(rueckblick: Jahresrueckblick, *, vergleich: bool, angebote: bool) -> Jahresrueckblick:
+    """Gemeinschaft (B1): Jahresrückblick nach den Einstellungen eines Kunden (6.3), auf einer Kopie."""
+    if vergleich and angebote:
+        return rueckblick
+    kopie = rueckblick.model_copy(deep=True)
+    _kategorien_filtern(kopie.stufen, vergleich=vergleich, angebote=angebote)
+    if not vergleich:
+        kopie.vergleich_band = None
+    if not angebote:
+        kopie.stufen_schaetzung = None
+    return kopie
+
+
 # ------------------------------------------------------------------ Jahresrückblick
 
 async def jahresrueckblick_berechnen(quelle: "DatenquelleMitCache", anlage: Anlage,
@@ -534,7 +674,11 @@ async def jahresrueckblick_berechnen(quelle: "DatenquelleMitCache", anlage: Anla
     von = max((jahr, 1), (start.year, start.month))
     monate = _monate_von_bis(von, (bis.year, bis.month)) if von <= (bis.year, bis.month) else []
     vorjahr = _monate_von_bis((jahr - 1, 1), (jahr - 1, 12)) if start <= date(jahr - 1, 1, 1) else []
-    geladen = await quelle.monate(anlage.id, monate + vorjahr)
+    # Gemeinschaft (B1): Für Winter und Lebensleistung braucht die Story auch das Vorjahr, wenn die Anlage
+    # in ihm in Betrieb ging (VERTRAG-GEMEINSCHAFT.md 5.1).
+    vorjahr_ab_start = (_monate_von_bis((start.year, start.month), (jahr - 1, 12))
+                        if not vorjahr and start.year == jahr - 1 else [])
+    geladen = await quelle.monate(anlage.id, monate + vorjahr + vorjahr_ab_start)
     fehlend = [m for m in monate if m not in geladen]
     if fehlend:
         raise VerlaufUnvollstaendig(f"{anlage.id}: {len(fehlend)} Monate von {jahr} noch nicht geladen")
@@ -552,6 +696,14 @@ async def jahresrueckblick_berechnen(quelle: "DatenquelleMitCache", anlage: Anla
         if len(vorjahr_tage) >= VORJAHR_MINDESTANTEIL * (366 if calendar.isleap(jahr - 1) else 365):
             vorjahr_pv = round(sum(t.pv_kwh for t in vorjahr_tage), 1)
 
+    # Gemeinschaft (B1): GEA, Stufen des Jahres und Vergleich (VERTRAG-GEMEINSCHAFT.md 5.1 bis 5.3)
+    gea_anlage = anlage.id in config.GEA_ZUORDNUNG
+    gea_daten = await _gea_auswertung(quelle, anlage, range(jahr - 1, jahr + 1))
+    vorjahr_vollstaendig = all(m in geladen for m in vorjahr + vorjahr_ab_start)
+    stufen_teil = _gemeinschaft_jahr(anlage, tage, [t for m in vorjahr + vorjahr_ab_start if m in geladen
+                                                    for t in geladen[m].tage if start <= t.datum],
+                                     jahr, heute, vorjahr_vollstaendig=vorjahr_vollstaendig, gea_daten=gea_daten)
+
     # Unabhängigster Tag nur aus abgeschlossenen Tagen: Der angefangene heutige Tag hat mittags
     # leicht 100 %, abends sinkt der Wert wieder (wie bei den Abzeichen).
     mit_verbrauch = [t for t in tage if t.verbrauch_kwh > 0 and t.datum < heute]
@@ -565,12 +717,30 @@ async def jahresrueckblick_berechnen(quelle: "DatenquelleMitCache", anlage: Anla
         bester_tag=_bestes(tage, lambda t: t.pv_kwh),
         bester_monat=_bestes(monatsbilanzen, lambda t: t.pv_kwh),
         autarkster_tag=max(mit_verbrauch, key=lambda t: (t.autarkie_prozent, t.verbrauch_kwh), default=None),
-        vorteil_eur=_eur(vorteil_eur(tage)),
+        vorteil_eur=_eur(vorteil_eur(tage, gea_daten)),
         co2_kg=_co2_kg(sum(t.pv_kwh for t in tage)),
         vorjahr_pv_kwh=vorjahr_pv,
-        annahmen=annahmen(),
+        annahmen=annahmen(gea_satz=_gea_satz(gea_anlage, gea_daten)),
+        gea=gea_daten.jahre.get(jahr) if gea_daten is not None else None,
+        **stufen_teil,
     )
-    return rueckblick, vorjahr_geladen
+    return rueckblick, vorjahr_geladen and vorjahr_vollstaendig
+
+
+def _gemeinschaft_jahr(anlage: Anlage, tage: list[Tagesbilanz], vorjahr_tage: list[Tagesbilanz], jahr: int,
+                       heute: date, *, vorjahr_vollstaendig: bool, gea_daten: "GeaAuswertung | None") -> dict:
+    """Gemeinschaft (B1): Stufen des Jahres, Schätzzeile und Folie „vergleich“ für den Rückblick. Ohne das
+    ganze Vorjahr (Winter, Lebensleistung) bleiben die Stufen leer; die Antwort gilt dann nur kurz."""
+    from . import stufen, vergleich
+    tabellen = vergleich.tabellen_laden(heute)
+    felder: dict = {"vergleich_gemeinsam": vergleich.gemeinsam_folie(tabellen, jahr)}
+    if not vorjahr_vollstaendig:
+        return felder
+    alle = sorted([*vorjahr_tage, *tage], key=lambda t: t.datum)
+    ergebnis = stufen.jahr_berechnen(anlage, alle, jahr, heute, hat_speicher=None, gea=gea_daten, tabellen=tabellen)
+    felder.update(stufen=ergebnis.kategorien, stufen_hinweis=ergebnis.hinweis, stufen_schaetzung=ergebnis.schaetzung,
+                  vergleich_band=vergleich.story_band(ergebnis.kategorien, tabellen))
+    return felder
 
 
 def _tagesreihe(tage: Iterable[Tagesbilanz], erster: date, bis: date) -> list[float | None]:

@@ -23,12 +23,17 @@
   <link rel="stylesheet" href="/static/css/diagramme.css">
   <link rel="stylesheet" href="/static/css/szene.css">
   <link rel="stylesheet" href="/static/css/einblicke.css">
+  <link rel="stylesheet" href="/static/css/freunde.css">
+  <link rel="stylesheet" href="/static/css/wallbox.css">
   <!-- Module früh laden (sonst erst, wenn app.js gelesen ist); rueckblick.css lädt app.js nach dem Start nach -->
   <link rel="modulepreload" href="/static/js/format.js">
   <link rel="modulepreload" href="/static/js/sonne.js">
   <link rel="modulepreload" href="/static/js/szene.js">
   <link rel="modulepreload" href="/static/js/einblicke.js">
   <link rel="modulepreload" href="/static/js/rueckblick.js">
+  <link rel="modulepreload" href="/static/js/stufenmarke.js">
+  <link rel="modulepreload" href="/static/js/freunde.js">
+  <link rel="modulepreload" href="/static/js/wallbox.js">
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
@@ -129,6 +134,12 @@
 
       <!-- Live -->
       <section id="ansicht-live" class="ansicht" aria-labelledby="live-titel" hidden>
+        <!-- Rückmeldung nach der Freigabe in FusionSolar (#huawei/…); app.js setzt Symbol und Text -->
+        <div id="huawei-meldung" class="banner huawei-meldung" role="status" hidden>
+          <span class="banner-icon" aria-hidden="true"></span>
+          <p id="huawei-meldung-text"></p>
+          <button type="button" id="huawei-meldung-zu" class="huawei-meldung-zu" aria-label="Hinweis schließen" data-icon="schliessen"></button>
+        </div>
         <!-- Live-Szene (LiveSzene aus js/szene.js setzt role="img" und aria-label selbst) -->
         <div id="live-szene" class="live-szene laedt"></div>
 
@@ -311,6 +322,12 @@
         </div>
       </section>
 
+      <!-- Wallbox (nur bei Anlagen mit Ladestation; Inhalt aus js/wallbox.js) -->
+      <section id="ansicht-wallbox" class="ansicht" aria-labelledby="wallbox-titel" hidden>
+        <h2 id="wallbox-titel" class="ansicht-titel" tabindex="-1">Wallbox</h2>
+        <div id="wallbox-inhalt" class="wallbox-inhalt"></div>
+      </section>
+
       <!-- Meldungen -->
       <section id="ansicht-meldungen" class="ansicht" aria-labelledby="meldungen-titel" hidden>
         <h2 id="meldungen-titel" class="ansicht-titel" tabindex="-1">Meldungen</h2>
@@ -351,7 +368,22 @@
         <section class="karte anlage-info" aria-labelledby="anlage-info-titel">
           <h3 id="anlage-info-titel" class="karte-titel">Ihre Anlage</h3>
           <dl class="bilanz" id="anlage-info"></dl>
+          <!-- FusionSolar-Zugang (VERTRAG-GEMEINSCHAFT 7.6): nur bei verfuegbar, app.js füllt den Bereich -->
+          <div id="fusionsolar" class="fusionsolar" hidden>
+            <p class="karte-hinweis fusionsolar-text">Für Steuerbefehle braucht die App Ihre Freigabe in FusionSolar. Huawei erlaubt je Eigentümer 100 Steuerbefehle am Tag.</p>
+            <button type="button" id="fusionsolar-knopf" class="knopf knopf-zweit knopf-breit"></button>
+            <p id="fusionsolar-status" class="fusionsolar-status" role="status"></p>
+          </div>
         </section>
+
+        <dialog id="fusionsolar-dialog" class="frage-dialog" role="alertdialog" aria-labelledby="fusionsolar-dialog-titel" aria-describedby="fusionsolar-dialog-text">
+          <h2 id="fusionsolar-dialog-titel" class="frage-titel">Verbindung mit FusionSolar trennen?</h2>
+          <p id="fusionsolar-dialog-text" class="frage-text">Die App löscht ihre Zugangsschlüssel. Die Freigabe können Sie zusätzlich in der FusionSolar-App entziehen.</p>
+          <div class="frage-knoepfe">
+            <button type="button" id="fusionsolar-trennen" class="knopf knopf-zweit frage-ja">Trennen</button>
+            <button type="button" id="fusionsolar-abbrechen" class="knopf knopf-zweit">Abbrechen</button>
+          </div>
+        </dialog>
 
         <p id="angemeldet-als" class="angemeldet-als" hidden></p>
         <button type="button" id="abmelden" class="knopf knopf-zweit knopf-breit">
@@ -377,6 +409,7 @@
         <a class="tab" href="#live" data-ansicht="live"><span class="tab-icon" data-icon="blitz" aria-hidden="true"></span><span class="tab-text">Live</span></a>
         <a class="tab" href="#heute" data-ansicht="heute"><span class="tab-icon" data-icon="kurve" aria-hidden="true"></span><span class="tab-text">Heute</span></a>
         <a class="tab" href="#monat" data-ansicht="monat"><span class="tab-icon" data-icon="balken" aria-hidden="true"></span><span class="tab-text">Monat</span></a>
+        <a class="tab" href="#wallbox" data-ansicht="wallbox" id="tab-wallbox" hidden><span class="tab-icon" data-icon="stecker" aria-hidden="true"></span><span class="tab-text">Wallbox</span></a>
         <a class="tab" href="#meldungen" data-ansicht="meldungen" id="tab-meldungen"><span class="tab-icon" data-icon="glocke" aria-hidden="true"></span><span class="tab-text">Meldungen</span><span id="tab-zaehler-text" class="sr-only"></span><span id="tab-zaehler" class="tab-zaehler" aria-hidden="true" hidden></span></a>
       </div>
     </nav>

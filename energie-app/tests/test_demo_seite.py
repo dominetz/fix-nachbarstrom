@@ -6,12 +6,14 @@ kommen verdichtete Tage auch an den Tagen der Zeitumstellung unverändert zurüc
 """
 import importlib.util
 import re
+import tempfile
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from energie import config
 from energie.demo import DemoDatenquelle
 
 WIEN = ZoneInfo("Europe/Vienna")
@@ -75,3 +77,47 @@ def test_tag_kommt_unveraendert_zurueck(feste_zeit, starten, angemeldet, tag):
     assert demo_seite.gleich(ganz, original)
     # „Heute bis jetzt“: nur die ersten Punkte desselben Tages
     assert demo_seite.tag_entpacken(kompakt, anzahl=10)["punkte"] == ganz["punkte"][:10]
+
+
+# ------------------------------------------------------------------ Gemeinschaft (B2): VERTRAG-GEMEINSCHAFT 9.3
+
+def test_einstellungen_aus_der_shell_wie_in_den_tests():
+    """Was die Tests aus der Umgebung entfernen, entfernt auch der Bau (z. B. DATEN_ORDNER, GEA_TOKEN)."""
+    import conftest
+
+    assert set(conftest._EINSTELLUNGEN) <= set(demo_seite._EINSTELLUNGEN)
+
+
+def test_einstellen_legt_die_datenbank_in_einen_temp_ordner(monkeypatch):
+    demo_seite.einstellen()
+    ordner = Path(config.DATEN_ORDNER)
+    assert Path(tempfile.gettempdir()).resolve() in ordner.resolve().parents
+    assert demo_seite.APP not in ordner.resolve().parents
+
+
+def test_demo_api_kennt_die_neuen_pfade():
+    js = (demo_seite.VORLAGEN / "demo-api.js").read_text(encoding="utf-8")
+    for pfad in ("'/api/einstellungen'", "'/api/freunde'", "'/api/freunde/einladungen'",
+                 "'/api/freunde/einladung/pruefen'", "'/api/freunde/einladung/annehmen'", "'/api/huawei/verbindung'",
+                 "'/api/huawei/verbindung/start'", r"\/wallbox\/einstellungen$/", "|jahr|wallbox)$/"):
+        assert pfad in js, pfad
+    assert js.index("GEMEINSCHAFT.test(pfad)") < js.index("if (methode !== 'GET') return json(405")
+    assert "sz.leisten[`${id}/wallbox`]" in js
+    assert "/api/freunde" in demo_seite.FEST and "/api/huawei/verbindung" in demo_seite.FEST
+
+
+def test_fehlertexte_gemessen_und_alle_in_demo_api_bekannt(monkeypatch):
+    """Die Texte aus 7.7 kommen vom Server; demo-api.js nutzt nur Texte, die der Bau aufnimmt."""
+    monkeypatch.setattr(config, "jetzt", config.jetzt)   # server() stellt die Uhr um, danach zurück
+    texte = demo_seite.nimm_festes_auf(date(2026, 12, 21))["texte"]
+    assert texte["einladungUngueltig"] == "Diese Einladung ist ungültig oder abgelaufen."
+    assert texte["einladungenVoll"] == "Sie haben bereits 10 offene Einladungen. Bitte löschen Sie zuerst eine."
+    assert texte["eigeneEinladung"] == "Das ist Ihre eigene Einladung."
+    assert texte["anzeigename"] == "Der Anzeigename muss 2 bis 40 Zeichen lang sein."
+    assert texte["keineWallbox"] == "Diese Anlage hat keine Wallbox."
+    assert texte["wallboxHoechstleistung"] == "Bitte wählen Sie eine Höchstleistung zwischen 1,4 und 11,0 kW."
+    assert texte["wallboxKeineAenderung"] == "Heute sind keine Änderungen mehr möglich. Ab 1:00 Uhr wieder."
+    assert texte["huaweiNichtEingerichtet"] == "Die Verbindung mit FusionSolar ist hier nicht eingerichtet."
+    js = (demo_seite.VORLAGEN / "demo-api.js").read_text(encoding="utf-8")
+    benutzt = set(re.findall(r"(?:detail: |fehler\()t\.(\w+)", js))
+    assert {"einladungUngueltig", "wallboxKeineAenderung", "keineWallbox"} <= benutzt <= set(texte)
