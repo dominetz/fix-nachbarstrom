@@ -1,0 +1,761 @@
+/* FIX PV Energie-App – „Ihr Solarjahr“ als Story (Design-Runde „professionell, futuristisch, edel“,
+   Feinschliff nach dem Design-Review vom 16.12., VERTRAG-DESIGN.md)
+   Immer eine dunkle Bühne, unabhängig von Hell/Dunkel: Die --rb-*-Farben sind die Dunkel-Token aus app.css
+   (Markengrün über var(--gruen), Schrift über var(--schrift)).
+   - Glüh-Budget: Es glüht nur der Sonnenjahr-Ring (Canvas und das Lichtfeld hinter ihm). Balken, Messring,
+     CO₂-Punkte, Linien und Knöpfe sind klar und flach.
+   - Eine Achse: Jede Folie ist mittig gesetzt, jede Augenbraue gleich (11/600, Großbuchstaben, zwei feine
+     Linien). Beschriftungen in Satzschreibung 13/500.
+   - Schrift nur aus der Skala (--fs-11 … --fs-56, --fw-* aus app.css), in rem: Sie wächst mit der Textgröße
+     des Geräts. Einzige Ausnahme sind die ultraleichten Anzeigezahlen (--rb-fw-anzeige), die das Review
+     ausdrücklich lobt. Zahlen im Ring passen sich zusätzlich dem Ring an (höchstens --fs-56).
+   - Ein gefüllter grüner Knopf („Bild teilen“), alles andere sekundär mit Haarlinie.
+   Alle Klassen mit Präfix rb-, keine url()-Bilder (CSP img-src 'self'). Abstände relativ zum Story-Rahmen
+   (cqw/cqh); Container-Abfragen in rem, damit große Schrift früher die kompakte Fassung wählt.
+   - Gemeinschaft (VERTRAG-GEMEINSCHAFT.md 8.2, 8.4): GEA, Stufen und Vergleich bleiben typografisch und flach.
+     Den Metallton der Stufen tragen nur Stufenwort und Marke (nie Flächen, Verläufe oder Glühen); einzige
+     Bewegung ist der Lichtschweif über die höchste Stufe, einmal, 640 ms. */
+
+html.rb-offen, html.rb-offen body { overflow: hidden; }
+
+/* ------------------------------------------------------------ Dialog und Rahmen */
+.rb {
+  /* Dunkel-Token aus app.css (Story ist immer dunkel) */
+  --rb-bg: #060807;             /* --bg */
+  --rb-flaeche: #0E1311;        /* --flaeche */
+  --rb-linie: rgb(238 243 240 / .13);
+  --rb-linie-stark: rgb(238 243 240 / .24);
+  --rb-text: #EEF3F0;           /* --text */
+  --rb-text-2: #9EA9A4;         /* --text-2 */
+  --rb-text-3: #7F8A85;         /* --text-3 */
+  --rb-gruen: var(--gruen, #57B33E);
+  --rb-gruen-hell: #7CDB5C;     /* --gruen-hell */
+  --rb-gruen-text: #86DB6B;     /* --gruen-text */
+  --rb-knopf-text: #04110A;     /* --gruen-knopf-text */
+  --rb-netz: #CE895A;           /* --netz */
+  --rb-fokus: #9BE07F;          /* --fokus */
+  --rb-warnung: #E9B65A;        /* --warnung */
+  --rb-licht: #F2FFEC;
+  /* Stufen: die dunklen Töne (8.2), auch für stufenmarke.js über --stufe-*; --rand und --rand-stark dunkel */
+  --rb-stufe-bronze: #B8977A;
+  --rb-stufe-silber: #9EA8B3;
+  --rb-stufe-gold: #D9C894;
+  --rb-stufe-platin: #D6DEE6;
+  --rb-stufe-diamant: #F3F8F6;
+  --stufe-bronze: var(--rb-stufe-bronze);
+  --stufe-silber: var(--rb-stufe-silber);
+  --stufe-gold: var(--rb-stufe-gold);
+  --stufe-platin: var(--rb-stufe-platin);
+  --stufe-diamant: var(--rb-stufe-diamant);
+  --rb-rand: #1E2623;           /* --rand */
+  --rb-rand-stark: #5E6A65;     /* --rand-stark */
+  --rb-fw-anzeige: 250;         /* ultraleichte Anzeigezahlen der Story (sonst nur --fw-*) */
+  --rb-ease: var(--ease, cubic-bezier(.2, .8, .2, 1));
+  --rb-ease-raus: cubic-bezier(.4, 0, .9, .45);
+
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--rb-bg);
+  color: var(--rb-text);
+  font-family: var(--schrift, "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+  font-size: var(--fs-15); line-height: 1.45; font-weight: var(--fw-normal);
+  color-scheme: dark;
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  animation: rb-auf .36s ease-out both;
+}
+.rb:focus { outline: none; }
+.rb--zu { animation: rb-zu .24s ease-in both; pointer-events: none; }
+@keyframes rb-auf { from { opacity: 0; } }
+@keyframes rb-zu { to { opacity: 0; } }
+
+.rb-rahmen {
+  --rb-kopf-h: calc(env(safe-area-inset-top, 0px) + 58px);
+  --rb-unten: calc(env(safe-area-inset-bottom, 0px) + 3.5cqh);
+  position: relative; overflow: hidden; isolation: isolate;
+  width: 100%; height: 100%;
+  container: rb / size;
+  touch-action: none;
+  background: var(--rb-bg);
+}
+@media (min-width: 640px) and (min-height: 560px) {
+  .rb { background: radial-gradient(80% 70% at 50% 45%, #0A0F0D 0%, #020303 72%); }
+  .rb-rahmen {
+    width: auto; height: min(calc(100% - 48px), 940px); aspect-ratio: 9 / 17; max-width: calc(100% - 48px);
+    border-radius: 28px; box-shadow: 0 40px 120px rgb(0 0 0 / .7), 0 0 0 1px rgb(238 243 240 / .08);
+    --rb-kopf-h: 58px;
+  }
+}
+
+/* ------------------------------------------------------------ Bühne: Lichtfeld und Sonnenjahr */
+.rb-buehne { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.rb-feld {
+  position: absolute; border-radius: 50%;
+  transition: transform 1.8s var(--rb-ease), opacity 1.2s ease;
+}
+/* Das grüne Lichtfeld gehört zum Sonnenjahr-Ring: Es steht nur hinter dem Ring (Glüh-Budget) */
+.rb-feld--a {
+  left: -35cqw; top: -28cqh; width: 140cqw; height: 92cqh;
+  background: radial-gradient(closest-side, rgb(87 179 62 / .1), rgb(87 179 62 / .03) 55%, transparent);
+  transform: translate(5cqw, 34cqh) scale(.92); opacity: 0;
+}
+.rb-feld--b {
+  left: 10cqw; top: 55cqh; width: 130cqw; height: 80cqh;
+  background: radial-gradient(closest-side, rgb(238 243 240 / .04), transparent);
+}
+.rb-rahmen[data-folie="intro"] .rb-feld--a,
+.rb-rahmen[data-folie="gesamt"] .rb-feld--a { opacity: 1; }
+.rb-rahmen[data-folie="tag"] .rb-feld--a { opacity: .75; }
+.rb-rahmen[data-folie="danke"] .rb-feld--a { opacity: .8; transform: translate(-6cqw, -4cqh) scale(.7); }
+.rb-rahmen[data-folie="danke"] .rb-feld--b { transform: translate(-20cqw, 4cqh); }
+.rb-rahmen[data-folie="vorteil"] .rb-feld--b { transform: translate(-30cqw, -12cqh); }
+
+.rb-ring {
+  position: absolute; left: 0; top: 0; z-index: 0; transform-origin: 50% 50%;
+  transition: transform 1.2s var(--rb-ease), opacity .9s ease .1s;
+}
+.rb-ring.ist-aus { opacity: 0; transition: transform 1.2s var(--rb-ease), opacity .45s ease; }
+.rb-ring.ohne-uebergang { transition: none; }
+.rb-ring-leinwand { position: relative; display: block; width: 100%; height: 100%; }
+.rb-ring-licht {
+  position: absolute; inset: 8%; border-radius: 50%;
+  background: radial-gradient(closest-side, transparent 55%, rgb(87 179 62 / .07) 72%, transparent);
+}
+
+/* ------------------------------------------------------------ Kopf: Fortschritt, Logo, Knöpfe */
+.rb-kopf {
+  position: absolute; left: 0; right: 0; top: 0; z-index: 4;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) 8px 0 16px;
+  pointer-events: none; transition: opacity .2s ease;
+}
+@media (min-width: 640px) and (min-height: 560px) { .rb-kopf { padding-top: 14px; } }
+.rb-fortschritt { display: flex; gap: 4px; height: 2px; margin-right: 8px; }
+.rb-seg { flex: 1; height: 100%; border-radius: 1px; background: rgb(238 243 240 / .16); overflow: hidden; }
+.rb-seg-fuell { display: block; height: 100%; background: rgb(238 243 240 / .88); transform-origin: left center; transform: scaleX(0); }
+.rb-seg.ist-fertig .rb-seg-fuell { transform: none; }
+.rb-seg.ist-aktiv .rb-seg-fuell { transform: none; animation: rb-fuellen var(--rb-dauer, 6s) linear both; }
+.rb-rahmen.ohne-auto .rb-seg.ist-aktiv .rb-seg-fuell { animation: none; }
+@keyframes rb-fuellen { from { transform: scaleX(0); } }
+.rb-kopfzeile { display: flex; align-items: center; margin-top: 6px; }
+.rb-kopf-logo { display: block; height: 15px; width: auto; margin-right: auto; opacity: .9; }
+.rb-rund {
+  width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; padding: 0;
+  display: grid; place-items: center; background: transparent; color: var(--rb-text-2); cursor: pointer;
+  pointer-events: auto; transition: background-color .15s ease, color .15s ease;
+}
+@media (hover: hover) { .rb-rund:hover { background: rgb(238 243 240 / .07); color: var(--rb-text); } }
+.rb-rund:active { background: rgb(238 243 240 / .12); }
+.rb-ikon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.rb-rund .rb-ikon { width: 21px; height: 21px; }
+.rb-ikon--abspielen { fill: currentColor; stroke-width: 1.2; }
+.rb :focus-visible { outline: 2px solid var(--rb-fokus); outline-offset: 2px; }
+.rb-rahmen.ist-gehalten .rb-kopf, .rb-rahmen.ist-gehalten .rb-hinweis { opacity: 0; }
+
+/* Tippzonen (links zurück, rechts weiter) – liegen unter den Inhalten */
+.rb-zone {
+  /* ohne eigenen z-index: Die Zonen liegen unter den Folien (die Klicks durchlassen), ihre Fokuszeichen
+     (Kante und Marke, z-index 3) aber über Ring und Monatsbuchstaben, unter dem Kopf. */
+  position: absolute; top: var(--rb-kopf-h); bottom: 0;
+  margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; color: var(--rb-text);
+}
+.rb-zone--zurueck { left: 0; width: 33%; }
+.rb-zone--weiter { right: 0; width: 67%; }
+/* Fokus der Tippzonen: kein Rahmen um die halbe Folie, sondern eine schlanke Lichtkante am Rand
+   (2 px, Fokusfarbe, 12:1 auf der Bühne) und die Pfeilmarke mit Fokusring – deutlich, aber leise. */
+.rb-zone:focus-visible { outline: none; }
+.rb-zone::before {
+  content: ""; position: absolute; z-index: 3; top: 18%; bottom: 18%; width: 2px; border-radius: 1px; pointer-events: none;
+  background: linear-gradient(transparent, var(--rb-fokus) 22%, var(--rb-fokus) 78%, transparent);
+  opacity: 0; transition: opacity .2s ease;
+}
+.rb-zone--zurueck::before { left: 3px; }
+.rb-zone--weiter::before { right: 3px; }
+.rb-zone:focus-visible::before { opacity: 1; }
+.rb-zone-marke {
+  position: absolute; z-index: 3; top: 50%; width: 40px; height: 40px; margin-top: -20px;
+  display: grid; place-items: center; border-radius: 50%;
+  border: 1px solid var(--rb-linie-stark); background: var(--rb-bg); color: var(--rb-text);
+  opacity: 0; transition: opacity .2s ease; pointer-events: none;
+}
+.rb-zone--zurueck .rb-zone-marke { left: 14px; }
+.rb-zone--weiter .rb-zone-marke { right: 14px; }
+.rb-zone-marke .rb-ikon { width: 20px; height: 20px; }
+.rb-zone--zurueck .rb-zone-marke .rb-ikon { transform: scaleX(-1); }
+.rb-zone:focus-visible .rb-zone-marke {
+  opacity: 1; border-color: transparent; color: var(--rb-fokus);
+  outline: 2px solid var(--rb-fokus); outline-offset: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rb-zone:hover .rb-zone-marke { opacity: 1; }
+}
+
+/* ------------------------------------------------------------ Folien: eine Achse, gemeinsame Typografie */
+.rb-folien { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.rb-folie { position: absolute; inset: 0; }
+.rb-folie button, .rb-folie a, .rb-status button { pointer-events: auto; }
+.rb-inhalt {
+  position: absolute; inset: 0;
+  padding: calc(var(--rb-kopf-h) + 3cqh) 7cqw var(--rb-unten);
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+}
+.rb-inhalt > * { max-width: 100%; flex: none; }
+
+/* Augenbraue über jeder Folie: gleich gesetzt, mittig, mit zwei feinen (nicht leuchtenden) Linien */
+.rb-ueber {
+  margin: 0 0 1.8cqh; display: inline-flex; align-items: center; justify-content: center; gap: 12px;
+  font-size: var(--fs-11); font-weight: var(--fw-halbfett); line-height: 1.3;
+  letter-spacing: var(--sperrung-augenbraue, .08em); text-transform: uppercase;
+  color: var(--rb-text-2);
+}
+.rb-ueber::before, .rb-ueber::after { content: ""; flex: none; width: 24px; height: 1px; }
+.rb-ueber::before { background: linear-gradient(90deg, rgb(238 243 240 / 0), rgb(238 243 240 / .42)); }
+.rb-ueber::after { background: linear-gradient(90deg, rgb(238 243 240 / .42), rgb(238 243 240 / 0)); }
+
+/* Heldenzahl bzw. -wort der typografischen Folien */
+.rb-held {
+  margin: 2.4cqh 0 0; display: flex; align-items: baseline; justify-content: center; white-space: nowrap;
+  font-size: var(--fs-56); font-weight: var(--rb-fw-anzeige); line-height: 1; letter-spacing: -.035em;
+  font-variant-numeric: tabular-nums;
+}
+.rb-held--wort { display: block; letter-spacing: -.03em; }
+.rb-einheit { margin-left: .2em; font-size: var(--fs-22); font-weight: var(--fw-normal); letter-spacing: 0; color: var(--rb-text-2); }
+.rb-ca {
+  align-self: flex-start; margin: .5em .45em 0 0;
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); letter-spacing: .02em; color: var(--rb-text-3);
+}
+.rb-unter {
+  margin: 1.6cqh 0 0; max-width: 30ch; text-wrap: balance;
+  font-size: var(--fs-17); font-weight: var(--fw-normal); line-height: 1.4; color: var(--rb-text);
+}
+.rb-wert { font-variant-numeric: tabular-nums; color: var(--rb-text); font-weight: var(--fw-mittel); white-space: nowrap; }
+.rb-zusatz { margin: .5em 0 0; max-width: 30ch; text-wrap: balance; font-size: var(--fs-15); line-height: 1.4; color: var(--rb-text-2); }
+.rb-annahme { margin: 1.6cqh 0 0; max-width: 42ch; text-wrap: pretty; font-size: var(--fs-13); line-height: 1.45; color: var(--rb-text-3); }
+.rb-datum {
+  margin: 0; font-size: var(--fs-22); font-weight: var(--fw-normal); line-height: 1.2; letter-spacing: -.01em;
+}
+.rb-chip {
+  margin: 2.2cqh 0 0; padding: 6px 12px; border-radius: 999px;
+  border: 1px solid var(--rb-linie-stark);
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.3; color: var(--rb-text-2);
+}
+
+/* hochzählende Zahl: Platzhalter hält die Endbreite */
+.rb-zaehler { display: inline-grid; }
+.rb-zaehler > span { grid-area: 1 / 1; text-align: right; }
+.rb-geist { visibility: hidden; }
+
+.rb-sr {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+/* Eintritt: ruhig gestaffelt (--i), Austritt leicht seitlich */
+.rb-ein { animation: rb-ein .8s var(--rb-ease) both; animation-delay: calc(var(--i, 0) * 85ms + 140ms); }
+@keyframes rb-ein { from { opacity: 0; transform: translateY(12px); } }
+.rb-raus-links { animation: rb-raus-links .4s var(--rb-ease-raus) both; }
+.rb-raus-rechts { animation: rb-raus-rechts .4s var(--rb-ease-raus) both; }
+@keyframes rb-raus-links { to { opacity: 0; transform: translateX(-4cqw); } }
+@keyframes rb-raus-rechts { to { opacity: 0; transform: translateX(4cqw); } }
+.rb-rahmen.ist-ende .rb-folie:last-child .rb-inhalt { animation: rb-stupser .36s ease-in-out; }
+@keyframes rb-stupser { 35% { transform: translateX(-6px); } 70% { transform: translateX(3px); } }
+
+/* ------------------------------------------------------------ Ring-Platz (Sonnenjahr bzw. Instrument) */
+.rb-ring-platz {
+  position: relative; flex: 0 1 var(--rb-dmax, 380px); align-self: stretch; min-height: 150px;
+  margin: auto 0 1.5cqh;
+}
+.rb-ring-platz + .rb-fuss { margin-bottom: auto; }
+.rb-ring-mitte {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: calc(var(--rb-d, 300px) * .52);
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+}
+/* Zahlen im Ring: Größe aus der Skala, im kleinen Ring nach dem Ring (passen immer in die Mitte) */
+.rb-jahr {
+  font-size: min(var(--fs-56), calc(var(--rb-d, 300px) * .19)); font-weight: var(--rb-fw-anzeige); line-height: 1;
+  letter-spacing: -.035em; font-variant-numeric: tabular-nums;
+}
+.rb-ring-legende {
+  margin-top: calc(var(--rb-d, 300px) * .04); max-width: 100%; text-wrap: balance;
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.3; color: var(--rb-text-2);
+}
+.rb-legende-kurz { display: none; }
+@container rb (max-width: 360px) {
+  .rb-legende-lang { display: none; }
+  .rb-legende-kurz { display: inline; }
+}
+/* Größe sitzt auf der Zeile, damit passeEin() sie bei langen Zahlen verkleinern kann */
+.rb-ring-zeile { display: block; max-width: 100%; white-space: nowrap; font-size: min(var(--fs-56), calc(var(--rb-d, 300px) * .16)); line-height: 1; }
+.rb-ring-zahl { font-size: inherit; font-weight: var(--rb-fw-anzeige); line-height: 1; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
+.rb-ring-prozent { margin-left: .08em; font-size: min(var(--fs-22), calc(var(--rb-d, 300px) * .12)); font-weight: var(--fw-normal); color: var(--rb-text-2); }
+.rb-ring-einheit {
+  margin-top: calc(var(--rb-d, 300px) * .03);
+  font-size: min(var(--fs-17), calc(var(--rb-d, 300px) * .1)); font-weight: var(--fw-normal); line-height: 1; color: var(--rb-text-2);
+}
+.rb-fuss { display: flex; flex-direction: column; align-items: center; width: 100%; }
+
+/* ------------------------------------------------------------ 1 Intro */
+.rb-intro-name { margin: 0; font-size: var(--fs-17); font-weight: var(--fw-mittel); line-height: 1.3; }
+.rb-intro-meta { margin: .4em 0 0; font-size: var(--fs-15); line-height: 1.4; color: var(--rb-text-2); font-variant-numeric: tabular-nums; text-wrap: balance; }
+.rb-folie--intro .rb-fuss { padding-bottom: calc(var(--fs-13) * 1.4 + 5cqh); }
+.rb-hinweis {
+  position: absolute; left: 7cqw; right: 7cqw; bottom: var(--rb-unten); margin: 0;
+  text-align: center; text-wrap: balance;
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.4; color: var(--rb-text-3);
+  transition: opacity .2s ease;
+}
+.rb-hinweis .rb-ikon { display: inline-block; width: 1.25em; height: 1.25em; margin-left: .15em; vertical-align: -.3em; }
+
+/* ------------------------------------------------------------ 2 Jahresertrag */
+.rb-folie--gesamt .rb-unter { max-width: 32ch; margin-top: 0; }
+.rb-vorjahr { width: 100%; max-width: 300px; margin-top: 2.2cqh; }
+.rb-vorjahr-spur { position: relative; height: 2px; margin-top: 18px; background: rgb(238 243 240 / .14); }
+.rb-vorjahr-fuell {
+  position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--w) * 100%);
+  background: var(--rb-gruen-hell);
+  transform-origin: left center; animation: rb-wachsen-x 1.6s var(--rb-ease) .5s both;
+}
+@keyframes rb-wachsen-x { from { transform: scaleX(0); } }
+.rb-vorjahr-marke { position: absolute; left: calc(var(--x) * 100%); top: -5px; bottom: -5px; width: 1px; background: var(--rb-text); }
+.rb-vorjahr-marke span {
+  position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%);
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1; color: var(--rb-text-2); font-variant-numeric: tabular-nums;
+}
+.rb-vorjahr-text { margin: 9px 0 0; font-size: var(--fs-13); line-height: 1.35; color: var(--rb-text-2); text-wrap: balance; }
+.rb-vorjahr-text--plus { color: var(--rb-gruen-text); }
+.rb-vergleich {
+  width: 100%; margin-top: 2.4cqh; padding-top: 1.8cqh;
+  border-top: 1px solid var(--rb-linie);
+}
+.rb-vergleich-haupt { margin: 0; font-size: var(--fs-15); line-height: 1.4; color: var(--rb-text-2); text-wrap: balance; }
+.rb-vergleich-zahl { color: var(--rb-text); font-weight: var(--fw-mittel); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rb-km { display: inline-grid; }
+.rb-vergleich .rb-annahme { margin: .35em auto 0; }
+
+/* ------------------------------------------------------------ 3 Stärkster Tag */
+.rb-folie--tag .rb-unter { margin-top: .45em; color: var(--rb-text-2); font-size: var(--fs-15); }
+.rb-folie--tag .rb-zusatz { margin-top: .2em; }
+
+/* ------------------------------------------------------------ 4 Sonnenmonat (zwölf schlanke Balken) */
+.rb-diagramm {
+  position: relative; flex: 1 1 0; align-self: stretch; min-height: 110px; max-height: 420px;
+  margin: 5cqh 0 auto; display: flex; flex-direction: column;
+}
+.rb-saeulen {
+  list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0;
+  display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+.rb-saeule { display: flex; flex-direction: column; align-items: stretch; min-width: 0; height: 100%; }
+.rb-saeule-spur {
+  position: relative; flex: 1; display: flex; align-items: flex-end; justify-content: center;
+  border-bottom: 1px solid var(--rb-linie-stark);
+}
+/* feine Führungslinie je Monat, wie ein Raster */
+.rb-saeule-spur::before {
+  content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; margin-left: -.5px;
+  background: linear-gradient(rgb(238 243 240 / 0), rgb(238 243 240 / .07));
+}
+.rb-saeule-balken {
+  position: relative; display: block; width: 4px; height: calc(var(--h) * 100%);
+  border-radius: 2px 2px 0 0; background: rgb(238 243 240 / .3);
+  transform-origin: 50% 100%;
+  animation: rb-saeule 1s var(--rb-ease) both; animation-delay: calc(var(--i) * 45ms + 420ms);
+}
+@keyframes rb-saeule { from { transform: scaleY(0); } }
+/* stärkster Monat: Datenbalken in Grün, ohne Glühen */
+.rb-saeule--beste .rb-saeule-balken { width: 6px; border-radius: 3px 3px 0 0; background: var(--rb-gruen-hell); }
+.rb-saeule-wert {
+  position: absolute; left: 50%; bottom: calc(var(--h) * 100% + 8px); transform: translateX(-50%);
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1; white-space: nowrap; color: var(--rb-text); font-variant-numeric: tabular-nums;
+  animation: rb-einblenden .6s ease both; animation-delay: calc(var(--i) * 45ms + 1.1s);
+}
+@keyframes rb-einblenden { from { opacity: 0; } }
+.rb-saeule--leer .rb-saeule-spur::after { content: ""; width: 3px; height: 3px; margin-bottom: 4px; border-radius: 50%; background: rgb(238 243 240 / .3); }
+.rb-saeule-name { display: block; padding-top: 9px; text-align: center; font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1; color: var(--rb-text-3); }
+.rb-saeule--beste .rb-saeule-name { color: var(--rb-gruen-text); }
+.rb-diagramm-notiz { margin: 12px 0 0; font-size: var(--fs-13); color: var(--rb-text-3); }
+
+/* ------------------------------------------------------------ 5 Selbst versorgt (Messring, ohne Glühen) */
+.rb-messring-halter { position: absolute; inset: 0; }
+.rb-messring {
+  position: absolute; left: 50%; top: 50%;
+  width: var(--rb-d, 280px); height: var(--rb-d, 280px); transform: translate(-50%, -50%);
+  overflow: visible;
+}
+.rb-mess-skala line { stroke: rgb(238 243 240 / .2); stroke-width: .45; stroke-linecap: round; }
+.rb-mess-skala line.ist-gross { stroke: rgb(238 243 240 / .5); stroke-width: .6; }
+.rb-mess-spur, .rb-mess-bogen { fill: none; }
+.rb-mess-spur { stroke: rgb(238 243 240 / .12); stroke-width: .7; }
+.rb-mess-bogen {
+  stroke: var(--rb-gruen-hell); stroke-width: 1.8; stroke-dasharray: var(--v) 100;
+  animation: rb-bogen 1.6s var(--rb-ease) .3s both;
+}
+@keyframes rb-bogen { from { stroke-dasharray: 0 100; } }
+.rb-mess-kopf {
+  transform-box: view-box; transform-origin: 0 0; transform: rotate(calc(var(--v) * 3.6deg));
+  animation: rb-kopf 1.6s var(--rb-ease) .3s both;
+}
+@keyframes rb-kopf { from { transform: rotate(0deg); } }
+.rb-mess-kopf-punkt { fill: var(--rb-licht); }
+.rb-anteil { width: 100%; max-width: 320px; margin-top: 2.4cqh; }
+.rb-anteil-titel { margin: 0 0 8px; font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--rb-text-2); }
+.rb-anteil-balken { display: flex; gap: 3px; height: 3px; }
+.rb-anteil-selbst {
+  width: calc(var(--w) * 100%); border-radius: 1.5px; background: var(--rb-gruen-hell);
+  transform-origin: left center; animation: rb-wachsen-x 1.2s var(--rb-ease) .9s both;
+}
+.rb-anteil-netz { flex: 1; border-radius: 1.5px; background: var(--rb-netz); opacity: .85; }
+.rb-anteil-text { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin: 9px 0 0; font-size: var(--fs-13); line-height: 1.35; color: var(--rb-text-2); text-align: left; }
+.rb-anteil-eintrag::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: .5em; border-radius: 50%; vertical-align: .14em; }
+.rb-anteil-eintrag--selbst::before { background: var(--rb-gruen-hell); }
+.rb-anteil-eintrag--netz::before { background: var(--rb-netz); }
+
+/* ------------------------------------------------------------ 6 Vorteil */
+/* Betrag, Satz und Aufschlüsselung als ein Block, mittig zwischen Augenbraue und Fußnote */
+.rb-folie--vorteil .rb-held { margin-top: auto; }
+.rb-folie--vorteil .rb-annahme { margin-top: auto; padding-top: 1.6cqh; }
+.rb-teile { width: 100%; margin-top: 5cqh; text-align: left; }
+.rb-teile-balken { display: flex; gap: 3px; height: 3px; }
+.rb-teil { flex: var(--a) 1 0; border-radius: 1.5px; transform-origin: left center; animation: rb-wachsen-x 1.2s var(--rb-ease) .8s both; }
+.rb-teil--selbst { background: var(--rb-gruen-hell); }
+.rb-teil--netz { background: var(--rb-netz); }
+.rb-teile-liste { list-style: none; margin: 1.2cqh 0 0; padding: 0; }
+.rb-teil-zeile {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; column-gap: 10px;
+  padding: 1.3cqh 0; border-bottom: 1px solid var(--rb-linie); line-height: 1.3;
+}
+.rb-teil-zeile::before { content: ""; width: 6px; height: 6px; border-radius: 50%; align-self: start; margin-top: calc(.65em - 3px); }
+.rb-teil-zeile--selbst::before { background: var(--rb-gruen-hell); }
+.rb-teil-zeile--netz::before { background: var(--rb-netz); }
+.rb-teil-name { font-size: var(--fs-15); color: var(--rb-text); }
+.rb-teil-wert { font-size: var(--fs-15); font-weight: var(--fw-mittel); color: var(--rb-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rb-teil-notiz { grid-column: 2 / 4; font-size: var(--fs-13); color: var(--rb-text-3); }
+
+/* ------------------------------------------------------------ 7 Klima: Punktmatrix (12 Spalten, gleich große Punkte) */
+.rb-folie--co2 sub { font-size: .72em; vertical-align: -.2em; line-height: 0; }
+.rb-matrix-feld {
+  flex: 1 1 0; align-self: stretch; min-height: 96px; max-height: 360px; margin: 3.2cqh 0 0;
+  container-type: size; display: grid; place-items: center;
+}
+/* Zellgröße nach freiem Platz: zwölf Spalten in der Breite, alle Zeilen in der Höhe, höchstens 24 px;
+   der Punkt selbst ist immer 6 px – wie das Zeichen in der Legende */
+.rb-matrix {
+  --rb-punkt: 6px;
+  --zelle: min(calc(100cqw / var(--spalten, 12)), calc(100cqh / var(--zeilen, 10)), 24px);
+  display: grid; grid-template-columns: repeat(var(--spalten, 12), var(--zelle)); grid-auto-rows: var(--zelle);
+}
+.rb-punkt {
+  place-self: center; width: min(var(--rb-punkt), 60%); aspect-ratio: 1; border-radius: 50%;
+  background: rgb(124 219 92 / .9);
+  animation: rb-punkt .9s var(--rb-ease) both; animation-delay: calc(var(--t, 0ms) + 650ms);
+}
+@keyframes rb-punkt { from { opacity: 0; transform: scale(.6); } }
+.rb-matrix-legende {
+  margin: 1.8cqh 0 0; text-wrap: balance;
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.4; color: var(--rb-text-2);
+}
+.rb-matrix-legende::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-right: .7em; border-radius: 50%;
+  vertical-align: .14em; background: rgb(124 219 92 / .9);
+}
+.rb-folie--co2 .rb-annahme { margin-top: auto; padding-top: 1.6cqh; }
+
+/* ------------------------------------------------------------ 8 Danke: Schlussbild wie ein Siegel */
+.rb-folie--danke {
+  /* Höhe der Knöpfe unten (wächst mit der Schrift): zwei Knöpfe, Abstände, Statuszeile */
+  --rb-aktionen-h: calc(2 * max(48px, var(--fs-17) * 1.2 + 22px) + var(--fs-13) * 1.35 + 20px);
+}
+.rb-folie--danke .rb-inhalt { padding-bottom: calc(var(--rb-unten) + var(--rb-aktionen-h) + 2.4cqh); }
+.rb-ring-platz--siegel { flex: 1 1 0; min-height: 72px; max-height: var(--rb-dmax, 380px); margin: 1.2cqh 0 1.8cqh; }
+.rb-siegel-logo { display: block; width: calc(var(--rb-d, 200px) * .3); height: auto; }
+.rb-danke-titel {
+  margin: 0; max-width: 15ch; text-wrap: balance;
+  font-size: var(--fs-28); font-weight: var(--fw-leicht); line-height: 1.15; letter-spacing: -.02em;
+}
+.rb-danke-gruss {
+  margin: 1.2cqh 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 12px;
+  font-size: var(--fs-15); line-height: 1.4; color: var(--rb-text-2);
+}
+.rb-danke-gruss .rb-web { padding-left: 12px; border-left: 1px solid var(--rb-linie-stark); color: var(--rb-text-3); }
+.rb-kacheln {
+  list-style: none; margin: 3cqh 0 0; padding: 0; width: 100%;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 6cqw;
+}
+.rb-kachel {
+  display: flex; flex-direction: column; justify-content: space-between; align-items: center; gap: 4px; min-width: 0;
+  padding: 1.6cqh 0 1.8cqh; border-top: 1px solid var(--rb-linie);
+}
+.rb-kachel-name { font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.25; color: var(--rb-text-2); }
+.rb-kachel-wert {
+  max-width: 100%; font-size: min(var(--fs-22), 7cqw); font-weight: var(--fw-leicht); line-height: 1.15; letter-spacing: -.015em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
+}
+.rb-ca-klein { font-size: var(--fs-13); font-weight: var(--fw-mittel); letter-spacing: .02em; color: var(--rb-text-3); }
+.rb-aktionen {
+  position: absolute; left: 7cqw; right: 7cqw; bottom: var(--rb-unten);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.rb-teilen-status { min-height: 1.35em; margin: 0; text-align: center; font-size: var(--fs-13); color: var(--rb-gruen-text); }
+
+/* Knöpfe: ein gefüllter grüner („Bild teilen“), sonst sekundär mit Haarlinie; nichts leuchtet */
+.rb-knopf {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 48px; padding: 10px 20px; border-radius: var(--radius-klein, 14px); border: 1px solid transparent;
+  font: inherit; font-size: var(--fs-17); font-weight: var(--fw-halbfett); line-height: 1.2; letter-spacing: -.005em; cursor: pointer;
+  transition: transform .12s ease, filter .15s ease, background-color .15s ease, border-color .15s ease;
+}
+.rb-knopf:active { transform: scale(.985); }
+.rb-knopf:focus-visible { outline-offset: 3px; }
+.rb-knopf .rb-ikon { flex: none; width: 1.2em; height: 1.2em; }
+.rb-knopf--primaer { background: var(--rb-gruen); color: var(--rb-knopf-text); }
+@media (hover: hover) { .rb-knopf--primaer:hover { filter: brightness(1.06); } }
+.rb-knopf--zweit { background: transparent; color: var(--rb-text); border-color: var(--rb-linie-stark); }
+.rb-knopf--zweit .rb-ikon { color: var(--rb-gruen-text); }
+@media (hover: hover) { .rb-knopf--zweit:hover { background: rgb(238 243 240 / .05); border-color: rgb(238 243 240 / .36); } }
+.rb-knopf[aria-busy="true"] { opacity: .7; cursor: progress; }
+
+/* ------------------------------------------------------------ Gemeinschaft: gemeinsame Teile */
+/* Heldenzahl der GEA- und Vergleichsfolie: --fs-56/300 (8.4) */
+.rb-held--leicht { font-weight: var(--fw-leicht); }
+.rb-held-vor { margin-right: .24em; color: var(--rb-text-2); }
+
+/* Stufenmarke (stufenmarke.js) auf der Bühne: dunkle Töne, übrige Segmente in --rand, vorläufig --rand-stark */
+.rb .stufenmarke { display: block; flex: none; overflow: visible; color: var(--rb-text-3); }
+.rb .stufenmarke-bronze { color: var(--rb-stufe-bronze); }
+.rb .stufenmarke-silber { color: var(--rb-stufe-silber); }
+.rb .stufenmarke-gold { color: var(--rb-stufe-gold); }
+.rb .stufenmarke-platin { color: var(--rb-stufe-platin); }
+.rb .stufenmarke-diamant { color: var(--rb-stufe-diamant); }
+.rb .stufenmarke-vorlaeufig { color: var(--rb-rand-stark); }
+/* Füllungen ausdrücklich: globale Regeln mit --rand (hell) dürfen die Bühne nicht aufhellen */
+.rb .stufenmarke .stufenmarke-an { fill: currentColor; fill-opacity: 1; }
+.rb .stufenmarke .stufenmarke-aus { fill: var(--rb-rand); fill-opacity: 1; }
+.rb .stufenmarke-vorlaeufig .stufenmarke-an { fill: var(--rb-rand-stark); }
+
+/* Stufenwort: Metallton nur auf dem Wort; vorläufig in der zweiten Textstufe */
+.rb-stufe-wort { position: relative; display: inline-block; font-weight: var(--fw-halbfett); color: var(--rb-text-2); }
+.rb-ton--bronze { color: var(--rb-stufe-bronze); }
+.rb-ton--silber { color: var(--rb-stufe-silber); }
+.rb-ton--gold { color: var(--rb-stufe-gold); }
+.rb-ton--platin { color: var(--rb-stufe-platin); }
+.rb-ton--diamant { color: var(--rb-stufe-diamant); }
+.rb-ton--keine { font-weight: var(--fw-mittel); color: var(--rb-text-3); }
+.rb-stufe-wort.ist-vorlaeufig { color: var(--rb-text-2); }
+
+/* ------------------------------------------------------------ GEA: gemeinsam im Haus (nach CO₂) */
+.rb-folie--gea .rb-held { margin-top: auto; }
+.rb-folie--gea .rb-unter { max-width: 28ch; }
+.rb-gea-teile { width: 100%; max-width: 320px; margin-top: 3.4cqh; }
+.rb-gea-balken { display: flex; gap: 3px; height: 3px; }
+.rb-gea-haus {
+  width: calc(var(--w) * 100%); border-radius: 1.5px; background: var(--rb-gruen-hell);
+  transform-origin: left center; animation: rb-wachsen-x 1.2s var(--rb-ease) .8s both;
+}
+.rb-gea-netz { flex: 1; border-radius: 1.5px; background: var(--rb-netz); opacity: .85; }
+.rb-gea-satz { margin: 12px auto 0; max-width: 32ch; font-size: var(--fs-15); line-height: 1.4; color: var(--rb-text-2); text-wrap: balance; }
+.rb-gea-zeilen {
+  width: 100%; max-width: 320px; margin-top: 2.6cqh; padding-top: 2cqh; border-top: 1px solid var(--rb-linie);
+  display: flex; flex-direction: column; align-items: center; gap: 1cqh;
+}
+.rb-gea-zeile { margin: 0; font-size: var(--fs-15); line-height: 1.4; color: var(--rb-text-2); text-wrap: balance; }
+.rb-gea-stufe { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 14px; color: var(--rb-text); }
+.rb-folie--gea .rb-annahme { margin-top: auto; padding-top: 1.6cqh; }
+
+/* ------------------------------------------------------------ Stufen: eine Zeile je Kategorie */
+.rb-stufen {
+  --rb-schweif: calc(var(--n, 1) * 160ms + 640ms);     /* nach der letzten Zeile */
+  list-style: none; margin: auto 0; padding: 0; width: 100%; max-width: 340px; text-align: left;
+}
+.rb-stufe-zeile {
+  display: flex; flex-direction: column; gap: 7px; padding: 1.4cqh 0 1.5cqh;
+  border-top: 1px solid var(--rb-linie);
+  animation: rb-zeile var(--dauer-2, 320ms) var(--rb-ease) both; animation-delay: calc(var(--z, 0) * 160ms + 380ms);
+}
+.rb-stufe-zeile:last-child { border-bottom: 1px solid var(--rb-linie); }
+@keyframes rb-zeile { from { opacity: 0; transform: translateY(8px); } }
+/* Name und Wert in einer Zeile; reicht die Breite nicht (große Schrift), rutscht der Wert darunter */
+.rb-stufe-kopf { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.rb-stufe-name { font-size: var(--fs-17); font-weight: var(--fw-mittel); line-height: 1.25; color: var(--rb-text); }
+.rb-stufe-saison { font-weight: var(--fw-normal); color: var(--rb-text-2); }
+.rb-stufe-wert {
+  flex: none; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums;
+  font-size: var(--fs-22); font-weight: var(--fw-leicht); line-height: 1.1; letter-spacing: -.01em; color: var(--rb-text);
+}
+.rb-stufe-einheit { font-size: var(--fs-15); font-weight: var(--fw-normal); letter-spacing: 0; color: var(--rb-text-2); }
+.rb-stufe { display: flex; align-items: center; gap: 12px; font-size: var(--fs-17); line-height: 1.25; }
+
+/* Lichtschweif über Marke und Wort der höchsten Stufe (8.2, 8.4): einmal, 640 ms, --ease, links nach rechts.
+   Erst leuchten die Segmente nacheinander auf, dann wandert das Licht über das Wort. */
+.rb-stufe-zeile--hoechste .stufenmarke-an { animation: rb-segment 280ms var(--rb-ease) both; animation-delay: var(--rb-schweif); }
+.rb-stufe-zeile--hoechste .stufenmarke-an:nth-child(2) { animation-delay: calc(var(--rb-schweif) + 40ms); }
+.rb-stufe-zeile--hoechste .stufenmarke-an:nth-child(3),
+.rb-stufe-zeile--hoechste .stufenmarke-linie { animation-delay: calc(var(--rb-schweif) + 80ms); }
+.rb-stufe-zeile--hoechste .stufenmarke-an:nth-child(4) { animation-delay: calc(var(--rb-schweif) + 120ms); }
+.rb-stufe-zeile--hoechste .stufenmarke-an:nth-child(5) { animation-delay: calc(var(--rb-schweif) + 160ms); }
+@keyframes rb-segment { 45% { fill: var(--rb-licht); } }
+.rb-stufe-zeile--hoechste .rb-stufe-wort::after {
+  content: attr(data-wort); position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(100deg, transparent 35%, var(--rb-licht) 50%, transparent 65%) 100% 0 / 260% 100% no-repeat;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  opacity: 0; animation: rb-schweif 480ms var(--rb-ease) backwards; animation-delay: calc(var(--rb-schweif) + 160ms);
+}
+@keyframes rb-schweif {
+  0% { opacity: 0; background-position: 100% 0; }
+  10%, 80% { opacity: 1; }
+  100% { opacity: 0; background-position: 0 0; }
+}
+.rb-stufen-fuss {
+  width: 100%; max-width: 340px; padding-top: 1.8cqh; text-align: left;
+  animation: rb-einblenden .5s ease both; animation-delay: calc(var(--z, 0) * 160ms + 460ms);
+}
+.rb-stufen-notiz { margin: 0; font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.45; color: var(--rb-text-3); text-wrap: pretty; }
+.rb-stufen-notiz + .rb-stufen-notiz { margin-top: .45em; }
+
+/* ------------------------------------------------------------ Vergleich: Band oder gemeinsame Leistung */
+.rb-folie--vergleich .rb-held { margin-top: auto; }
+.rb-folie--vergleich .rb-unter { max-width: 26ch; margin-top: 2.6cqh; }
+.rb-vergleich--gemeinsam .rb-unter { margin-top: 1.6cqh; }
+.rb-skala { position: relative; width: 100%; max-width: 300px; height: 14px; margin-top: 3.6cqh; }
+.rb-skala-spur { position: absolute; left: 0; right: 0; top: 6px; height: 2px; border-radius: 1px; background: rgb(238 243 240 / .14); }
+.rb-skala-strich {
+  position: absolute; top: 4px; left: calc((100% - 1px) * var(--x) / 100); width: 1px; height: 6px;
+  background: rgb(238 243 240 / .3);
+}
+.rb-skala-band {
+  position: absolute; right: 0; top: 5px; width: calc(var(--p) * 1%); height: 4px; border-radius: 2px;
+  background: var(--rb-licht);
+  transform-origin: right center; animation: rb-wachsen-x 1s var(--rb-ease) .7s both;
+}
+.rb-vergleich-klein {
+  margin: auto 0 0; padding-top: 1.6cqh; max-width: 36ch; text-wrap: balance;
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.45; color: var(--rb-text-3);
+}
+
+/* Wenig Platz (verdichte() in rueckblick.js setzt die Klassen nacheinander, nur solange etwas überläuft) */
+.rb-inhalt.ist-eng .rb-gea-teile { margin-top: 2cqh; }
+.rb-inhalt.ist-eng .rb-gea-zeilen { margin-top: 1.6cqh; padding-top: 1.2cqh; gap: .6cqh; }
+.rb-inhalt.ohne-balken .rb-gea-balken { display: none; }
+.rb-inhalt.ohne-balken .rb-gea-satz { margin-top: 0; }
+.rb-inhalt.ohne-monat .rb-gea-zeile:not(.rb-gea-stufe) { display: none; }
+.rb-inhalt.ist-eng .rb-stufe-zeile { gap: 3px; padding: .8cqh 0 .9cqh; }
+.rb-inhalt.ist-eng .rb-stufen-fuss { padding-top: 1.2cqh; }
+.rb-inhalt.ohne-werte .rb-stufe-wert { display: none; }
+.rb-inhalt.ohne-notizen .rb-stufen-fuss { display: none; }
+.rb-inhalt.ohne-kacheln .rb-kacheln { display: none; }
+
+/* ------------------------------------------------------------ Schalter „Stufe im Bild zeigen“ (Danke-Folie) */
+.rb-folie--mit-schalter {
+  --rb-aktionen-h: calc(2 * max(48px, var(--fs-17) * 1.2 + 22px) + max(48px, var(--fs-15) * 1.3 + var(--fs-13) * 1.3 + 12px)
+    + var(--fs-13) * 1.35 + 30px);
+}
+.rb-schalter {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; min-height: 48px;
+  margin: 0; padding: 6px 4px; border: 0; border-radius: var(--radius-klein, 14px);
+  background: transparent; color: var(--rb-text); font: inherit; text-align: left; cursor: pointer;
+}
+.rb-schalter-text { display: flex; flex-direction: column; min-width: 0; }
+/* Titel und Vorschau dürfen umbrechen (die Vorschau ist genau das, was ins Bild kommt; bei 320 px wäre sie sonst
+   abgeschnitten); folieDanke misst die Höhe der Knopfgruppe und setzt --rb-aktionen-h danach. Ausgeglichen
+   umbrechen, damit „Top 20 %“ zusammenbleibt. Nur wenn selbst ohne Kacheln der Platz fehlt (.rb-schalter-knapp):
+   je eine Zeile, der volle Text steht in aria-describedby. */
+.rb-schalter-titel, .rb-schalter-vorschau { overflow-wrap: break-word; text-wrap: balance; }
+.rb-schalter-knapp .rb-schalter-titel, .rb-schalter-knapp .rb-schalter-vorschau { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rb-schalter-titel { font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.3; }
+.rb-schalter-vorschau { font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.3; color: var(--rb-text-2); }
+.rb-schalter-spur {
+  position: relative; flex: none; width: 44px; height: 26px; border-radius: 13px;
+  border: 1px solid var(--rb-linie-stark); transition: background-color .2s ease, border-color .2s ease;
+}
+.rb-schalter-knopf {
+  position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--rb-text-2);
+  transition: transform .2s var(--rb-ease), background-color .2s ease;
+}
+.rb-schalter[aria-checked="true"] .rb-schalter-spur { background: rgb(238 243 240 / .2); border-color: var(--rb-text); }
+.rb-schalter[aria-checked="true"] .rb-schalter-knopf { transform: translateX(18px); background: var(--rb-text); }
+@media (hover: hover) { .rb-schalter:hover .rb-schalter-spur { border-color: rgb(238 243 240 / .4); } }
+
+/* ------------------------------------------------------------ Laden und Fehler */
+.rb-status {
+  position: absolute; left: 7cqw; right: 7cqw; top: var(--rb-kopf-h); bottom: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding-bottom: 18cqh; text-align: center;
+  animation: rb-einblenden .4s ease both;
+}
+.rb-status-titel { margin: 22px 0 6px; font-size: var(--fs-22); font-weight: var(--fw-normal); letter-spacing: -.01em; }
+.rb-status-text { margin: 0; max-width: 30ch; font-size: var(--fs-15); line-height: 1.45; color: var(--rb-text-2); }
+.rb-status-ikon .rb-ikon { width: 40px; height: 40px; stroke: var(--rb-warnung); stroke-width: 1.4; }
+.rb-status-knoepfe { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 320px; margin-top: 28px; }
+.rb-lader {
+  position: relative; width: 48px; height: 48px; border-radius: 50%;
+  border: 1px solid rgb(238 243 240 / .14);
+}
+.rb-lader::after {
+  content: ""; position: absolute; inset: -1px; border-radius: 50%;
+  border: 1.5px solid transparent; border-top-color: var(--rb-gruen-hell);
+  animation: rb-drehen 1.2s linear infinite;
+}
+@keyframes rb-drehen { to { transform: rotate(360deg); } }
+
+/* ------------------------------------------------------------ Pause (Halten, Hintergrund) */
+.rb-rahmen.ist-pausiert *, .rb-rahmen.ist-pausiert *::before, .rb-rahmen.ist-pausiert *::after { animation-play-state: paused !important; }
+
+/* ------------------------------------------------------------ Wenig Höhe (Querformat, kleine Geräte, große Schrift)
+   In rem: Bei großer Schrift greift die kompakte Fassung schon auf größeren Bildschirmen. */
+@container rb (max-height: 39rem) {
+  .rb-held { font-size: var(--fs-40); }
+  .rb-unter { font-size: var(--fs-15); }
+  .rb-vergleich { margin-top: 1.6cqh; padding-top: 1.2cqh; }
+  .rb-kachel { padding: 1.2cqh 0 1.4cqh; }
+  .rb-kachel-wert { font-size: min(var(--fs-17), 7cqw); }
+  .rb-teil-notiz { display: none; }
+  .rb-ring-platz--siegel { display: none; }
+  .rb-folie--danke .rb-kacheln { margin-top: 3cqh; }
+  .rb-danke-titel { font-size: var(--fs-22); }
+}
+@container rb (max-height: 34rem) {
+  .rb-danke-gruss, .rb-folie--intro .rb-intro-name { display: none; }
+}
+/* Sehr große Schrift (ab etwa 175 %) bzw. Querformat: Die Zahlen des Schlussbilds kennt man aus den Folien
+   davor (und vom Teilbild), der Vorteil verzichtet auf den Betrag je Tag (die Fußnote sagt weiter „Geschätzt“);
+   so überlappt und verschwindet nichts Wesentliches. */
+@container rb (max-height: 26rem) {
+  .rb-folie--danke .rb-kacheln, .rb-folie--vorteil .rb-unter-text { display: none; }
+}
+/* Schmal im Verhältnis zur Schrift (große Schrift oder 320 px): Augenbrauen ohne Zierlinien,
+   Vorteil-Zeilen mit dem Betrag unter dem Namen, Hinweis darf zweizeilig sein. */
+@container rb (max-width: 22rem) {
+  .rb-folie--intro .rb-fuss { padding-bottom: calc(var(--fs-13) * 2.8 + 4cqh); }
+}
+@container rb (max-width: 18rem) {
+  .rb-ueber::before, .rb-ueber::after { display: none; }
+  .rb-teil-zeile { grid-template-columns: auto minmax(0, 1fr); }
+  .rb-teil-wert, .rb-teil-notiz { grid-column: 2; }
+}
+
+/* ------------------------------------------------------------ Bewegung reduzieren: nichts fliegt, nichts dreht sich */
+@media (prefers-reduced-motion: reduce) {
+  .rb, .rb *, .rb *::before, .rb *::after { animation: none !important; transition: none !important; }
+}
+
+/* Windows-Kontrastmodus */
+@media (forced-colors: active) {
+  .rb-seg-fuell, .rb-saeule-balken, .rb-anteil-selbst, .rb-vorjahr-fuell, .rb-teil, .rb-punkt,
+  .rb-matrix-legende::before, .rb-zone::before { background: Highlight; forced-color-adjust: none; }
+  .rb-mess-bogen { stroke: Highlight; }
+  .rb-knopf { border: 1px solid CanvasText; }
+  .rb-zone:focus-visible .rb-zone-marke { outline-color: Highlight; }
+  /* Stufen: Wort und Marke in CanvasText (8.2), übrige Segmente GrayText; kein Lichtschweif */
+  .rb .stufenmarke { color: CanvasText; forced-color-adjust: none; }
+  .rb .stufenmarke .stufenmarke-an { fill: CanvasText; }
+  .rb .stufenmarke .stufenmarke-aus { fill: GrayText; }
+  .rb-stufe-wort { color: CanvasText; }
+  .rb-stufe-zeile--hoechste .rb-stufe-wort::after { display: none; }
+  .rb-gea-haus, .rb-skala-band { background: Highlight; forced-color-adjust: none; }
+  .rb-gea-netz { background: CanvasText; forced-color-adjust: none; }
+  .rb-skala-spur, .rb-skala-strich { background: GrayText; forced-color-adjust: none; }
+  .rb-schalter { border: 1px solid CanvasText; }
+  .rb-schalter-spur { border-color: CanvasText; }
+  .rb-schalter-knopf { background: CanvasText; forced-color-adjust: none; }
+  .rb-schalter[aria-checked="true"] .rb-schalter-knopf { background: Highlight; }
+}

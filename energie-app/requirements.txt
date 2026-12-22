@@ -1,0 +1,11 @@
+# FIX PV Energie-App: Laufzeit-Abhängigkeiten (Python 3.12+)
+# fastapi, uvicorn und httpx wie im Haupt-Repo (../requirements.txt, ../requirements-dev.txt),
+# pydantic und starlette passend dazu: beide Apps laufen in einer gemeinsamen Umgebung.
+fastapi==0.162.0
+uvicorn==0.54.0
+httpx==0.28.1
+pydantic==2.14.4
+# Von main.py direkt importiert; fastapi 0.162.0 verlangt nur starlette>=0.46.0 ohne Obergrenze
+starlette==1.10.0
+# AES-GCM für die FusionSolar-Tokens der Eigentümer (energie/huawei/oauth.py)
+cryptography==50.0.1

@@ -1,0 +1,469 @@
+/* Live-Szene der FIX PV Energie-App (static/js/szene.js): „Digitaler Zwilling“.
+   Ebenen von hinten nach vorne: Himmel (CSS-Verlauf aus szene.js), Welt (ein SVG: Sterne, Höhenlinien,
+   Sonnenbahn, Boden mit Raster, Modell, Leitungen), Energiefluss (Canvas), HUD (HTML: Werte, Uhrzeiten).
+   Paletten: hell = Architekturmodell (weiß, matt, feine Schatten; in Dämmerung und Nacht ein Modell im
+   Blaulicht mit zart warmen Fenstern), dunkel = Graphit auf fast schwarzer Bühne. Energiefarben und Texte
+   kommen aus den Token in app.css (--solar, --text-2 …), Materialien sind eigene --sz-*-Werte.
+   Zeitabhängiges (Sonnenlicht, Dämmerung, Sterne, Glut) setzt szene.js als Variablen.
+   Glühen gibt es nur für die Energieflüsse (Canvas) und den kleinen Sonnenpunkt. */
+
+.szene {
+  /* ---- hell: Architekturmodell (Tag) */
+  --sz-dm: 0;                           /* Dämmerung 0 (Tag) … 1 (Nacht), setzt szene.js; wirkt nur hell */
+  --sz-blau: #8390A6;                   /* Blaustunde: dahin mischen die Materialien in der Dämmerung */
+  --sz-boden-nah: #E7EBE9;
+  --sz-raster: rgb(24 38 31 / .13);
+  --sz-kontur: rgb(24 38 31 / .3);
+  --sz-wand-sued: #F7F9F8;
+  --sz-wand-ost: #E2E7E5;
+  --sz-wand-licht: #FFFFFF;
+  --sz-licht-max: .7;
+  --sz-sockel: #D9DFDC;
+  --sz-dach-oben: #EEF1F0;
+  --sz-dach-rand-sued: #E9EDEB;
+  --sz-dach-rand-ost: #D3DAD7;
+  --sz-kante: rgb(20 34 27 / .36);
+  --sz-kante-fein: rgb(20 34 27 / .14);
+  --sz-kante-licht: rgb(255 255 255 / .9);
+  --sz-glas-a: #55656C;
+  --sz-glas-b: #2E3A40;
+  --sz-laibung: rgb(20 34 27 / .22);
+  --sz-rahmen: rgb(20 34 27 / .5);
+  --sz-tuer: #3E4A4F;
+  --sz-griff: rgb(255 255 255 / .7);
+  /* Fensterlicht hell: helles Creme bis zartes Honig, fast deckend (sonst wirkt warmes Licht auf dunklem Glas braun) */
+  --sz-glut: #FFF5E2;
+  --sz-glut-2: #F6DDB0;
+  --sz-glut-a: 1;
+  --sz-glut-b: .96;
+  --sz-schein: #F4C98A;
+  --sz-pv: #1D2833;
+  --sz-pv-zelle: rgb(190 215 235 / .11);
+  --sz-pv-rahmen: rgb(230 238 245 / .34);
+  --sz-pv-glanz: #FFFFFF;
+  --sz-glanz-max: .34;
+  --sz-pv-ertrag-max: .1;
+  --sz-pv-leuchten-max: .38;
+  --sz-geraet: #FFFFFF;
+  --sz-geraet-seite: #DCE2DF;
+  --sz-geraet-oben: #F1F4F2;
+  --sz-band-spur: rgb(20 34 27 / .14);
+  --sz-led-aus: #B5BEBA;
+  --sz-carport: #F1F4F2;
+  --sz-carport-rand: #E3E8E5;
+  --sz-carport-seite: #D5DCD9;
+  --sz-pfosten: #D7DDDA;
+  --sz-auto: #F4F6F6;
+  --sz-auto-oben: #FCFDFD;
+  --sz-auto-front: #E3E8E7;
+  --sz-auto-glas: #35424A;
+  --sz-auto-licht: rgb(20 34 27 / .35);
+  --sz-reifen: #4E585C;
+  --sz-felge: #A3ACAF;
+  --sz-kabel: #3D474B;
+  --sz-schatten: #13201A;
+  --sz-schatten-staerke: .2;
+  --sz-ruhe: rgb(20 34 27 / .11);
+  --sz-mast: rgb(20 34 27 / .42);
+  --sz-knoten: rgb(20 34 27 / .45);
+  --sz-pfeil-rand: rgb(255 255 255 / .92);
+  --sz-bahn: rgb(20 34 27 / .3);
+  --sz-bahn-lauf: rgb(168 104 22 / .8);
+  --sz-sonne-kern: #E89A2C;
+  --sz-sonne-schein: #F2B04F;
+  --sz-mond-hell: #FFFFFF;
+  --sz-mond-dunkel: rgb(20 34 27 / .07);
+  --sz-mond-rand: rgb(20 34 27 / .45);
+  --sz-stern: #E9F0FF;
+  --sz-zeit: var(--text-2, #55605A);
+  --sz-chip-bg: rgb(255 255 255 / .92);
+  --sz-chip-rand: rgb(20 34 27 / .1);
+  --sz-chip-schatten: 0 1px 2px rgb(10 20 15 / .05), 0 8px 20px -14px rgb(10 20 15 / .28);
+  --sz-chip-text: var(--text, #0B110E);
+  --sz-chip-text-2: var(--text-2, #55605A);
+
+  position: relative;
+  width: 100%;
+  aspect-ratio: 400 / 500;
+  overflow: hidden;
+  border-radius: var(--radius, 22px);
+  isolation: isolate;
+  container-type: inline-size;
+  background: var(--sz-boden-nah);
+  color: var(--sz-chip-text);
+  font-family: var(--schrift, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  line-height: 1.2;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  contain: layout paint style;
+}
+
+/* ---- hell in Dämmerung und Nacht: dasselbe weiße Modell im Blaulicht (Materialien mischen mit --sz-dm zur
+   Blaustunde). Ohne color-mix() bleibt das Tagesmodell. Steht vor dem dunklen Block, der es überschreibt. */
+@supports (color: color-mix(in srgb, red, blue)) {
+  .szene {
+    --sz-wand-sued: color-mix(in srgb, #F7F9F8, var(--sz-blau) calc(var(--sz-dm) * 34%));
+    --sz-wand-ost: color-mix(in srgb, #E2E7E5, var(--sz-blau) calc(var(--sz-dm) * 38%));
+    --sz-sockel: color-mix(in srgb, #D9DFDC, var(--sz-blau) calc(var(--sz-dm) * 36%));
+    --sz-dach-oben: color-mix(in srgb, #EEF1F0, var(--sz-blau) calc(var(--sz-dm) * 30%));
+    --sz-dach-rand-sued: color-mix(in srgb, #E9EDEB, var(--sz-blau) calc(var(--sz-dm) * 34%));
+    --sz-dach-rand-ost: color-mix(in srgb, #D3DAD7, var(--sz-blau) calc(var(--sz-dm) * 38%));
+    --sz-geraet: color-mix(in srgb, #FFFFFF, var(--sz-blau) calc(var(--sz-dm) * 30%));
+    --sz-geraet-seite: color-mix(in srgb, #DCE2DF, var(--sz-blau) calc(var(--sz-dm) * 36%));
+    --sz-geraet-oben: color-mix(in srgb, #F1F4F2, var(--sz-blau) calc(var(--sz-dm) * 30%));
+    --sz-carport: color-mix(in srgb, #F1F4F2, var(--sz-blau) calc(var(--sz-dm) * 30%));
+    --sz-carport-rand: color-mix(in srgb, #E3E8E5, var(--sz-blau) calc(var(--sz-dm) * 34%));
+    --sz-carport-seite: color-mix(in srgb, #D5DCD9, var(--sz-blau) calc(var(--sz-dm) * 38%));
+    --sz-pfosten: color-mix(in srgb, #D7DDDA, var(--sz-blau) calc(var(--sz-dm) * 36%));
+    --sz-auto: color-mix(in srgb, #F4F6F6, var(--sz-blau) calc(var(--sz-dm) * 34%));
+    --sz-auto-oben: color-mix(in srgb, #FCFDFD, var(--sz-blau) calc(var(--sz-dm) * 30%));
+    --sz-auto-front: color-mix(in srgb, #E3E8E7, var(--sz-blau) calc(var(--sz-dm) * 38%));
+    --sz-kante-licht: color-mix(in srgb, rgb(255 255 255 / .9), rgb(255 255 255 / .35) calc(var(--sz-dm) * 100%));
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .szene {
+    /* ---- dunkel: Graphit auf der Bühne, Streiflicht-Haarlinien */
+    --sz-boden-nah: #060808;
+    --sz-raster: rgb(225 240 235 / .06);
+    --sz-kontur: rgb(225 240 235 / .3);
+    --sz-wand-sued: #222927;
+    --sz-wand-ost: #1A201E;
+    --sz-wand-licht: #FFF4E2;
+    --sz-licht-max: .07;
+    --sz-sockel: #151A19;
+    --sz-dach-oben: #2A3230;
+    --sz-dach-rand-sued: #2F3735;
+    --sz-dach-rand-ost: #1C2220;
+    --sz-kante: rgb(255 255 255 / .17);
+    --sz-kante-fein: rgb(255 255 255 / .07);
+    --sz-kante-licht: rgb(255 255 255 / .22);
+    --sz-glas-a: #141C1F;
+    --sz-glas-b: #080B0C;
+    --sz-laibung: rgb(0 0 0 / .5);
+    --sz-rahmen: rgb(255 255 255 / .13);
+    --sz-tuer: #0C1011;
+    --sz-griff: rgb(255 255 255 / .35);
+    --sz-glut: #EDB77C;
+    --sz-glut-2: #EDB77C;
+    --sz-glut-a: .7;
+    --sz-glut-b: .14;
+    --sz-schein: #EDB77C;
+    --sz-pv: #0A1016;
+    --sz-pv-zelle: rgb(150 185 210 / .12);
+    --sz-pv-rahmen: rgb(255 255 255 / .17);
+    --sz-pv-glanz: #DCEBFF;
+    --sz-glanz-max: .16;
+    --sz-pv-ertrag-max: .07;
+    --sz-pv-leuchten-max: .27;
+    --sz-geraet: #2D3533;
+    --sz-geraet-seite: #1D2423;
+    --sz-geraet-oben: #36403D;
+    --sz-band-spur: rgb(0 0 0 / .55);
+    --sz-led-aus: #3C4644;
+    --sz-carport: #222927;
+    --sz-carport-rand: #2A3230;
+    --sz-carport-seite: #1A201E;
+    --sz-pfosten: #2A3230;
+    --sz-auto: #232B2E;
+    --sz-auto-oben: #2E373A;
+    --sz-auto-front: #1B2124;
+    --sz-auto-glas: #07090A;
+    --sz-auto-licht: rgb(235 245 255 / .45);
+    --sz-reifen: #040505;
+    --sz-felge: #1F272A;
+    --sz-kabel: #66726E;
+    --sz-schatten: #000000;
+    --sz-schatten-staerke: .7;
+    --sz-ruhe: rgb(255 255 255 / .07);
+    --sz-mast: rgb(225 240 235 / .42);
+    --sz-knoten: rgb(255 255 255 / .4);
+    --sz-pfeil-rand: rgb(6 8 8 / .92);
+    --sz-bahn: rgb(255 255 255 / .26);
+    --sz-bahn-lauf: rgb(255 214 160 / .62);
+    --sz-sonne-kern: #FFF2DA;
+    --sz-sonne-schein: #FFC680;
+    --sz-mond-hell: #E9EEF1;
+    --sz-mond-dunkel: rgb(255 255 255 / .05);
+    --sz-mond-rand: rgb(255 255 255 / .32);
+    --sz-zeit: var(--text-2, #9EA9A4);
+    --sz-chip-bg: rgb(13 18 16 / .9);
+    --sz-chip-rand: rgb(255 255 255 / .1);
+    --sz-chip-schatten: none;
+  }
+}
+
+/* Uhrzeiten stehen direkt auf dem Horizont: je heller bzw. dunkler er gegenüber der Schrift wird (Dämmerung),
+   desto mehr mischt sich die Zweitfarbe zur Hauptfarbe (--sz-zeit-k aus szene.js, 0…1), damit 4,5:1 halten. */
+@supports (color: color-mix(in srgb, red, blue)) {
+  .szene { --sz-zeit: color-mix(in srgb, var(--text-2, #55605A), var(--text, #0B110E) calc(var(--sz-zeit-k, 0) * 100%)); }
+}
+
+.sz-bild, .sz-bild > *, .sz-hud {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.sz-welt { display: block; overflow: hidden; }
+.sz-welt * { vector-effect: non-scaling-stroke; }
+.sz-fluss { display: block; pointer-events: none; }
+
+/* ------------------------------------------------------------ Himmel: Sterne, Höhenlinien, Sonnenbahn */
+.sz-himmel { background-color: var(--sz-boden-nah); }
+.sz-sterne { opacity: var(--sz-sterne, 0); transition: opacity 2s ease; }
+.sz-sterne path { fill: var(--sz-stern); }
+.sz-sterne-0 { opacity: .85; }
+.sz-sterne-1 { opacity: .55; }
+.sz-sterne-2 { opacity: .35; }
+.sz-grat, .sz-hang { fill: none; stroke-width: 1; stroke-linejoin: round; stroke-linecap: round; }
+.sz-hang { opacity: .6; }
+.st-grat-0 { stop-color: var(--sz-kontur); stop-opacity: 0; }
+.st-grat-1 { stop-color: var(--sz-kontur); stop-opacity: 1; }
+
+.sz-bahn { fill: none; stroke: var(--sz-bahn); stroke-width: 1; stroke-dasharray: 1.5 3.5; stroke-linecap: round; }
+.sz-bahn-lauf { fill: none; stroke: var(--sz-bahn-lauf); stroke-width: 1.25; stroke-linecap: round; }
+.sz-bahn-gruppe { transition: opacity 1.2s ease; }
+.sz-sonne { transition: opacity 1.2s ease; }
+.sz-sonne-kern { fill: var(--sz-sonne-kern); }
+.sz-sonne-ring { fill: none; stroke: var(--sz-sonne-schein); stroke-opacity: .5; stroke-width: 1; }
+.st-sonne-a { stop-color: var(--sz-sonne-schein); stop-opacity: .55; }
+.st-sonne-b { stop-color: var(--sz-sonne-schein); stop-opacity: .18; }
+.st-sonne-c { stop-color: var(--sz-sonne-schein); stop-opacity: 0; }
+/* Mond ohne Hof (Glühen nur für Energie und Sonne): Scheibe, helle Seite, feiner Rand */
+.sz-mond-scheibe { fill: var(--sz-mond-dunkel); }
+.sz-mond-hell { fill: var(--sz-mond-hell); }
+.sz-mond-rand { fill: none; stroke: var(--sz-mond-rand); stroke-width: .9; }
+
+/* ------------------------------------------------------------ Boden, Raster, Netz am Horizont */
+.st-boden-a { stop-color: var(--sz-horizont, var(--sz-boden-nah)); }
+.st-boden-m { stop-color: var(--sz-boden-fern, var(--sz-boden-nah)); }
+.st-boden-b { stop-color: var(--sz-boden-nah); }
+.sz-raster path { fill: none; stroke: var(--sz-raster); stroke-width: .75; }
+.st-maske-1 { stop-color: #FFFFFF; stop-opacity: 1; }
+.st-maske-2 { stop-color: #FFFFFF; stop-opacity: .5; }
+.st-maske-0 { stop-color: #FFFFFF; stop-opacity: 0; }
+.sz-freileitung { fill: none; stroke: var(--sz-mast); stroke-width: .8; opacity: .55; }
+.sz-netzpunkt-hof { fill: none; stroke: var(--sz-mast); stroke-width: .9; }
+.sz-netzpunkt-kern { fill: var(--sz-mast); transition: fill .6s ease; }
+.sz-netzpunkt.an .sz-netzpunkt-kern { fill: var(--netz, #9A4914); }
+
+/* ------------------------------------------------------------ Schatten (Umgebungsverdeckung) */
+.sz-schatten polygon { fill: var(--sz-schatten); }
+.sz-schatten-weit { opacity: calc(var(--sz-schatten-staerke) * .75); }
+.sz-schatten-nah { opacity: var(--sz-schatten-staerke); }
+.sz-schatten-carport { opacity: calc(var(--sz-schatten-staerke) * .45); }
+
+/* ------------------------------------------------------------ Haus */
+.sz-wand { stroke: var(--sz-kante-fein); stroke-width: .75; stroke-linejoin: round; }
+.sz-wand-sued { fill: var(--sz-wand-sued); }
+.sz-wand-ost { fill: var(--sz-wand-ost); }
+.sz-sonnenlicht { fill: var(--sz-wand-licht); pointer-events: none; transition: opacity 1.2s ease; }
+.sz-licht-sued { opacity: calc(var(--sz-licht-sued, 0) * var(--sz-licht-max)); }
+.sz-licht-ost { opacity: calc(var(--sz-licht-ost, 0) * var(--sz-licht-max)); }
+.sz-licht-dach { opacity: calc(var(--sz-licht-dach, 0) * var(--sz-licht-max) * .6); }
+.sz-sockel { fill: var(--sz-sockel); }
+.sz-fuge { fill: none; stroke: var(--sz-kante-fein); stroke-width: .75; }
+.st-glas-a { stop-color: var(--sz-glas-a); }
+.st-glas-b { stop-color: var(--sz-glas-b); }
+.sz-glut { opacity: 0; transition: opacity 1.5s ease; }
+.st-glut-a { stop-color: var(--sz-glut); stop-opacity: var(--sz-glut-a); }
+.st-glut-b { stop-color: var(--sz-glut-2); stop-opacity: var(--sz-glut-b); }
+.sz-glut-boden { opacity: 0; transition: opacity 1.5s ease; }
+.st-schein-a { stop-color: var(--sz-schein); stop-opacity: .22; }
+.st-schein-b { stop-color: var(--sz-schein); stop-opacity: 0; }
+.sz-laibung { fill: var(--sz-laibung); }
+.sz-pfosten-glas { fill: none; stroke: var(--sz-rahmen); stroke-width: 1; }
+.sz-rahmen { fill: none; stroke: var(--sz-rahmen); stroke-width: 1; stroke-linejoin: round; }
+.sz-tuer { fill: var(--sz-tuer); stroke: var(--sz-rahmen); stroke-width: 1; }
+.sz-tuer-griff { fill: none; stroke: var(--sz-griff); stroke-width: 1.2; stroke-linecap: round; }
+.sz-kante-licht { fill: none; stroke: var(--sz-kante-licht); stroke-width: 1; stroke-linecap: round; }
+.sz-kontur { fill: none; stroke: var(--sz-kante); stroke-width: 1; stroke-linejoin: round; }
+.sz-dach { fill: var(--sz-dach-oben); stroke: var(--sz-kante-fein); stroke-width: .75; }
+.sz-dach-rand { stroke: var(--sz-kante-fein); stroke-width: .75; stroke-linejoin: round; }
+.sz-dach-rand-sued { fill: var(--sz-dach-rand-sued); }
+.sz-dach-rand-ost { fill: var(--sz-dach-rand-ost); }
+
+/* PV-Feld: Module, Zellraster, Ertrag (grün getönt, kein Glühen), Spiegelung (wandert mit dem Azimut) */
+.sz-pv-schatten { fill: none; stroke: var(--sz-schatten); stroke-opacity: calc(var(--sz-schatten-staerke) * .8); stroke-width: 2.4; }
+.sz-pv-modul { fill: var(--sz-pv); }
+.sz-pv-zelle { fill: none; stroke: var(--sz-pv-zelle); stroke-width: .5; }
+.sz-pv-ertrag { fill: var(--solar, #3E9A29); fill-opacity: var(--sz-pv-ertrag-max); opacity: 0; transition: opacity 1.2s ease; }
+.sz-pv-leuchten { fill: none; stroke: var(--solar, #3E9A29); stroke-opacity: var(--sz-pv-leuchten-max); stroke-width: .5; opacity: 0; transition: opacity 1.2s ease; }
+.sz-pv-glanz { opacity: 0; transition: opacity 1.2s ease; }
+.st-glanz-0 { stop-color: var(--sz-pv-glanz); stop-opacity: 0; }
+.st-glanz-1 { stop-color: var(--sz-pv-glanz); stop-opacity: var(--sz-glanz-max); }
+.sz-pv-rahmen { fill: none; stroke: var(--sz-pv-rahmen); stroke-width: .75; stroke-linejoin: round; }
+
+/* Geräte: Wechselrichter und Speicher (Ostwand), Wallbox (Südwand); Statuslichter ruhig, ohne Glühen */
+.sz-geraet { stroke: var(--sz-kante); stroke-width: .75; stroke-linejoin: round; }
+.sz-geraet.sz-q-ost { fill: var(--sz-geraet); }
+.sz-geraet.sz-q-sued { fill: var(--sz-geraet-seite); }
+.sz-geraet.sz-q-oben { fill: var(--sz-geraet-oben); }
+.sz-wallbox .sz-geraet.sz-q-sued { fill: var(--sz-geraet); }
+.sz-wallbox .sz-geraet.sz-q-ost { fill: var(--sz-geraet-seite); }
+.sz-band-spur { fill: var(--sz-band-spur); }
+.sz-band { fill: var(--speicher, #0B8F9C); transition: opacity .6s ease; }
+.sz-band.leer { opacity: 0; }
+.sz-led { fill: var(--sz-led-aus); transition: fill .6s ease; }
+.sz-led.an { fill: var(--solar, #3E9A29); }
+.sz-led-wallbox.an { fill: var(--wallbox, #5F52DB); }
+.sz-kabel { fill: none; stroke: var(--sz-kabel); stroke-width: 1.1; stroke-linecap: round; }
+
+/* Carport und E-Auto */
+.sz-carport-dach { stroke: var(--sz-kante-fein); stroke-width: .75; stroke-linejoin: round; }
+.sz-carport-dach.sz-q-oben { fill: var(--sz-carport); }
+.sz-carport-dach.sz-q-sued { fill: var(--sz-carport-rand); }
+.sz-carport-dach.sz-q-ost { fill: var(--sz-carport-seite); }
+.sz-pfosten { fill: var(--sz-pfosten); }
+.sz-pfosten.sz-q-oben { display: none; }
+.sz-auto-oben { fill: var(--sz-auto-oben); stroke: var(--sz-kante-fein); stroke-width: .6; stroke-linejoin: round; }
+.sz-auto-front { fill: var(--sz-auto-front); stroke: var(--sz-kante-fein); stroke-width: .6; stroke-linejoin: round; }
+.sz-auto-glas { fill: var(--sz-auto-glas); stroke: var(--sz-auto-glas); stroke-width: .6; stroke-linejoin: round; }
+.sz-auto-seite { fill: var(--sz-auto); stroke: var(--sz-kante); stroke-width: .8; stroke-linejoin: round; }
+.sz-auto-fenster { fill: var(--sz-auto-glas); }
+.sz-reifen { fill: var(--sz-reifen); }
+.sz-felge { fill: var(--sz-felge); }
+.sz-auto-kante { fill: none; stroke: var(--sz-kante-fein); stroke-width: .75; }
+.sz-auto-licht { fill: none; stroke: var(--sz-auto-licht); stroke-width: 1; stroke-linecap: round; }
+.sz-auto-lade { fill: none; stroke: var(--wallbox, #5F52DB); stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity .8s ease; }
+.sz-auto-lade.an { opacity: .9; }
+.sz-ladeport { fill: var(--sz-led-aus); transition: fill .6s ease; }
+.sz-ladeport.an { fill: var(--wallbox, #5F52DB); }
+
+/* ------------------------------------------------------------ Leitungen */
+.sz-leitung-ruhe { fill: none; stroke: var(--sz-ruhe); stroke-width: 1; stroke-linejoin: round; stroke-linecap: round; }
+.sz-fluss-linie {
+  fill: none; stroke: var(--sz-farbe, #888); stroke-width: var(--sz-breite, 1px);
+  stroke-linecap: round; stroke-linejoin: round; opacity: 0;
+  transition: opacity .9s ease;
+}
+.sz-fluss-linie.an { opacity: calc(.2 + var(--sz-staerke, 0) * .26); }
+/* ohne Bewegung (reduziert oder veraltet): Verlauf zur Flussrichtung und Pfeile tragen die Information */
+.szene.ist-statisch .sz-fluss-linie.an { opacity: .95; }
+.sz-pfeil-rand { fill: none; stroke: var(--sz-pfeil-rand); stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; }
+.sz-pfeil-kern { fill: none; stroke: var(--sz-farbe, #888); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.sz-knoten-ring { fill: none; stroke: var(--sz-knoten); stroke-width: .9; }
+.sz-knoten-kern { fill: var(--sz-knoten); transition: fill .6s ease; }
+.sz-knoten.an .sz-knoten-kern { fill: var(--sz-chip-text); }
+
+/* ------------------------------------------------------------ HUD: Werte-Etiketten */
+/* Fünf gleich große Etiketten an festen Plätzen, ohne Bezugslinien: Quellen oben (Sonne links, Netz rechts
+   über dem Netzanschluss am Horizont), unten direkt unter ihren Objekten (Wallbox, Haus, Speicher).
+   Grundmaß --sz-em: 1rem (wächst mit der Schriftgröße), höchstens so groß, dass drei Etiketten nebeneinander
+   und unter das Modell passen (5cqi). Alle Maße der Etiketten in em davon; Schriftgrößen wie --fs-11/22/13. */
+.sz-hud {
+  pointer-events: none;
+  --sz-em: min(1rem, 5cqi);
+  --sz-rand: calc(var(--sz-em) * .5);
+  font-size: var(--sz-em);
+}
+.sz-chip {
+  position: absolute;
+  box-sizing: border-box;
+  width: 6.125em;
+  display: flex; flex-direction: column; gap: .125em;
+  padding: .4375em .375em .375em;
+  border-radius: .875em;
+  background: var(--sz-chip-bg);
+  border: 1px solid var(--sz-chip-rand);
+  box-shadow: var(--sz-chip-schatten);
+  color: var(--sz-chip-text);
+  transition: opacity var(--dauer-2, 320ms) var(--ease, ease);
+}
+.sz-chip[hidden] { display: none; }
+.sz-lage-ol { left: var(--sz-rand); top: var(--sz-rand); }
+.sz-lage-or { right: var(--sz-rand); top: var(--sz-rand); }
+.sz-lage-ul { left: var(--sz-rand); bottom: var(--sz-rand); }
+.sz-lage-um { left: 50%; bottom: var(--sz-rand); transform: translateX(-50%); }
+.sz-lage-ur { right: var(--sz-rand); bottom: var(--sz-rand); }
+/* Augenbraue: 11/600, Großbuchstaben gesperrt */
+.sz-chip-kopf {
+  display: flex; align-items: center; gap: .55em;
+  font-size: .6875em; font-weight: 600; letter-spacing: var(--sperrung-augenbraue, .08em); text-transform: uppercase;
+  font-feature-settings: "case" 1;
+  line-height: 1.25;
+  color: var(--sz-chip-text-2);
+  white-space: nowrap;
+}
+.sz-marke { flex: none; width: .5em; height: .5em; border-radius: 50%; background: var(--sz-farbe, #888); }
+.sz-chip-wert { display: flex; align-items: baseline; gap: .1875em; white-space: nowrap; }
+.sz-zahl {
+  font-size: 1.375em; font-weight: 300; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.sz-einheit { font-size: .8125em; font-weight: 500; color: var(--sz-chip-text-2); }
+/* Unterzeile 13/500 wie alle Beschriftungen der App, Platz immer reserviert (alle Etiketten gleich hoch).
+   Sie darf in den rechten Innenabstand laufen (Rand −.375em des Etiketts), so passt „liefert 9,9 kW“
+   mit Reserve; die Auslassung ist nur Notbremse. */
+.sz-chip-unter {
+  display: block;
+  margin-right: calc(-.375em / .8125);
+  font-size: .8125em; font-weight: 500; line-height: 1.25; min-height: 1.25em; letter-spacing: 0;
+  color: var(--sz-chip-text-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sz-chip.ist-null .sz-zahl { color: var(--sz-chip-text-2); }
+
+/* Uhrzeiten an den Enden der Sonnenbahn (13/500) */
+.sz-zeit {
+  position: absolute;
+  display: inline-flex; align-items: center; gap: .1875em;
+  font-size: min(var(--fs-13, .8125rem), 4.4cqi); font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: var(--sz-zeit);
+  white-space: nowrap;
+}
+.sz-zeit[hidden] { display: none; }
+.sz-symbol { width: .9em; height: .9em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Hinweis bei veralteten Werten: oben mittig zwischen den Etiketten */
+.sz-stand {
+  position: absolute; left: 50%; top: var(--sz-rand);
+  transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: .375em;
+  padding: .3125em .625em .3125em .5em;
+  border-radius: 99px;
+  background: var(--sz-chip-bg);
+  border: 1px solid var(--sz-chip-rand);
+  box-shadow: var(--sz-chip-schatten);
+  color: var(--sz-chip-text);
+  font-size: .8125em; font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sz-stand[hidden] { display: none; }
+.sz-stand .sz-symbol { width: 1.1em; height: 1.1em; }
+/* unter 22,5rem (z. B. 360-px-Handys) wird es eng: Etiketten näher an den Rand, Hinweis ohne Uhrsymbol */
+@container (max-width: 22.49rem) {
+  .sz-hud { --sz-rand: calc(var(--sz-em) * .375); }
+  .sz-chip { border-radius: 1em; }
+  .sz-stand { padding: .3125em .5em; }
+  .sz-stand .sz-symbol { display: none; }
+}
+
+/* Kompakt (Szene schmaler als 20rem: kleine Handys oder große Schrift): schmalere, flachere Etiketten,
+   Zahl 17 statt 22, Unterzeile 12 statt 13, kleinere Ränder; das Grundmaß darf dafür bis 5,7cqi wachsen
+   (drei Etiketten passen nebeneinander bis 280 px, „liefert 9,9 kW“ ohne Kürzung). */
+@container (max-width: 19.99rem) {
+  .sz-hud { --sz-em: min(1rem, 5.7cqi); --sz-rand: calc(var(--sz-em) * .25); }
+  .sz-chip { width: 5.5em; padding: .3125em .25em .3125em; border-radius: .75em; gap: .0625em; }
+  .sz-chip-kopf { gap: .45em; }
+  .sz-zahl { font-size: 1.0625em; }
+  .sz-chip-unter { font-size: .75em; margin-right: calc(-.25em / .75); }
+  .sz-stand { top: calc(var(--sz-rand) + .25em); padding: .25em .5em; }
+}
+
+/* ------------------------------------------------------------ Zustände */
+/* ohne aktuelle Werte: ruhig und entsättigt */
+.szene.ist-ruhig .sz-bild { filter: saturate(.35); }
+.szene.ist-ruhig .sz-chip .sz-zahl { color: var(--sz-chip-text-2); }
+
+@media (forced-colors: active) {
+  .sz-chip, .sz-stand { border: 1px solid CanvasText; }
+  .sz-fluss-linie.an, .sz-pfeil-kern { stroke: CanvasText; }
+}

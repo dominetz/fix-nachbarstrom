@@ -1,0 +1,48 @@
+# Tests der FIX PV Energie-App, nur bei Änderungen unter energie-app/
+# (und an dieser Datei selbst).
+name: Energie-App
+
+on:
+  push:
+    paths:
+      - "energie-app/**"
+      - ".github/workflows/energie-app.yml"
+  pull_request:
+    paths:
+      - "energie-app/**"
+      - ".github/workflows/energie-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: energie-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests (Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            energie-app/requirements.txt
+            energie-app/requirements-dev.txt
+
+      - name: Abhängigkeiten installieren
+        run: pip install -r energie-app/requirements-dev.txt
+
+      # "python -m pytest" statt "pytest": nimmt energie-app/ in den Importpfad,
+      # damit "import energie" auch ohne conftest.py oder pythonpath-Einstellung klappt.
+      - name: Tests
+        working-directory: energie-app
+        run: python -m pytest

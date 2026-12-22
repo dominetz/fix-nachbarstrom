@@ -1,0 +1,1062 @@
+/* FIX PV Energie-App – Gestaltung (Design-Runde „professionell, futuristisch, edel“, Feinschliff 16.12.)
+   Leitidee „Energie als Licht“: ruhige, dunkle Fläche, Energie leuchtet, Präzision wie ein Messinstrument.
+   Dunkel ist die Bühne, Hell ist das „Architekturmodell“; beide folgen prefers-color-scheme.
+   Token-Namen sind Vertrag (VERTRAG-DESIGN.md), Werte dürfen nur nach Kontrastprüfung geändert werden.
+   Feinschliff: eine Schriftskala (--fs-*), drei Abstände (--abstand-*), kein Glühen im Rahmen, ein gefüllter
+   grüner Knopf je Ablauf. Gestaltungsregeln für Entwickler: DESIGN.md.
+   Module bringen eigene Stile mit (css/szene.css, css/einblicke.css, css/rueckblick.css, css/diagramme.css). */
+
+/* Schrift: Inter 4.1 (github.com/rsms/inter, npm inter-ui 4.1.1), variabel mit den Achsen opsz 14–32 und
+   wght 100–900. Teilmenge: Latein, Satzzeichen, €, Hoch-/Tiefziffern (CO₂), Features kern/calt/tnum/case.
+   Lizenz SIL Open Font License 1.1: fonts/OFL.txt. Fehlt ein Zeichen, springt die Systemschrift ein. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/static/fonts/inter-variabel.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+    U+2000-206F, U+2070-2079, U+2080-2089, U+20AC, U+2122, U+2190-2193, U+2212, U+FEFF;
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Flächen und Text (hell: Architekturmodell) */
+  --bg: #EEF1EF;
+  --flaeche: #FFFFFF;
+  --flaeche-2: #F6F8F7;
+  --rand: #E1E6E3;
+  --rand-stark: #7B8781;      /* Eingabefelder: mind. 3:1 */
+  --raster: #E8ECEA;          /* Diagramm-Gitter */
+  --achse: #C8CFCB;
+  --text: #0B110E;
+  --text-2: #55605A;          /* Nebentext, mind. 4,5:1 auf --flaeche */
+  --text-3: #606B66;          /* nur Beschriftungen, mind. 4,5:1 auf --bg und --flaeche */
+
+  /* Marke */
+  --gruen: #57B33E;           /* FIX-PV-Markengrün */
+  --gruen-hell: #57B33E;      /* Leuchtakzent (dunkel heller) */
+  --gruen-text: #2C7A1C;      /* Grün für Text/Links, mind. 4,5:1 */
+  --gruen-knopf: #57B33E;
+  --gruen-knopf-text: #04110A;
+  --gruen-tint: #E5F2E0;
+  --fokus: #1F5F12;
+
+  /* Status (immer mit Symbol und Wort) */
+  --stoerung: #C62828;
+  --stoerung-tint: #FCEDEC;
+  --stoerung-text: #B3261E;
+  --warnung: #B97800;
+  --warnung-tint: #FFF4DE;
+  --warnung-text: #8A5300;
+  --info: #1E63C6;
+  --info-tint: #E9F0FB;
+  --abzeichen: #D32F2F;       /* Zähler an „Meldungen“ */
+
+  /* Energie (Diagramme, Live-Szene): eine Farbfamilie je Energieart, in beiden Modi gleich gemeint */
+  --solar: #3E9A29;           /* Sonnenstrom: Markengrün */
+  --solar-flaeche: #57B33E;
+  --haus: #26302B;            /* Verbrauch: Graphit (dunkel: Eisweiß) */
+  --netz: #9A4914;            /* Netz: Kupfer (CVD-geprüft, Diagramme) */
+  --speicher: #0B8F9C;        /* Speicher: Cyan */
+  --wallbox: #5F52DB;         /* Wallbox/Auto: Violett */
+
+  /* Stufen (VERTRAG-GEMEINSCHAFT.md 8.2): nur Stufenwort, Segmente, Wertpunkt, Diamant-Linie; nie Flächen.
+     Kontraste je mind. 4,5:1 auf --bg, --flaeche und --flaeche-2 (hell und dunkel geprüft). */
+  --stufe-bronze: #8C5B3F;
+  --stufe-silber: #5A6571;
+  --stufe-gold: #80661C;
+  --stufe-platin: #33404E;
+  --stufe-diamant: #0B110E;
+
+  /* Material */
+  --schatten: 0 1px 1px rgb(10 20 15 / .04), 0 12px 32px -14px rgb(10 20 15 / .16);
+  --schatten-held: 0 1px 1px rgb(10 20 15 / .05), 0 28px 60px -30px rgb(10 25 18 / .45);
+  --glanz: linear-gradient(180deg, rgb(255 255 255 / .9), rgb(255 255 255 / 0) 42%);  /* Oberkante von Karten */
+  --leuchten: 0 0 0 rgb(0 0 0 / 0);                     /* Glühen (nur Szene/Story/Diagramm-„Jetzt“, siehe DESIGN.md) */
+  --skelett: #E3E8E5;
+  --skelett-glanz: #EFF2F0;
+  --segment: #E4E9E6;         /* Spur der Anlagenauswahl */
+
+  /* Form, Schrift, Bewegung */
+  --radius: 22px;
+  --radius-klein: 14px;
+  --tabs-h: 62px;
+  --schrift: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --dauer-1: 160ms;
+  --dauer-2: 320ms;
+  --dauer-3: 640ms;
+
+  /* Feinschliff: eine Schriftskala, drei Abstände (VERTRAG-DESIGN.md, Abschnitt Feinschliff) */
+  --fs-11: .6875rem;          /* Augenbraue: Karten-Label in Großbuchstaben, sonst nirgends */
+  --fs-13: .8125rem;          /* Beschriftung, Legende, Fußnote, Status-Wort */
+  --fs-15: .9375rem;          /* Fließtext */
+  --fs-17: 1.0625rem;         /* Listentitel, betonter Text */
+  --fs-22: 1.375rem;          /* Kartentitel, mittlere Zahlen */
+  --fs-28: 1.75rem;           /* Bildschirmtitel, Live-Satz, Kennzahlen in Leisten */
+  --fs-40: 2.5rem;            /* einzelne Kennzahl */
+  --fs-56: 3.5rem;            /* höchstens eine Heldenzahl je Bildschirm */
+  --fw-leicht: 300;           /* Zahlen */
+  --fw-normal: 400;           /* Fließtext */
+  --fw-mittel: 500;           /* Beschriftungen, Listentitel */
+  --fw-halbfett: 600;         /* Titel, Augenbrauen */
+  --sperrung-augenbraue: .08em;
+  --abstand-karte: 20px;      /* Innenabstand jeder Karte */
+  --abstand: 16px;            /* zwischen Elementen eines Abschnitts */
+  --abstand-abschnitt: 40px;  /* zwischen Abschnitten */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* Bühne: fast schwarz mit Graphit-Grün, Karten als matte Glasflächen */
+    --bg: #060807;
+    --flaeche: #0E1311;
+    --flaeche-2: #141A18;
+    --rand: #1E2623;
+    --rand-stark: #5E6A65;
+    --raster: #18201D;
+    --achse: #29322F;
+    --text: #EEF3F0;
+    --text-2: #9EA9A4;
+    --text-3: #7F8A85;
+
+    --gruen-hell: #7CDB5C;
+    --gruen-text: #86DB6B;
+    --gruen-knopf: #57B33E;
+    --gruen-knopf-text: #04110A;
+    --gruen-tint: #12210F;
+    --fokus: #9BE07F;
+
+    --stoerung: #FF6B5E;
+    --stoerung-tint: #241311;
+    --stoerung-text: #FF8F84;
+    --warnung: #E9B65A;
+    --warnung-tint: #221C0F;
+    --warnung-text: #F0C677;
+    --info: #7FB2FF;
+    --info-tint: #0F1A2B;
+    --abzeichen: #FF5A4E;
+
+    --solar: #7CD65B;
+    --solar-flaeche: #57B33E;
+    --haus: #E6EDEA;
+    --netz: #CE895A;
+    --speicher: #3AC6C9;
+    --wallbox: #9488FF;
+
+    --stufe-bronze: #B8977A;
+    --stufe-silber: #9EA8B3;
+    --stufe-gold: #D9C894;
+    --stufe-platin: #D6DEE6;
+    --stufe-diamant: #F3F8F6;
+
+    --schatten: 0 24px 60px -32px rgb(0 0 0 / .9);
+    --schatten-held: 0 30px 80px -36px rgb(0 0 0 / .95);
+    --glanz: linear-gradient(180deg, rgb(255 255 255 / .045), rgb(255 255 255 / 0) 40%);
+    --leuchten: 0 0 28px rgb(124 219 92 / .28);
+    --skelett: #151B19;
+    --skelett-glanz: #1D2522;
+    --segment: #0E1311;
+  }
+}
+
+/* ------------------------------------------------------------ Grundlagen */
+*, *::before, *::after { box-sizing: border-box; }
+html {
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+  /* Tastaturfokus nie unter der klebenden Kopfzeile oder der schwebenden Tab-Leiste samt Auslauf (WCAG 2.4.11).
+     Beide wachsen mit der Schriftgröße: app.js misst sie (--kopf-hoehe, --tabs-hoehe; 0, wenn der Kopf mitscrollt). */
+  scroll-padding-top: calc(var(--kopf-hoehe, 60px) + 8px);
+  scroll-padding-bottom: calc(var(--tabs-hoehe, var(--tabs-h)) + max(12px, env(safe-area-inset-bottom)) + 30px);
+}
+body {
+  margin: 0;
+  font-family: var(--schrift);
+  font-size: 1rem;            /* folgt der Schriftgröße des Browsers (alle Größen in rem/em) */
+  line-height: 1.5;
+  letter-spacing: -.006em;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+[hidden] { display: none !important; }
+img { max-width: 100%; }
+button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+button { cursor: pointer; }
+a { color: var(--gruen-text); }
+h1, h2, h3 { margin: 0; font-weight: var(--fw-halbfett); }
+p { overflow-wrap: break-word; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--fokus); outline-offset: 3px; border-radius: 10px; }
+.sr-only {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+.noscript { padding: 24px; text-align: center; }
+
+/* Schriftskala (nur --fs-*). Großbuchstaben mit Sperrung gibt es genau einmal: als Augenbraue einer Karte. */
+.karte-titel, .heute-kurz-titel, .solarjahr-ueber {
+  font-size: var(--fs-11); line-height: 1.35; font-weight: var(--fw-halbfett);
+  letter-spacing: var(--sperrung-augenbraue); text-transform: uppercase;
+  font-feature-settings: "case" 1;
+}
+/* Beschriftung: Satzschreibung 13/500 (Labels, Legenden, Status-Wörter, Unterzeilen) */
+.ueberzeile, .kpi-label, .heute-kurz-name, .feld label, .meldung-zeit, .demo-marke {
+  font-size: var(--fs-13); line-height: 1.4; font-weight: var(--fw-mittel); letter-spacing: 0;
+}
+/* Werte und Einheit bleiben immer zusammen */
+.kpi-wert, .heute-kurz-zahl, .held, .bilanz-zeile dd { white-space: nowrap; }
+
+/* Symbole (inline SVG, aus app.js eingesetzt): 24er Raster, Strich 1,5 px, runde Enden */
+[data-icon] { display: inline-grid; place-items: center; flex: none; }
+[data-icon] svg { width: 24px; height: 24px; display: block; }
+.ikon { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ------------------------------------------------------------ Knöpfe */
+/* Genau ein gefüllter grüner Knopf je Ablauf (hier: „Anmelden“). Alles andere ist sekundär:
+   48 px, Haarlinie, Text in --text; ein Symbol darf --gruen-text tragen. Kein Glühen. */
+.knopf {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 48px; padding: 11px 20px;
+  border: 1px solid transparent; border-radius: var(--radius-klein);
+  font-size: var(--fs-15); font-weight: var(--fw-halbfett); line-height: 1.25; letter-spacing: 0;
+  text-decoration: none; text-align: center;
+  transition: background-color var(--dauer-1) var(--ease), border-color var(--dauer-1) var(--ease),
+    transform var(--dauer-1) var(--ease), filter var(--dauer-1) var(--ease);
+}
+.knopf:active { transform: scale(.985); }
+.knopf[disabled] { opacity: .6; cursor: progress; transform: none; }
+.knopf-primaer { width: 100%; background: var(--gruen-knopf); color: var(--gruen-knopf-text); }
+.knopf-primaer:focus-visible { border-radius: var(--radius-klein); }
+@media (hover: hover) { .knopf-primaer:hover { filter: brightness(1.05); } }
+.knopf-zweit {
+  background: transparent; color: var(--text);
+  border-color: color-mix(in srgb, var(--rand-stark) 45%, var(--rand));
+}
+.knopf-zweit [data-icon] { color: var(--text-2); }
+@media (hover: hover) { .knopf-zweit:hover { border-color: var(--rand-stark); background: var(--flaeche); } }
+.knopf-breit { width: 100%; }
+.knopf-text { background: none; color: var(--gruen-text); min-height: 44px; padding: 8px 12px; font-weight: var(--fw-halbfett); }
+.knopf [data-icon] svg { width: 20px; height: 20px; }
+.link-knopf {
+  background: none; border: 0; padding: 10px 0; min-height: 44px;
+  color: var(--gruen-text); font-weight: var(--fw-halbfett); text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+/* Im Satz einer Meldung: ohne eigene Zeilenhöhe (sonst springt der Zeilenabstand vor „Erneut versuchen“);
+   die Trefferfläche von 44 px liegt unsichtbar darüber */
+.banner .link-knopf { position: relative; min-height: 0; padding: 0; }
+.banner .link-knopf::after { content: ""; position: absolute; inset: -12px -6px; }
+
+/* ------------------------------------------------------------ Startbild */
+.startbild {
+  min-height: 100vh; min-height: 100dvh;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+  padding: 24px; text-align: center; color: var(--text-2); font-size: var(--fs-15);
+}
+.startbild-logo { width: 152px; height: auto; display: block; }
+.startbild p { margin: 0; max-width: 32ch; }
+/* Ladeanzeige: ein Lichtpunkt gleitet über eine Haarlinie (nur bis die App steht) */
+.start-lader { position: relative; width: 96px; height: 1px; border-radius: 1px; background: var(--rand); overflow: hidden; }
+.start-lader > span {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 40%;
+  background: linear-gradient(90deg, transparent, var(--gruen-hell), transparent);
+  animation: start-lader 1.4s var(--ease) infinite;
+}
+@keyframes start-lader { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+
+/* ------------------------------------------------------------ Anmeldung (dunkle Bühne in beiden Schemata) */
+.login {
+  /* Token der Bühne lokal (Werte wie im dunklen Schema), damit Eingaben, Fehler und Knöpfe passen */
+  --bg: #060807; --flaeche: #0E1311; --flaeche-2: #141A18; --rand: #1E2623; --rand-stark: #5E6A65;
+  --text: #EEF3F0; --text-2: #9EA9A4; --text-3: #7F8A85;
+  --gruen-text: #86DB6B; --gruen-tint: #12210F; --fokus: #9BE07F;
+  --stoerung: #FF6B5E; --stoerung-tint: #241311; --stoerung-text: #FF8F84;
+  --info: #7FB2FF; --info-tint: #0F1A2B;
+  color-scheme: dark;
+  position: relative; isolation: isolate; overflow: hidden;
+  min-height: 100vh; min-height: 100dvh;
+  display: flex; flex-direction: column; justify-content: center;
+  padding: calc(env(safe-area-inset-top) + 12px) max(24px, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 20px) max(24px, env(safe-area-inset-left));
+  background: radial-gradient(120% 60% at 50% 0%, #0A110D 0%, #060807 62%) #060807;
+  color: var(--text);
+}
+/* Hintergrund hinter der Bühne (auch beim Überziehen des Bildlaufs) */
+body:has(> #login:not([hidden])) { background: #060807; }
+.login-innen { width: 100%; max-width: 400px; margin: 0 auto; }
+.login-marke { position: relative; height: 164px; margin: 0 0 var(--abstand); }
+.login-bild { position: absolute; left: 50%; bottom: 0; width: min(420px, 100vw); height: auto; transform: translateX(-50%); overflow: visible; }
+.login-bahn { fill: none; stroke: rgb(238 243 240 / .3); stroke-width: 1; stroke-dasharray: .1 5; stroke-linecap: round; }
+.login-spur { fill: none; stroke-width: 1.5; stroke-linecap: round; }
+.login-horizont { fill: none; stroke-width: 1; }
+.login-marken { fill: none; stroke: rgb(238 243 240 / .28); stroke-width: 1; }
+/* Sonne als präziser Punkt mit feinem Ring (kein Halo) */
+.login-sonne { fill: #F2FFEC; }
+.login-sonne-ring { fill: none; stroke: rgb(242 255 236 / .45); stroke-width: 1; }
+.login-logo { position: absolute; left: 50%; bottom: 30px; display: block; width: 140px; height: auto; transform: translateX(-50%); }
+.login-titel { font-size: var(--fs-28); line-height: 1.2; font-weight: var(--fw-halbfett); text-align: center; letter-spacing: -.015em; }
+.login-text { margin: 8px 0 28px; text-align: center; color: var(--text-2); font-size: var(--fs-15); }
+.login-form { display: flex; flex-direction: column; }
+.feld { margin: 0 0 var(--abstand); }
+.feld label { display: block; margin: 0 0 8px; color: var(--text-2); }
+.feld input {
+  width: 100%; min-height: 48px; padding: 11px 16px;
+  font-size: var(--fs-17); /* ≥ 16 px: kein Zoom auf iOS */
+  background: var(--flaeche); color: var(--text);
+  border: 1px solid var(--rand-stark); border-radius: var(--radius-klein);
+  -webkit-appearance: none; appearance: none;
+  transition: border-color var(--dauer-1) var(--ease), box-shadow var(--dauer-1) var(--ease);
+}
+.feld input:focus-visible { outline: none; border-color: var(--fokus); box-shadow: 0 0 0 1px var(--fokus); }
+.feld input[aria-invalid="true"] { border-color: var(--stoerung); }
+.feld input[aria-invalid="true"]:focus-visible { box-shadow: 0 0 0 1px var(--stoerung); }
+.passwort-feld { position: relative; }
+.passwort-feld input { padding-right: 56px; }
+.passwort-zeigen {
+  position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+  width: 44px; height: 44px; border: 0; border-radius: 12px; background: none;
+  display: grid; place-items: center; color: var(--text-2);
+}
+.passwort-zeigen svg { width: 22px; height: 22px; }
+.login-form .knopf-primaer { margin-top: 8px; }
+/* Fehler: Symbol und Wort statt Farbstreifen */
+.login-fehler {
+  display: flex; gap: 10px; align-items: flex-start;
+  margin: -4px 0 var(--abstand); padding: 12px 16px; border-radius: 12px;
+  background: var(--flaeche); border: 1px solid var(--rand); color: var(--stoerung-text);
+  font-weight: var(--fw-mittel); font-size: var(--fs-15);
+}
+.login-fehler svg { width: 20px; height: 20px; margin-top: 1px; }
+.login-fehler.neutral { color: var(--text); }
+.login-fehler.neutral svg { color: var(--info); }
+.demo-hinweis {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 20px 0 0; padding: 2px 2px 2px 16px;
+  border: 1px solid var(--rand); border-radius: var(--radius-klein); font-size: var(--fs-15); color: var(--text-2);
+}
+.demo-hinweis p { margin: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.demo-marke { color: var(--text-3); margin-right: 4px; }
+.demo-hinweis kbd {
+  font-family: inherit; font-weight: var(--fw-mittel); color: var(--text); background: var(--flaeche-2);
+  border: 1px solid var(--rand); border-radius: 6px; padding: 1px 7px;
+}
+.login-fuss { margin: 20px 0 0; text-align: center; font-size: var(--fs-13); color: var(--text-2); text-wrap: balance; }
+.login-fuss a { font-weight: var(--fw-halbfett); display: inline-block; padding: 12px 4px; margin: -12px 0; white-space: nowrap; }
+
+/* ------------------------------------------------------------ Kopf */
+.app { min-height: 100vh; min-height: 100dvh; }
+/* Deckend (nichts Lesbares hängt an backdrop-filter); Haarlinie erst beim Scrollen.
+   Große Schrift: Wird der Kopf höher als ~96 px, setzt app.js .frei – dann scrollt er mit (mehr Platz). */
+.kopf {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; gap: var(--abstand);
+  min-height: 60px;
+  padding: calc(env(safe-area-inset-top) + 10px) max(20px, env(safe-area-inset-right)) 10px max(20px, env(safe-area-inset-left));
+  background: var(--bg);
+}
+.kopf.frei { position: relative; }
+.kopf::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px;
+  background: var(--rand); opacity: var(--kopf-linie, 0); transition: opacity var(--dauer-2) var(--ease);
+}
+.kopf.frei::after { opacity: 0; }
+.kopf-text { flex: 1; min-width: 0; max-width: 520px; margin: 0 auto 0 0; }
+@media (min-width: 600px) { .kopf { padding-left: calc(50% - 260px); padding-right: calc(50% - 260px); } }
+.anlage-name {
+  font-size: var(--fs-17); font-weight: var(--fw-halbfett); line-height: 1.3; letter-spacing: -.01em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+/* Unterzeile 13/500: einzige Stelle mit den Kenndaten – daher nicht abschneiden, sondern (selten, unter 360 px)
+   ausgewogen nach einem „·“ umbrechen; app.js bindet „Speicher 10 kWh“ mit geschützten Leerzeichen. */
+.kopf-unter {
+  margin: 1px 0 0; font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.35; color: var(--text-2);
+  font-variant-numeric: tabular-nums; text-wrap: balance;
+}
+.kopf-logo { flex: none; }
+.kopf-logo img { display: block; height: 22px; width: auto; }
+@media (max-width: 359px) { .kopf-logo img { height: 18px; } .kopf { gap: 10px; } }
+
+/* ------------------------------------------------------------ Inhalt */
+.inhalt {
+  max-width: 560px; margin: 0 auto;
+  padding: 4px max(20px, env(safe-area-inset-right)) calc(var(--tabs-h) + max(12px, env(safe-area-inset-bottom)) + 40px) max(20px, env(safe-area-inset-left));
+}
+@media (max-width: 359px) { .inhalt { padding-left: 14px; padding-right: 14px; } }
+.ansicht { animation: einblenden var(--dauer-2) var(--ease); }
+@keyframes einblenden { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+/* Mit View Transitions übernimmt der Übergang das Einblenden (sonst doppelt) */
+.mit-vt .ansicht { animation: none; }
+
+.ueberzeile {
+  display: flex; align-items: center; gap: 8px; margin: 0;
+  color: var(--text-2); font-variant-numeric: tabular-nums;
+}
+/* Bildschirmtitel 28/600 */
+.ansicht-titel { font-size: var(--fs-28); line-height: 1.15; font-weight: var(--fw-halbfett); letter-spacing: -.018em; margin: 4px 0 2px; }
+.ansicht-titel:focus-visible { outline-offset: 4px; }
+.unterzeile { margin: 0; color: var(--text-2); font-size: var(--fs-15); }
+
+/* Karte: deckende Fläche, Haarlinie, Glanz an der Oberkante, hell feiner Schatten */
+.karte {
+  position: relative;
+  background: var(--glanz), var(--flaeche);
+  border: 1px solid var(--rand); border-radius: var(--radius);
+  box-shadow: var(--schatten);
+  padding: var(--abstand-karte); margin: var(--abstand) 0;
+}
+.karte-titel { margin: 0 0 12px; color: var(--text-2); }
+.karte-hinweis { margin: 0 0 8px; font-size: var(--fs-13); color: var(--text-2); }
+/* Abschnitt innerhalb einer Ansicht (z. B. „Frühere Meldungen“): 17/600, 40 px Luft davor */
+.abschnitt-titel { font-size: var(--fs-17); line-height: 1.3; font-weight: var(--fw-halbfett); letter-spacing: -.01em; margin: var(--abstand-abschnitt) 0 12px; }
+.leer-text { margin: var(--abstand) 0; color: var(--text-2); text-align: center; font-size: var(--fs-15); }
+.laedt-rahmen { transition: opacity var(--dauer-2) var(--ease); }
+.laedt-rahmen.laedt { opacity: .45; pointer-events: none; }
+.laedt-rahmen.leer .kpi-wert { color: var(--text-2); }
+
+/* Verweis-Karten (Heute bisher): ruhige Rückmeldung beim Tippen */
+a.karte { color: var(--text); text-decoration: none; transition: border-color var(--dauer-1) var(--ease), transform var(--dauer-1) var(--ease); }
+a.karte:active { transform: scale(.99); }
+@media (hover: hover) { a.karte:hover { border-color: color-mix(in srgb, var(--rand-stark) 45%, var(--rand)); } }
+
+/* ------------------------------------------------------------ Hinweise (Banner) */
+/* Ruhige Fläche, Symbol in der Statusfarbe und Wort – keine Farbstreifen */
+.banner {
+  display: flex; align-items: flex-start; gap: 12px;
+  margin: var(--abstand) 0; padding: 14px 16px; border-radius: var(--radius-klein);
+  background: var(--flaeche); border: 1px solid var(--rand); box-shadow: var(--schatten);
+  font-size: var(--fs-15); color: var(--text); text-decoration: none;
+}
+.banner p { margin: 0; padding-top: 1px; }
+.banner-icon svg { width: 22px; height: 22px; }
+.banner-warnung .banner-icon { color: var(--warnung-text); }
+.banner-stoerung .banner-icon { color: var(--stoerung-text); }
+.banner-link { align-items: center; min-height: 60px; }
+.banner-text { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.banner-text strong { color: var(--stoerung-text); font-weight: var(--fw-halbfett); }
+.banner-text span { font-size: var(--fs-13); color: var(--text-2); }
+.banner-pfeil { color: var(--text-2); }
+.banner-pfeil svg { width: 20px; height: 20px; }
+.banner-offline {
+  position: sticky; top: calc(var(--kopf-hoehe, 60px) + 6px); z-index: 15;
+  max-width: 520px; margin: 6px auto 0; width: calc(100% - 40px);
+  box-shadow: 0 1px 1px rgb(10 20 15 / .05), 0 14px 34px -14px rgb(10 20 15 / .4);
+}
+.banner-offline .banner-icon { color: var(--warnung-text); }
+
+/* ------------------------------------------------------------ Live */
+/* Statuslicht: ruhender Punkt (nur die Szene bewegt sich dauerhaft) */
+.live-punkt { width: 6px; height: 6px; border-radius: 50%; background: var(--gruen-hell); flex: none; }
+.live-punkt.aus { background: var(--warnung); }
+
+/* Szene als Held: Breite der Spalte, Seitenverhältnis wie die Szene (kein Springen beim Aufbau) */
+.live-szene {
+  position: relative; isolation: isolate; overflow: hidden;
+  aspect-ratio: 4 / 5; margin: 2px 0 0;
+  border-radius: var(--radius); box-shadow: var(--schatten-held);
+  background: var(--skelett);
+}
+/* Feine Kante über dem Bild (Präzision statt Schatten im Dunkeln) */
+.live-szene::before {
+  content: ""; position: absolute; inset: 0; z-index: 4; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .06);
+}
+/* Bis die ersten Werte da sind: ein Lichtschein zieht über die (noch ruhige) Szene */
+.live-szene.laedt::after {
+  content: ""; position: absolute; z-index: 3; top: 0; bottom: 0; left: 0; width: 60%; pointer-events: none;
+  background: linear-gradient(100deg, rgb(255 255 255 / 0) 22%, rgb(255 255 255 / .16) 50%, rgb(255 255 255 / 0) 78%);
+  transform: translateX(-110%);
+  animation: szene-schimmer 2s var(--ease) infinite;
+}
+@keyframes szene-schimmer { to { transform: translateX(190%); } }
+/* Ruhiger Zustand (Filter auf dem Bild): Chrome schneidet die runden Ecken sonst nicht sauber ab
+   (eckige, dunkle Ecken). Eine volle Maske erzwingt den Zuschnitt; der Schatten bleibt am Rahmen. */
+.live-szene .szene { -webkit-mask-image: linear-gradient(#000, #000); mask-image: linear-gradient(#000, #000); }
+
+/* Satz unter der Szene: Statuszeile 13/500, Aussage 28/300, ruhige Erklärung 15 */
+.live-text { margin: 24px 2px 0; }
+.live-titel {
+  font-size: var(--fs-28); line-height: 1.18; font-weight: var(--fw-leicht); letter-spacing: -.02em;
+  margin: 10px 0 8px; text-wrap: balance;
+}
+.live-titel .hervor { color: var(--gruen-text); font-weight: var(--fw-mittel); font-variant-numeric: tabular-nums; }
+.live-titel.laedt { display: grid; gap: 10px; padding: 6px 0 4px; }
+.live-unter { font-size: var(--fs-15); line-height: 1.55; max-width: 36ch; }
+
+/* Einstieg „Ihr Solarjahr“: eine Karte mit der Sonnenbahn des Jahres als feiner Linie (ruhend, ohne Glühen).
+   Dunkel: Bühne; hell: weiße Karte mit Bogen in --gruen-text (Farben als lokale --sj-*). */
+.solarjahr {
+  --sj-linie: 11 17 14;                 /* RGB von --text (hell) */
+  --sj-spur: #2C7A1C;                   /* --gruen-text (hell) */
+  --sj-kern: #2C7A1C;
+  position: relative; isolation: isolate; overflow: hidden;
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 18px;
+  width: 100%; min-height: 176px; margin: var(--abstand) 0; padding: var(--abstand-karte);
+  border: 1px solid var(--rand); border-radius: var(--radius);
+  color: var(--text); text-align: left;
+  background: var(--glanz), var(--flaeche);
+  box-shadow: var(--schatten);
+  transition: transform var(--dauer-1) var(--ease), border-color var(--dauer-1) var(--ease);
+}
+.solarjahr:active { transform: scale(.99); }
+.solarjahr:focus-visible { outline: 2px solid var(--fokus); outline-offset: 3px; border-radius: var(--radius); }
+@media (hover: hover) { .solarjahr:hover { border-color: color-mix(in srgb, var(--rand-stark) 45%, var(--rand)); } }
+.solarjahr-bild { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.solarjahr-bild .sj-linie-stop { stop-color: rgb(var(--sj-linie)); }
+.solarjahr-bild .sj-spur-stop { stop-color: var(--sj-spur); }
+.solarjahr-horizont { fill: none; stroke-width: 1; }
+.solarjahr-bahn { fill: none; stroke: rgb(var(--sj-linie) / .34); stroke-width: 1; stroke-dasharray: .1 4.5; stroke-linecap: round; }
+.solarjahr-spur { fill: none; stroke-width: 1.5; stroke-linecap: round; }
+.solarjahr-teilung { fill: none; stroke: rgb(var(--sj-linie) / .3); stroke-width: 1; stroke-linecap: round; }
+/* 13 SVG-Einheiten: wächst mit der Grafik (viewBox), daher keine rem-Größe */
+.solarjahr-monat { font-family: var(--schrift); font-size: 13px; font-weight: var(--fw-mittel); fill: var(--text-3); }
+.solarjahr-kern { fill: var(--sj-kern); }
+.solarjahr-ring { fill: none; stroke: var(--sj-kern); stroke-opacity: .4; stroke-width: 1; }
+.solarjahr-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 62%; }
+.solarjahr-ueber { color: var(--text-2); }
+.solarjahr-titel { font-size: var(--fs-22); line-height: 1.15; font-weight: var(--fw-leicht); letter-spacing: -.015em; }
+.solarjahr-titel #solarjahr-jahr {
+  display: block; margin-top: 2px; font-size: var(--fs-40); line-height: 1.05; font-weight: var(--fw-leicht);
+  letter-spacing: -.02em; font-variant-numeric: tabular-nums;
+}
+.solarjahr-los {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 34px; padding: 6px 10px 6px 14px;
+  border: 1px solid color-mix(in srgb, var(--rand-stark) 45%, var(--rand)); border-radius: 999px;
+  background: var(--flaeche); color: var(--text);
+  font-size: var(--fs-13); font-weight: var(--fw-halbfett); white-space: nowrap;
+  transition: border-color var(--dauer-1) var(--ease);
+}
+.solarjahr-pfeil { color: var(--text-2); }
+.solarjahr-pfeil svg { width: 18px; height: 18px; }
+@media (hover: hover) { .solarjahr:hover .solarjahr-los { border-color: var(--rand-stark); } }
+
+/* Heute bisher (Kurzfassung, führt zum Tagesverlauf) */
+.heute-kurz { display: block; }
+.heute-kurz-kopf { display: flex; align-items: center; gap: 10px; color: var(--text-2); }
+.heute-kurz-icon { color: var(--gruen-text); }
+.heute-kurz-icon svg { width: 20px; height: 20px; }
+.heute-kurz-titel { flex: 1; }
+.heute-kurz-pfeil svg { width: 20px; height: 20px; }
+.heute-kurz-werte { display: grid; grid-template-columns: 1fr 1fr; margin-top: var(--abstand); }
+.heute-kurz-wert { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.heute-kurz-wert + .heute-kurz-wert { padding-left: var(--abstand-karte); border-left: 1px solid var(--rand); }
+.heute-kurz-zahl { font-size: var(--fs-28); line-height: 1.15; font-weight: var(--fw-leicht); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.heute-kurz-zahl strong { font-weight: inherit; }
+.heute-kurz-zahl .einheit { font-size: var(--fs-13); font-weight: var(--fw-mittel); letter-spacing: 0; color: var(--text-2); }
+#live-heute[aria-busy="true"] .einheit { visibility: hidden; }
+.heute-kurz-name { color: var(--text-2); }
+.heute-kurz-wert .skelett-wert { display: inline-block; vertical-align: middle; width: 5.6rem; height: 1.4rem; margin: .2rem 0; border-radius: 8px; }
+
+/* Einblicke: Bereichsüberschrift (Karten bringt js/einblicke.js mit) */
+.einblicke-bereich { margin-top: var(--abstand-abschnitt); }
+.bereich-titel { font-size: var(--fs-22); line-height: 1.2; font-weight: var(--fw-halbfett); letter-spacing: -.015em; margin: 0 2px; }
+
+/* ------------------------------------------------------------ Datumsnavigation */
+/* Titel links, Blättern rechts (Reihenfolge für Tastatur bleibt: zurück, vor) */
+.datum-nav {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "mitte zurueck vor";
+  align-items: center; gap: 8px; margin: 8px 0 0;
+}
+.datum-nav > .nav-knopf:first-child { grid-area: zurueck; }
+.datum-nav > .nav-knopf:last-child { grid-area: vor; }
+.datum-nav-mitte { grid-area: mitte; min-width: 0; }
+.datum-nav .ansicht-titel { margin: 0; }
+.datum-nav .unterzeile { margin-top: 2px; font-variant-numeric: tabular-nums; }
+.nav-knopf {
+  width: 44px; height: 44px; border-radius: 50%;
+  border: 1px solid var(--rand); background: var(--flaeche); color: var(--text);
+  display: grid; place-items: center;
+  transition: border-color var(--dauer-1) var(--ease), opacity var(--dauer-1) var(--ease), transform var(--dauer-1) var(--ease);
+}
+.nav-knopf:active { transform: scale(.94); }
+.nav-knopf:disabled { opacity: .32; cursor: default; transform: none; }
+.nav-knopf:focus-visible { border-radius: 50%; }
+@media (hover: hover) { .nav-knopf:not(:disabled):hover { border-color: var(--rand-stark); } }
+.nav-knopf svg { width: 20px; height: 20px; }
+
+/* ------------------------------------------------------------ Kennzahlen: eine Instrumentenleiste */
+/* Auf dem Telefon untereinander (Label links, Wert rechts, Anteil als Linie darunter, Haarlinien dazwischen);
+   ab 26em Breite der Leiste drei Spalten. em folgt der Schriftgröße: Bei großer Schrift bleibt es bei Zeilen.
+   Wörter werden nie getrennt, Wert und Einheit nie (Feinschliff, Punkt 3). .lang (app.js): Werte ab 1 000
+   passen nicht in eine Spalte – dann immer Zeilen. */
+.kpis {
+  container: kpis / inline-size;
+  display: flex; flex-wrap: wrap; margin: var(--abstand) 0 0;
+  background: var(--glanz), var(--flaeche);
+  border: 1px solid var(--rand); border-radius: var(--radius); box-shadow: var(--schatten);
+  overflow: hidden;
+}
+.kpi {
+  flex: 1 0 100%; min-width: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label wert" "meter meter";
+  align-items: baseline; column-gap: var(--abstand);
+  padding: 14px var(--abstand-karte);
+}
+.kpi + .kpi { border-top: 1px solid var(--rand); }
+.kpi-label { grid-area: label; margin: 0; color: var(--text-2); }
+.kpi-wert {
+  grid-area: wert; margin: 0; text-align: right;
+  font-size: var(--fs-28); line-height: 1.1; font-weight: var(--fw-leicht); letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-wert .einheit { margin-left: 4px; font-size: var(--fs-13); font-weight: var(--fw-mittel); color: var(--text-2); letter-spacing: 0; }
+.kpi .meter { grid-area: meter; margin-top: 10px; }
+.kpi .meter-platz { display: none; }
+/* Ab ~384 px Leistenbreite (430er-Telefone, Tablets; wächst mit der Schriftgröße) drei Spalten. Gleich breit,
+   aber nie schmaler als Beschriftung bzw. Wert (min-width: auto + max-content-Spur): „Eigenverbrauch“ bricht nie. */
+@container kpis (min-width: 24em) {
+  .kpis:not(.lang) .kpi {
+    flex: 1 1 0; min-width: auto;
+    grid-template-columns: minmax(max-content, 1fr); grid-template-areas: "label" "wert" "meter";
+    grid-template-rows: 1fr auto auto; align-items: start;
+    padding: var(--abstand) 12px 18px;
+  }
+  .kpis:not(.lang) .kpi:first-child { padding-left: var(--abstand-karte); }
+  .kpis:not(.lang) .kpi:last-child { padding-right: var(--abstand-karte); }
+  .kpis:not(.lang) .kpi + .kpi { border-top: 0; border-left: 1px solid var(--rand); }
+  .kpis:not(.lang) .kpi-wert { margin-top: 12px; text-align: left; }
+  .kpis:not(.lang) .kpi .meter-platz { display: block; visibility: hidden; }
+}
+/* Anteil als Haarlinie (Daten dürfen grün sein, ohne Glühen) */
+.meter { height: 2px; border-radius: 1px; background: var(--rand); overflow: hidden; }
+.meter > span { display: block; height: 100%; width: 0; border-radius: 1px; background: var(--gruen-hell); transition: width var(--dauer-3) var(--ease); }
+
+/* „Was bedeuten die Werte?“ */
+.erklaerung { margin: 4px 2px 0; font-size: var(--fs-15); color: var(--text-2); }
+.erklaerung summary {
+  min-height: 44px; display: flex; align-items: center; gap: 6px;
+  color: var(--text-2); font-size: var(--fs-13); font-weight: var(--fw-mittel); cursor: pointer; list-style: none; width: fit-content;
+}
+@media (hover: hover) { .erklaerung summary:hover { color: var(--text); } }
+.erklaerung summary::-webkit-details-marker { display: none; }
+.erklaerung summary::after, .tabelle-ansicht summary::after {
+  content: ""; width: 6px; height: 6px; margin-left: 4px;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg); transition: transform var(--dauer-2) var(--ease);
+}
+.erklaerung[open] summary::after, .tabelle-ansicht[open] summary::after { transform: translateY(1px) rotate(-135deg); }
+/* Begriff über seiner Erklärung (auf dem Telefon lesbarer als zwei schmale Spalten) */
+.erklaerung dl {
+  margin: 0 0 8px; padding: var(--abstand) var(--abstand-karte);
+  border: 1px solid var(--rand); border-radius: var(--radius-klein); background: var(--flaeche);
+}
+.erklaerung dt { font-weight: var(--fw-mittel); color: var(--text); }
+.erklaerung dt:not(:first-child) { margin-top: 12px; }
+.erklaerung dd { margin: 2px 0 0; line-height: 1.5; }
+
+/* Großer Wert (Monatsertrag): die eine Heldenzahl des Bildschirms */
+.held { margin: 8px 0 4px; font-size: var(--fs-56); line-height: 1; font-weight: var(--fw-leicht); letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+.held .einheit { font-size: var(--fs-22); font-weight: var(--fw-normal); color: var(--text-2); margin-left: 6px; letter-spacing: 0; }
+.monat-summe .unterzeile { font-variant-numeric: tabular-nums; }
+/* Summe und Kennzahlen als ein Instrument: gemeinsame Fläche, Haarlinie dazwischen */
+.monat-summe:has(+ .kpis) { margin-bottom: 0; border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; box-shadow: none; }
+.monat-summe + .kpis { margin-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; background: var(--flaeche); }
+
+.tabelle-ansicht {
+  margin: 12px calc(-1 * var(--abstand-karte)) calc(-1 * var(--abstand-karte));
+  padding: 0 var(--abstand-karte) 4px; border-top: 1px solid var(--rand);
+}
+.tabelle-ansicht summary {
+  min-height: 46px; display: flex; align-items: center; gap: 6px; width: fit-content;
+  color: var(--text-2); font-weight: var(--fw-mittel); font-size: var(--fs-13); cursor: pointer; list-style: none;
+}
+@media (hover: hover) { .tabelle-ansicht summary:hover { color: var(--text); } }
+.tabelle-ansicht summary::-webkit-details-marker { display: none; }
+.tabelle-scroll { overflow-x: auto; max-height: 360px; overflow-y: auto; border-radius: 8px; margin-bottom: 12px; }
+.tabelle-ansicht table { width: 100%; border-collapse: collapse; font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.tabelle-ansicht caption { text-align: left; font-size: var(--fs-13); color: var(--text-2); padding: 0 0 8px; }
+.tabelle-ansicht th, .tabelle-ansicht td { padding: 8px 6px; text-align: right; border-bottom: 1px solid var(--rand); white-space: nowrap; }
+.tabelle-ansicht th:first-child, .tabelle-ansicht td:first-child { text-align: left; }
+.tabelle-ansicht tbody th { font-weight: var(--fw-mittel); }
+.tabelle-ansicht thead th { position: sticky; top: 0; background: var(--flaeche); color: var(--text-2); font-weight: var(--fw-mittel); }
+
+/* Gewählter Tag im Monat */
+.tag-detail { margin: 12px 0 0; padding: 14px var(--abstand) 12px; border-radius: var(--radius-klein); background: var(--flaeche-2); border: 1px solid var(--rand); min-height: 72px; }
+.tag-detail:empty { display: none; }
+.tag-detail-titel { font-weight: var(--fw-halbfett); margin: 0; font-size: var(--fs-15); }
+.tag-detail-werte { display: flex; flex-wrap: wrap; gap: 2px var(--abstand); margin: 4px 0 0; font-size: var(--fs-13); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.tag-detail-werte > span { white-space: nowrap; }
+.tag-detail-werte strong { color: var(--text); font-weight: var(--fw-halbfett); }
+.tag-detail a { font-size: var(--fs-13); font-weight: var(--fw-halbfett); text-decoration: none; display: inline-flex; align-items: center; gap: 2px; min-height: 44px; margin-bottom: -8px; }
+.tag-detail a svg { width: 18px; height: 18px; }
+
+/* ------------------------------------------------------------ Bilanz-Liste */
+/* Gruppiert wie ein Kontoauszug: Hauptzeile 15/500 in --text mit Farbpunkt, darunter die „davon“-Zeilen in
+   --text-2, Text bündig mit dem der Hauptzeile. Gruppen trennt eine volle Haarlinie, innerhalb einer Gruppe
+   beginnt die Linie erst beim Text. Die Speicher-Zeile (Heute) steht eine Stufe tiefer unter der Zeile, die sie
+   aufteilt – so gehen die Zahlen sichtbar auf. */
+.bilanz { margin: 0; }
+.bilanz-zeile {
+  --linie-ab: 0px;
+  display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 0;
+  font-size: var(--fs-15);
+}
+.bilanz-zeile + .bilanz-zeile { border-top: 1px solid var(--rand); }
+.bilanz-zeile + .bilanz-zeile.unter {
+  border-top: 0;
+  background: linear-gradient(var(--rand), var(--rand)) no-repeat var(--linie-ab) 0 / calc(100% - var(--linie-ab)) 1px;
+}
+.bilanz-zeile:last-child { padding-bottom: 0; }
+.bilanz-zeile dt { flex: 1; min-width: 0; color: var(--text); font-weight: var(--fw-mittel); display: flex; align-items: center; gap: 10px; text-wrap: pretty; }
+.bilanz-zeile dd { margin: 0; font-weight: var(--fw-mittel); font-variant-numeric: tabular-nums; text-align: right; }
+.bilanz-zeile.unter { --linie-ab: 18px; min-height: 44px; }
+.bilanz-zeile.unter dt { color: var(--text-2); font-weight: var(--fw-normal); }
+.bilanz-zeile.unter dd { font-weight: var(--fw-normal); color: var(--text-2); }
+.bilanz-zeile.unter-2 { --linie-ab: calc(18px + var(--abstand)); }
+.bilanz-zeile.unter-2 dt { padding-left: var(--abstand); }
+.bilanz-schluessel { width: 8px; height: 8px; border-radius: 50%; background: var(--farbe); flex: none; }
+.bilanz-schluessel.leer { background: none; }
+/* Anlagen-Kenndaten: Label leise, Wert betont */
+#anlage-info .bilanz-zeile dt { color: var(--text-2); font-weight: var(--fw-normal); }
+
+/* ------------------------------------------------------------ Meldungen */
+/* Symbol (Form je Stufe) und Wort statt Farbstreifen und Plaketten; „Erledigt“ und „Störung“ in Satzschreibung */
+.meldungen-liste { list-style: none; margin: var(--abstand) 0 0; padding: 0; display: grid; gap: 12px; }
+.meldungen-liste:empty { display: none; }
+.meldung {
+  --m-text: var(--text-2);
+  display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 14px;
+  margin: 0; padding: var(--abstand-karte); border-radius: var(--radius-klein);
+  background: var(--glanz), var(--flaeche); border: 1px solid var(--rand); box-shadow: var(--schatten);
+}
+.meldung.stufe-stoerung { --m-text: var(--stoerung-text); }
+.meldung.stufe-warnung { --m-text: var(--warnung-text); }
+.meldung.stufe-info { --m-text: var(--info); }
+.meldung-icon { width: 24px; height: 24px; margin-top: 1px; color: var(--m-text); }
+.meldung-icon svg { width: 24px; height: 24px; display: block; }
+.meldung-titel { font-size: var(--fs-17); font-weight: var(--fw-mittel); line-height: 1.35; margin: 0; letter-spacing: -.01em; }
+.meldung-zeit { margin: 4px 0 0; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.meldung-stufe { color: var(--m-text); }
+.meldung-text { margin: 8px 0 0; font-size: var(--fs-15); line-height: 1.55; color: var(--text-2); }
+.meldung.erledigt { background: transparent; box-shadow: none; }
+.meldung.erledigt .meldung-icon, .meldung.erledigt .meldung-stufe { color: var(--text-2); }
+/* „Alles in Ordnung“ steht genau einmal (statt Statuszeile unter dem Titel) */
+.alles-ok {
+  display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 14px; align-items: start; margin: 0;
+  padding: var(--abstand-karte); border-radius: var(--radius-klein);
+  background: var(--glanz), var(--flaeche); border: 1px solid var(--rand); box-shadow: var(--schatten);
+}
+.alles-ok-icon { width: 24px; height: 24px; margin-top: 1px; color: var(--gruen-text); }
+.alles-ok-icon svg { width: 24px; height: 24px; display: block; }
+.alles-ok p { margin: 4px 0 0; color: var(--text-2); font-size: var(--fs-15); }
+.alles-ok .alles-ok-titel { margin: 0; color: var(--text); font-size: var(--fs-17); font-weight: var(--fw-mittel); line-height: 1.35; }
+
+.kontakt { margin: var(--abstand) 0 0; }
+#kontakt-knopf { width: 100%; }
+#kontakt-knopf [data-icon] { color: var(--gruen-text); }
+.kontakt-optionen { margin-top: 8px; display: grid; gap: 8px; }
+.kontakt-option {
+  position: relative; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 10px 40px 10px 14px;
+  background: var(--flaeche); border: 1px solid var(--rand); border-radius: var(--radius-klein);
+  color: var(--text); text-decoration: none; font-size: var(--fs-15);
+  transition: border-color var(--dauer-1) var(--ease);
+}
+.kontakt-option::after {
+  content: ""; position: absolute; right: 18px; top: 50%; width: 7px; height: 7px;
+  border-right: 1.5px solid var(--text-2); border-top: 1.5px solid var(--text-2); transform: translateY(-50%) rotate(45deg);
+}
+@media (hover: hover) { .kontakt-option:hover { border-color: color-mix(in srgb, var(--rand-stark) 45%, var(--rand)); } }
+.kontakt-option strong { font-weight: var(--fw-halbfett); }
+.kontakt-option > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.kontakt-detail { font-size: var(--fs-13); color: var(--text-2); overflow-wrap: anywhere; }
+.kontakt-icon { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--rand); color: var(--gruen-text); }
+.kontakt-icon svg { width: 20px; height: 20px; }
+.kontakt-fehler { margin: 0; color: var(--text-2); font-size: var(--fs-13); }
+
+.anlage-info { margin-top: var(--abstand-abschnitt); }
+/* FusionSolar-Zugang (VERTRAG-GEMEINSCHAFT 7.6): nur bei verfügbarer Freigabe; Knopf sekundär */
+.fusionsolar { margin: var(--abstand) 0 0; padding-top: var(--abstand); border-top: 1px solid var(--rand); }
+.fusionsolar-text { margin: 0 0 12px; font-size: var(--fs-13); line-height: 1.5; text-wrap: pretty; }
+.fusionsolar-status { margin: 8px 0 0; font-size: var(--fs-13); line-height: 1.45; color: var(--stoerung-text); }
+.fusionsolar-status:empty { margin: 0; }
+/* Rückmeldung nach der Freigabe (über der Live-Szene): Symbol in der Statusfarbe, Schließen 44 px */
+.huawei-meldung { align-items: center; margin-top: 0; padding-right: 6px; }
+.huawei-meldung p { flex: 1; min-width: 0; }
+.huawei-meldung[data-ergebnis="verbunden"] .banner-icon { color: var(--gruen-text); }
+.huawei-meldung[data-ergebnis="fehler"] .banner-icon { color: var(--warnung-text); }
+.huawei-meldung[data-ergebnis="abgebrochen"] .banner-icon { color: var(--info); }
+.huawei-meldung-zu {
+  flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; background: none; color: var(--text-2);
+}
+.huawei-meldung-zu svg { width: 20px; height: 20px; }
+/* Rückfrage „Verbindung … trennen?“: kleiner Dialog in der Mitte (wie die Rückfragen der Freunde) */
+html:has(.frage-dialog[open]) { overflow: hidden; }
+.frage-dialog {
+  width: min(calc(100% - 32px), 360px); margin: auto; padding: 24px 22px 20px; border: 0;
+  border-radius: var(--radius); background: var(--flaeche); color: var(--text);
+  box-shadow: 0 0 0 1px var(--rand), 0 30px 80px -30px rgb(0 0 0 / .55);
+}
+.frage-dialog::backdrop { background: rgb(4 8 6 / .58); }
+.frage-titel { margin: 0; font-size: var(--fs-17); font-weight: var(--fw-halbfett); line-height: 1.35; text-wrap: balance; }
+.frage-text { margin: 8px 0 0; font-size: var(--fs-15); line-height: 1.5; color: var(--text-2); text-wrap: pretty; }
+.frage-knoepfe { display: grid; gap: 10px; margin: 20px 0 0; }
+.frage-knoepfe .knopf { width: 100%; }
+.frage-ja { color: var(--stoerung-text); }
+#abmelden { margin-top: 8px; }
+.angemeldet-als { margin: var(--abstand-abschnitt) 0 0; text-align: center; font-size: var(--fs-13); color: var(--text-2); overflow-wrap: anywhere; }
+.app-fuss { margin: var(--abstand) 0 0; text-align: center; font-size: var(--fs-13); color: var(--text-3); }
+
+/* ------------------------------------------------------------ Tab-Leiste (schwebend, deckend) */
+/* Bewusst deckend ohne Weichzeichner: wo backdrop-filter nicht greift (Software-Rendering),
+   schimmerte sonst der Text darunter scharf durch. Darunter blendet ein Verlauf den Inhalt aus. */
+.tabs {
+  position: fixed; z-index: 30;
+  left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, calc(env(safe-area-inset-bottom) - 8px));
+  max-width: 520px; margin: 0 auto;
+  background: var(--flaeche); border: 1px solid var(--rand); border-radius: 24px;
+  box-shadow: 0 1px 1px rgb(10 20 15 / .05), 0 18px 40px -18px rgb(10 20 15 / .38);
+}
+@media (max-width: 359px) { .tabs { left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); } }
+/* Unter der schwebenden Leiste läuft der Inhalt in die Bühne aus (rein dekorativ, unter den Tabs) */
+.app::after {
+  content: ""; position: fixed; z-index: 25; left: 0; right: 0; bottom: 0; pointer-events: none;
+  height: calc(var(--tabs-h) + max(12px, env(safe-area-inset-bottom)) + 30px);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 0%, transparent), color-mix(in srgb, var(--bg) 88%, transparent) 55%, var(--bg));
+}
+/* 4 Tabs, mit Ladestation 5 („Wallbox“): app.js setzt --tab-anzahl und data-tabs (VERTRAG-GEMEINSCHAFT 8.5) */
+.tabs-innen { position: relative; display: grid; grid-template-columns: repeat(var(--tab-anzahl, 4), 1fr); }
+/* Markierung des aktiven Tabs: feine Linie an der Oberkante (ohne Glühen), gleitet zum neuen Tab (--tab-index aus app.js) */
+.tab-indikator {
+  position: absolute; left: 0; top: -1px; width: calc(100% / var(--tab-anzahl, 4)); height: 2px;
+  display: flex; justify-content: center; pointer-events: none;
+  transform: translateX(calc(var(--tab-index, 0) * 100%));
+}
+.tabs-bereit .tab-indikator { transition: transform var(--dauer-2) var(--ease); }
+.tab-indikator > span { width: 24px; height: 2px; border-radius: 0 0 2px 2px; background: var(--gruen-text); }
+.tab {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  min-height: var(--tabs-h); padding: 8px 0;
+  color: var(--text-2); text-decoration: none; font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.2; letter-spacing: 0;
+  transition: color var(--dauer-2) var(--ease);
+}
+.tab-text { white-space: nowrap; }
+/* Große Schrift: die Beschriftung wächst mit, aber nur so weit, wie jedes Wort ganz in seine Spalte passt –
+   keine Silbentrennung, keine mehrzeiligen Tabs (wie die Tab-Leiste von iOS). Leiste = min(100vw − 24px, 520px).
+   Gleich breite Spalten: das längste Wort („Meldungen“ ≈ 5,4 em) je Spalte; Spalten nach Wortbreite (unten):
+   alle Wörter zusammen (4 Tabs ≈ 13,2 em, 5 Tabs ≈ 17 em) plus Innenabstand. Bei Standardschrift greift keine
+   der Grenzen. Neue oder längere Tab-Namen brauchen neue Faktoren. */
+.tab { font-size: min(var(--fs-13), (min(100vw - 24px, 520px) - 2px) / var(--tab-anzahl, 4) / 5.6); }
+.tab:focus-visible { outline-offset: -4px; border-radius: 18px; }
+.tab-icon { width: 28px; height: 26px; }
+.tab-icon svg { width: 24px; height: 24px; transition: transform var(--dauer-1) var(--ease); }
+.tab[aria-current="page"] { color: var(--gruen-text); }
+.tab:active .tab-icon svg { transform: scale(.92); }
+.tab-zaehler {
+  position: absolute; top: 6px; left: calc(50% + 6px);
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--abzeichen); color: #FFFFFF; border: 2px solid var(--flaeche);
+  font-size: var(--fs-11); font-weight: var(--fw-halbfett); line-height: 14px; text-align: center; letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.tab-zaehler.nur-warnung { background: var(--warnung); color: #1F1500; }
+
+/* ------------------------------------------------------------ Anlagenauswahl (Segment, nur Namen) */
+/* Höchstens 44 px hoch; die Kenndaten stehen im Kopf. Gewählt: angehobene Fläche + gefüllter Punkt. */
+.anlagen-wahl {
+  display: flex; gap: 2px; margin: 0 0 var(--abstand); padding: 2px;
+  background: var(--segment); border: 1px solid var(--rand); border-radius: 14px;
+  overflow-x: auto; scrollbar-width: none;
+}
+.anlagen-wahl::-webkit-scrollbar { display: none; }
+.anlage-chip {
+  flex: 1 0 0; min-width: 104px; min-height: 38px;
+  display: flex; align-items: center; justify-content: center; gap: 8px; padding: 4px 12px;
+  border: 1px solid transparent; border-radius: 11px; background: transparent; color: var(--text-2);
+  font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.25;
+  transition: background-color var(--dauer-2) var(--ease), color var(--dauer-2) var(--ease), border-color var(--dauer-2) var(--ease);
+}
+.anlage-chip:focus-visible { outline-offset: -2px; border-radius: 11px; }
+.anlage-chip[aria-checked="true"] {
+  background: var(--flaeche); color: var(--text); border-color: var(--rand);
+  box-shadow: 0 1px 2px rgb(20 32 24 / .06), 0 4px 10px -6px rgb(20 32 24 / .2);
+}
+/* Statuslicht: leer = Ring, gewählt = gefüllt (neutral, kein zusätzliches Grün) */
+.anlage-chip-punkt {
+  flex: none; width: 6px; height: 6px; border-radius: 50%;
+  border: 1px solid var(--rand-stark); transition: background-color var(--dauer-2) var(--ease), border-color var(--dauer-2) var(--ease);
+}
+.anlage-chip[aria-checked="true"] .anlage-chip-punkt { border-color: var(--text); background: var(--text); }
+.anlage-chip-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ------------------------------------------------------------ Platzhalter beim Laden (Skelett) */
+.skelett {
+  display: block; border-radius: 6px;
+  background: linear-gradient(100deg, var(--skelett) 0%, var(--skelett) 38%, var(--skelett-glanz) 50%, var(--skelett) 62%, var(--skelett) 100%) 0 0 / 300% 100%;
+  animation: skelett 1.8s var(--ease) infinite;
+}
+@keyframes skelett { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.skelett-titel { height: 1.05em; width: 94%; border-radius: 8px; }
+.skelett-titel.kurz { width: 58%; }
+.skelett-text { height: 10px; width: 78%; margin: 6px 0; }
+.skelett-text.kurz { width: 46%; }
+.skelett-text.lang { width: 94%; }
+.skelett-zahl { height: 24px; width: 72%; margin-top: 14px; border-radius: 6px; }
+.skelett-held { display: inline-block; height: 46px; width: 160px; border-radius: 10px; vertical-align: middle; }
+.skelett-rund { width: 24px; height: 24px; border-radius: 50%; }
+/* Kennzahlen-Platzhalter in Form der Zeilen bzw. Spalten */
+.kpi.skelett-kachel { align-items: center; min-height: 60px; }
+.kpi.skelett-kachel > .skelett-text { grid-area: label; width: 40%; margin: 0; }
+.kpi.skelett-kachel > .skelett-zahl { grid-area: wert; width: 72px; height: 22px; margin: 0; }
+@container kpis (min-width: 24em) {
+  .kpis:not(.lang) .kpi.skelett-kachel { min-height: 104px; }
+  .kpis:not(.lang) .kpi.skelett-kachel > .skelett-zahl { margin-top: 14px; width: 72%; }
+  .kpis:not(.lang) .kpi.skelett-kachel > .skelett-text { width: 60%; }
+}
+.skelett-diagramm { position: relative; }
+.skelett-diagramm::before {             /* feines Raster + Achse unten, wie im echten Diagramm */
+  content: ""; position: absolute; left: 44px; right: 10px; top: 22px; bottom: 26px;
+  border-bottom: 1px solid var(--skelett);
+  background: repeating-linear-gradient(180deg, color-mix(in srgb, var(--skelett) 60%, transparent) 0 1px, transparent 1px 25%);
+}
+/* Tageskurve als Lichtschleier: oben sichtbar, zur Achse hin auslaufend – kein massiver Block */
+.skelett-huegel {
+  position: absolute; left: 14%; right: 12%; bottom: 27px; height: 66%;
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  -webkit-mask-image: linear-gradient(180deg, rgb(0 0 0 / .85) 0%, rgb(0 0 0 / 0) 100%);
+  mask-image: linear-gradient(180deg, rgb(0 0 0 / .85) 0%, rgb(0 0 0 / 0) 100%);
+}
+.skelett-balken { position: absolute; left: 40px; right: 40px; top: 22px; bottom: 27px; display: flex; align-items: flex-end; gap: 4px; }
+.skelett-balken > .skelett { flex: 1; border-radius: 3px 3px 1px 1px; }
+.skelett-zeile dt, .skelett-zeile dd { flex: 1; }
+.skelett-zeile dd .skelett { margin-left: auto; }
+.mit-skelett .erklaerung, .mit-skelett #monat-auswahl { visibility: hidden; }
+.meldung.skelett-meldung { align-items: center; }
+.skelett-meldung .skelett-text { margin: 7px 0; }
+.skelett-einblicke { display: grid; gap: var(--abstand); margin: var(--abstand) 0; }
+.skelett-karte {
+  display: grid; gap: 6px; align-content: start; padding: var(--abstand-karte); border-radius: var(--radius);
+  background: var(--glanz), var(--flaeche); border: 1px solid var(--rand); box-shadow: var(--schatten);
+}
+.skelett-karte.gross { min-height: 196px; }
+.skelett-karte .skelett-held { margin: 10px 0 8px; }
+.skelett-paar { display: grid; grid-template-columns: 1fr 1fr; gap: var(--abstand); }
+.skelett-paar .skelett-karte { min-height: 150px; }
+
+/* ------------------------------------------------------------ Hinweis „Zum Home-Bildschirm“ (iOS) */
+.ios-hinweis {
+  position: fixed; z-index: 40; left: 12px; right: 12px;
+  bottom: calc(var(--tabs-h) + max(12px, calc(env(safe-area-inset-bottom) - 8px)) + 12px);
+  max-width: 520px; margin: 0 auto;
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 12px;
+  padding: 12px 6px 12px 12px; border-radius: 20px;
+  background: var(--flaeche); color: var(--text); border: 1px solid var(--rand);
+  box-shadow: 0 20px 50px -16px rgb(10 20 14 / .5);
+  animation: hinweis-rein var(--dauer-3) var(--ease) both;
+}
+.ios-hinweis.geht { animation: hinweis-raus .22s var(--ease) both; }
+@keyframes hinweis-rein { from { opacity: 0; transform: translateY(16px); } }
+@keyframes hinweis-raus { to { opacity: 0; transform: translateY(12px); } }
+.ios-hinweis-icon { width: 44px; height: 44px; border-radius: 11px; box-shadow: 0 0 0 1px var(--rand); }
+.ios-hinweis p { margin: 0; font-size: var(--fs-13); line-height: 1.45; color: var(--text-2); }
+.ios-hinweis .ios-hinweis-titel { margin: 0 0 2px; font-size: var(--fs-15); font-weight: var(--fw-halbfett); color: var(--text); }
+.ios-hinweis-teilen { display: inline-grid; vertical-align: -4px; margin: 0 3px 0 1px; color: var(--info); }
+.ios-hinweis-teilen svg { width: 18px; height: 18px; }
+.ios-hinweis-zu {
+  width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; background: none; color: var(--text-2);
+}
+.ios-hinweis-zu svg { width: 20px; height: 20px; }
+
+/* ------------------------------------------------------------ Dunkle Bühne: Haarlinien statt Schatten, kein Glühen */
+@media (prefers-color-scheme: dark) {
+  .karte, .kpis, .meldung, .banner, .alles-ok, .skelett-karte, .solarjahr { box-shadow: inset 0 1px 0 rgb(255 255 255 / .035); }
+  .meldung.erledigt { box-shadow: none; }
+  .live-szene { box-shadow: none; }
+  .solarjahr {
+    --sj-linie: 238 243 240;            /* RGB von --text (dunkel) */
+    --sj-spur: #9BE07F;
+    --sj-kern: #F2FFEC;
+    background: linear-gradient(180deg, #0C1210 0%, #080B0A 100%);
+  }
+  .solarjahr-los { background: transparent; }
+  .anlage-chip[aria-checked="true"] {
+    background: var(--flaeche-2); border-color: color-mix(in srgb, var(--rand-stark) 40%, var(--rand));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / .05);
+  }
+  .tabs { box-shadow: inset 0 1px 0 rgb(255 255 255 / .04), 0 20px 50px -20px rgb(0 0 0 / .95); }
+  .tab-zaehler { color: #1F0503; }
+  .banner-offline { box-shadow: 0 16px 40px -16px rgb(0 0 0 / .9); }
+  .ios-hinweis { box-shadow: 0 20px 50px -16px rgb(0 0 0 / .9); }
+  .frage-dialog { background: var(--glanz), var(--flaeche); }
+  .frage-dialog::backdrop { background: rgb(0 0 0 / .66); }
+}
+
+/* ------------------------------------------------------------ Große Schrift */
+/* Schriftgröße im Browser oder Zoom: em in Media Queries rechnet mit der eingestellten Grundschrift, bei
+   Standardschrift greift das erst unter 320 px. Dann umbrechen (an Wortgrenzen) statt abschneiden. */
+@media (max-width: 19.99em) {
+  .anlage-name, .anlage-chip-name { white-space: normal; }
+  /* Tabs: Spalten so breit wie ihr Wort („Meldungen“ braucht mehr als „Live“), der Rest wird verteilt. Die
+     Schrift wächst nur, solange alle Wörter ganz nebeneinander passen (siehe .tab oben); die Trennung unten
+     bleibt reiner Notanker. Die gleitende Markierung setzt gleich breite Spalten voraus; hier sitzt sie am Tab. */
+  .tabs-innen { grid-template-columns: repeat(var(--tab-anzahl, 4), minmax(0, auto)); }
+  .tab { padding-left: 4px; padding-right: 4px; font-size: min(var(--fs-13), (min(100vw - 24px, 520px) - 34px) / 13.8); }
+  .tab-text { white-space: normal; max-width: 100%; overflow-wrap: break-word; hyphens: auto; text-align: center; }
+  .tab-indikator { display: none; }
+  .tab[aria-current="page"]::before {
+    content: ""; position: absolute; top: -1px; left: 50%; width: 24px; height: 2px; margin-left: -12px;
+    border-radius: 0 0 2px 2px; background: var(--gruen-text);
+  }
+}
+
+/* Fünf Tabs (Anlage mit Ladestation): „Meldungen“ braucht etwa 5,4 em. Unter ~376 px (bei großer Schrift früher)
+   passen fünf gleich breite Spalten nicht mehr – dann wie oben Spalten nach Wortbreite und Markierung am Tab.
+   Die Schrift wächst nur bis zur Summe der fünf Wörter (≈ 17 em) samt 6 px Luft je Tab: kein Wort wird getrennt,
+   die Leiste bleibt einzeilig (bei 200 % auf 320 px etwa 15 px statt dreizeiliger Silben). */
+@media (max-width: 23.49em) {
+  .tabs-innen[data-tabs="5"] { grid-template-columns: minmax(0, auto) minmax(min-content, auto) repeat(3, minmax(0, auto)); }
+  .tabs-innen[data-tabs="5"] .tab { padding-left: 3px; padding-right: 3px; font-size: min(var(--fs-13), (min(100vw - 24px, 520px) - 32px) / 17.6); }
+  .tabs-innen[data-tabs="5"] .tab-text { white-space: normal; max-width: 100%; overflow-wrap: break-word; hyphens: auto; text-align: center; }
+  .tabs-innen[data-tabs="5"] .tab-indikator { display: none; }
+  .tabs-innen[data-tabs="5"] .tab[aria-current="page"]::before {
+    content: ""; position: absolute; top: -1px; left: 50%; width: 24px; height: 2px; margin-left: -12px;
+    border-radius: 0 0 2px 2px; background: var(--gruen-text);
+  }
+}
+
+/* ------------------------------------------------------------ Weiche Ansichtswechsel (View Transitions) */
+/* Kopf und Tab-Leiste stehen still (ihre Markierung gleitet per CSS), nur der Inhalt wechselt */
+.kopf { view-transition-name: kopf; }
+.tabs { view-transition-name: tabs; }
+::view-transition-old(kopf), ::view-transition-old(tabs) { display: none; }
+::view-transition-new(kopf), ::view-transition-new(tabs) { animation: none; }
+::view-transition-group(kopf), ::view-transition-group(tabs) { animation: none; }
+::view-transition-old(root) { animation: vt-raus var(--dauer-1) cubic-bezier(.4, 0, 1, 1) both; }
+::view-transition-new(root) { animation: vt-rein var(--dauer-2) var(--ease) 40ms both; }
+html[data-richtung="vor"]::view-transition-old(root) { animation-name: vt-raus-links; }
+html[data-richtung="vor"]::view-transition-new(root) { animation-name: vt-rein-rechts; }
+html[data-richtung="zurueck"]::view-transition-old(root) { animation-name: vt-raus-rechts; }
+html[data-richtung="zurueck"]::view-transition-new(root) { animation-name: vt-rein-links; }
+@keyframes vt-raus { to { opacity: 0; } }
+@keyframes vt-rein { from { opacity: 0; } }
+@keyframes vt-raus-links { to { opacity: 0; transform: translateX(-12px); } }
+@keyframes vt-raus-rechts { to { opacity: 0; transform: translateX(12px); } }
+@keyframes vt-rein-rechts { from { opacity: 0; transform: translateX(16px); } }
+@keyframes vt-rein-links { from { opacity: 0; transform: translateX(-16px); } }
+
+/* ------------------------------------------------------------ Bewegung reduzieren */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+  .skelett, .live-szene.laedt::after, .start-lader > span { animation: none !important; }
+  .live-szene.laedt::after { display: none; }
+  .start-lader > span { transform: translateX(75%); }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+
+/* Windows-Kontrastmodus */
+@media (forced-colors: active) {
+  .tab[aria-current="page"] { text-decoration: underline; }
+  .tab-indikator > span, .tab[aria-current="page"]::before { background: Highlight; }
+  .meter > span { background: Highlight; }
+  .anlage-chip[aria-checked="true"] { outline: 2px solid Highlight; }
+  .anlage-chip[aria-checked="true"] .anlage-chip-punkt { background: Highlight; border-color: Highlight; }
+  .solarjahr, .ios-hinweis, .tabs, .kpis, .karte, .meldung, .banner, .alles-ok, .frage-dialog { border: 1px solid CanvasText; }
+  .skelett { background: GrayText; }
+}

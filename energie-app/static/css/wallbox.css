@@ -1,0 +1,218 @@
+/* FIX PV Energie-App – Wallbox (VERTRAG-GEMEINSCHAFT.md 8.5; Rolle F3). Klassen mit Präfix wb-.
+   Ein Messinstrument, keine Spielerei: eine Kennzahl (Ladeleistung 40/300) mit Haarlinien-Pegel in --wallbox,
+   darunter die Leiste „Heute geladen · Sonnenanteil heute“ (.kpis aus app.css). Die Karte „Laden“ sammelt
+   Änderungen: Lademodus als Auswahlkarten (gewählt = Kante und Punkt in --text, neutral), Werte als Auswahllisten
+   (48 px, --rand-stark), darunter das Kontingent und „Übernehmen“ als einziger gefüllter grüner Knopf – und das
+   nur, solange es etwas zu übernehmen gibt. Keine Regler, kein Glühen, keine Dauerbewegung.
+   Token, Schriftskala und Abstände nur aus app.css (DESIGN.md). */
+
+.wb { display: block; }
+.wb-ikon { display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; overflow: visible; }
+.wb-ikon * { vector-effect: non-scaling-stroke; }
+.wb-ikon .wb-fuellung { fill: currentColor; stroke: none; }
+
+/* ------------------------------------------------------------ Instrument: Ladeleistung */
+.wb-status { margin-bottom: 0; }
+.wb-kopf { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.wb-kopf .karte-titel { margin: 0; }
+/* Status immer als Symbol und Wort: Punkt gefüllt = lädt, Ring = bereit */
+.wb-zustand {
+  display: inline-flex; align-items: center; gap: 8px; margin: 0;
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.4; color: var(--text); white-space: nowrap;
+}
+.wb-punkt { flex: none; width: calc(.25rem + 4px); height: calc(.25rem + 4px); border-radius: 50%; border: 1.5px solid var(--wallbox); }
+.wb-zustand[data-zustand="laedt"] .wb-punkt { background: var(--wallbox); }
+.wb-leistung {
+  margin: 10px 0 0; font-size: var(--fs-40); line-height: 1.05; font-weight: var(--fw-leicht);
+  letter-spacing: -.025em; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.wb-einheit { margin-left: 2px; font-size: var(--fs-17); font-weight: var(--fw-mittel); letter-spacing: 0; color: var(--text-2); }
+.wb-pegel { margin: 16px 0 0; }
+.wb-pegel > span { background: var(--wallbox); }
+.wb-stand { margin: 10px 0 0; font-size: var(--fs-13); line-height: 1.4; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+/* Leiste unter dem Instrument: Label mit „i“ (44 px Ziel, ohne die Zeile zu vergrößern) */
+.wb-kpis .kpi-wert { font-variant-numeric: tabular-nums; }
+.kpi-label.wb-mit-i { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.wb-i {
+  flex: none; width: 44px; height: 44px; margin: -12px -12px -12px -4px; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: none; color: var(--text-2);
+  transition: color var(--dauer-1) var(--ease);
+}
+.wb-i .wb-ikon { width: calc(.5rem + 10px); height: calc(.5rem + 10px); }
+@media (hover: hover) { .wb-i:hover { color: var(--text); } }
+.wb-i[aria-expanded="true"] { color: var(--text); }
+.wb-i:focus-visible { outline-offset: -4px; border-radius: 50%; }
+.wb-erklaerung {
+  margin: 12px 0 0; padding: 14px 16px; border-radius: var(--radius-klein);
+  background: var(--flaeche-2); border: 1px solid var(--rand);
+  font-size: var(--fs-13); line-height: 1.5; color: var(--text-2); text-wrap: pretty;
+}
+.wb-demo { margin: 12px var(--abstand-karte) 0; font-size: var(--fs-13); line-height: 1.45; color: var(--text-2); }
+
+/* ------------------------------------------------------------ Karte „Laden“ */
+.wb-laden { margin-top: var(--abstand); }
+.wb-laden .karte-titel { margin-bottom: 16px; }
+.wb-modi { margin: 0; padding: 0; border: 0; min-width: 0; }
+.wb-legende { padding: 0; margin: 0 0 10px; font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.4; color: var(--text-2); }
+/* Unter 360 px (und bei großer Schrift) untereinander als Zeilen (Symbol | Name und Text | Punkt),
+   sonst 2 × 2 als Karten (Symbol und Punkt oben, darunter Name und Text in voller Breite) */
+.wb-modi-raster { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.wb-modus {
+  position: relative; min-width: 0; min-height: 48px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "ikon name punkt" ". text text";
+  align-content: start; column-gap: 12px; row-gap: 4px;
+  padding: 12px 12px 14px 14px; border-radius: var(--radius-klein);
+  background: var(--flaeche-2); border: 1px solid var(--rand);
+  cursor: pointer;
+  transition: border-color var(--dauer-1) var(--ease), background-color var(--dauer-1) var(--ease), box-shadow var(--dauer-1) var(--ease);
+}
+@media (hover: hover) { .wb-modus:hover { border-color: color-mix(in srgb, var(--rand-stark) 45%, var(--rand)); } }
+.wb-modus-ikon { grid-area: ikon; color: var(--text-2); transition: color var(--dauer-1) var(--ease); }
+.wb-modus-ikon .wb-ikon { width: calc(.75rem + 10px); height: calc(.75rem + 10px); }
+.wb-modus.wb-gewaehlt .wb-modus-ikon { color: var(--text); }
+@media (min-width: 22.5em) {
+  .wb-modi-raster { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wb-modus { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "ikon punkt" "name name" "text text"; padding-top: 14px; }
+  .wb-modus-ikon { margin: 0 0 10px; }
+}
+.wb-modus-name { grid-area: name; font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.3; color: var(--text); }
+.wb-modus-text { grid-area: text; font-size: var(--fs-13); line-height: 1.4; color: var(--text-2); }
+/* Gewählt: Fläche angehoben, Kante und Punkt in --text (kein Grün: das gehört dem Knopf) */
+.wb-modus.wb-gewaehlt { background: var(--flaeche); border-color: var(--text); box-shadow: inset 0 0 0 .5px var(--text); }
+.wb-radio {
+  grid-area: punkt; align-self: start; flex: none; width: calc(.625rem + 8px); height: calc(.625rem + 8px); margin: 1px 0 0;
+  -webkit-appearance: none; appearance: none; border: 1.5px solid var(--rand-stark); border-radius: 50%;
+  background: transparent; cursor: pointer;
+  transition: border-color var(--dauer-1) var(--ease), box-shadow var(--dauer-1) var(--ease), background-color var(--dauer-1) var(--ease);
+  scroll-margin-bottom: 8rem; /* der Punkt sitzt oben: beim Fokus per Tastatur die ganze Karte über die Tab-Leiste holen */
+}
+.wb-radio:checked { border-color: var(--text); background: var(--text); box-shadow: inset 0 0 0 3.5px var(--flaeche); }
+.wb-radio:focus-visible { outline: 2px solid var(--fokus); outline-offset: 2px; border-radius: 50%; }
+@supports selector(:has(*)) {
+  .wb-radio:focus-visible { outline: none; }
+  .wb-modus:has(.wb-radio:focus-visible) { outline: 2px solid var(--fokus); outline-offset: 2px; }
+}
+.wb-sendet .wb-modus, .wb-sendet .wb-feld { opacity: .6; cursor: progress; }
+.wb-sendet .wb-radio { cursor: progress; }
+.wb-gesperrt .wb-modus, .wb-gesperrt .wb-feld { opacity: .6; cursor: not-allowed; }
+.wb-gesperrt .wb-radio, .wb-gesperrt .wb-auswahl, .wb-gesperrt .wb-zeit, .wb-gesperrt .wb-schalter-knopf { cursor: not-allowed; }
+
+/* Werte: Zeilen mit Haarlinien, Beschriftung links, Auswahl rechts; bei wenig Platz untereinander */
+.wb-felder { container: wb-felder / inline-size; margin: 20px 0 0; border-top: 1px solid var(--rand); }
+.wb-feld {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 16px;
+  min-height: 72px; padding: 12px 0; border-bottom: 1px solid var(--rand);
+}
+.wb-feld-name { font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.35; color: var(--text); }
+.wb-hilfe { grid-column: 1 / -1; margin: 0; font-size: var(--fs-13); line-height: 1.45; color: var(--text-2); }
+.wb-wahl, .wb-zeitfeld { position: relative; display: block; min-width: 0; }
+/* Pfeil der Auswahlliste als feiner Winkel (gleiche Zeichnung wie in den Kontakt-Optionen) */
+.wb-wahl::after {
+  content: ""; position: absolute; right: 17px; top: 50%; width: 7px; height: 7px; margin-top: -6px;
+  border-right: 1.5px solid var(--text-2); border-bottom: 1.5px solid var(--text-2); transform: rotate(45deg); pointer-events: none;
+}
+.wb-auswahl, .wb-zeit {
+  display: block; width: 100%; min-width: 8.75em; min-height: 48px; margin: 0;
+  padding: 11px 42px 11px 16px;
+  font-size: var(--fs-17); /* ≥ 16 px: kein Zoom auf iOS */
+  font-variant-numeric: tabular-nums; line-height: 1.4;
+  background: var(--flaeche); color: var(--text);
+  border: 1px solid var(--rand-stark); border-radius: var(--radius-klein);
+  -webkit-appearance: none; appearance: none; cursor: pointer;
+  transition: border-color var(--dauer-1) var(--ease), box-shadow var(--dauer-1) var(--ease);
+}
+.wb-zeit { padding-right: 12px; }
+.wb-zeit::-webkit-calendar-picker-indicator { opacity: .7; cursor: pointer; }
+.wb-auswahl:focus-visible, .wb-zeit:focus-visible { outline: none; border-color: var(--fokus); box-shadow: 0 0 0 1px var(--fokus); }
+.wb-auswahl[aria-invalid="true"], .wb-zeit[aria-invalid="true"] { border-color: var(--stoerung); }
+.wb-auswahl[aria-invalid="true"]:focus-visible, .wb-zeit[aria-invalid="true"]:focus-visible { box-shadow: 0 0 0 1px var(--stoerung); }
+.wb-auswahl:disabled, .wb-zeit:disabled { cursor: progress; }
+@container wb-felder (max-width: 17.5em) {
+  .wb-feld { grid-template-columns: minmax(0, 1fr); }
+  .wb-feld-schalter { grid-template-columns: minmax(0, 1fr) auto; }
+  /* untereinander füllt die Auswahl die Zeile; die Mindestbreite (8,75 em) würde bei 200 % Text über den Rand ragen */
+  .wb-auswahl, .wb-zeit { min-width: 0; }
+}
+
+/* Schalter „Ladeenergie begrenzen“: einfarbig (an = gefüllt in --text); Trefferfläche 60 × 44 px */
+.wb-schalter { position: relative; display: inline-block; flex: none; width: 52px; height: 32px; }
+.wb-schalter-knopf {
+  position: absolute; z-index: 1; left: -4px; top: -6px; width: 60px; height: 44px; margin: 0;
+  opacity: 0; cursor: pointer;
+}
+.wb-schalter-spur {
+  position: absolute; inset: 0; border-radius: 16px;
+  background: var(--flaeche); border: 1.5px solid var(--rand-stark);
+  transition: background-color var(--dauer-1) var(--ease), border-color var(--dauer-1) var(--ease);
+}
+.wb-schalter-spur::after {
+  content: ""; position: absolute; left: 4px; top: 50%; width: 20px; height: 20px; margin-top: -10px; border-radius: 50%;
+  background: var(--rand-stark); transition: transform var(--dauer-2) var(--ease), background-color var(--dauer-1) var(--ease);
+}
+.wb-schalter-knopf:checked + .wb-schalter-spur { background: var(--text); border-color: var(--text); }
+.wb-schalter-knopf:checked + .wb-schalter-spur::after { transform: translateX(21px); background: var(--flaeche); }
+.wb-schalter-knopf:focus-visible + .wb-schalter-spur { outline: 2px solid var(--fokus); outline-offset: 3px; }
+.wb-schalter-knopf:disabled { cursor: progress; }
+
+/* Kontingent über dem Knopf: ruhige Zeile; erschöpft mit Warnsymbol */
+.wb-kontingent { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 20px 0 0; }
+.wb-kontingent-zeile {
+  display: flex; align-items: flex-start; gap: 8px; margin: 0; min-width: 0;
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.45; color: var(--text-2); font-variant-numeric: tabular-nums;
+}
+.wb-kontingent .wb-i { margin: -12px -12px -12px 0; }
+.wb-kontingent-symbol { color: var(--warnung-text); }
+.wb-kontingent-symbol .wb-ikon { width: 18px; height: 18px; margin-top: 1px; }
+.wb-erschoepft .wb-kontingent-zeile { color: var(--text); }
+.wb-laden > .wb-erklaerung { margin-top: 8px; }
+
+/* Übernehmen: grün nur mit Änderung; sonst ruhig und nicht gefüllt (bleibt fokussierbar, aria-disabled) */
+.wb-uebernehmen { margin: 14px 0 0; }
+.wb-uebernehmen[aria-disabled="true"] {
+  background: var(--flaeche-2); color: var(--text-2); border-color: var(--rand);
+  cursor: not-allowed; filter: none; transform: none;
+}
+.wb-uebernehmen.wb-sendet { background: var(--gruen-knopf); color: var(--gruen-knopf-text); border-color: transparent; opacity: .6; cursor: progress; }
+.wb-hinweis { margin: 10px 0 0; font-size: var(--fs-13); line-height: 1.45; color: var(--text-2); text-align: center; text-wrap: balance; }
+.wb-meldung {
+  display: flex; align-items: flex-start; justify-content: center; gap: 8px; margin: 12px 0 0;
+  font-size: var(--fs-15); font-weight: var(--fw-mittel); line-height: 1.45; color: var(--text); text-align: left;
+}
+.wb-meldung:empty { margin: 0; }
+.wb-meldung .wb-ikon { width: 20px; height: 20px; margin-top: 1px; }
+.wb-meldung[data-art="ok"] .wb-ikon { color: var(--gruen-text); }
+.wb-meldung[data-art="fehler"] { color: var(--stoerung-text); justify-content: flex-start; }
+
+/* ------------------------------------------------------------ Huawei: Hinweis auf die FusionSolar-App */
+.wb-fremd { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 14px; align-items: start; }
+.wb-fremd-ikon { color: var(--info); margin-top: 1px; }
+.wb-fremd-titel { margin: 0; font-size: var(--fs-17); font-weight: var(--fw-mittel); line-height: 1.35; letter-spacing: -.01em; }
+.wb-fremd-text { margin: 6px 0 0; font-size: var(--fs-15); line-height: 1.55; color: var(--text-2); text-wrap: pretty; }
+
+/* ------------------------------------------------------------ Laden und Fehler */
+.wb-ladefehler .banner-icon .wb-ikon { width: 22px; height: 22px; }
+.wb-skelett .wb-skelett-karte { display: grid; gap: 8px; align-content: start; }
+.wb-skelett .skelett-held { margin: 8px 0 6px; }
+.wb-skelett-raster { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 8px 0 10px; }
+@media (min-width: 22.5em) { .wb-skelett-raster { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.wb-skelett-modus { height: 88px; border-radius: var(--radius-klein); }
+
+/* ------------------------------------------------------------ Dunkel, Kontrastmodus */
+@media (prefers-color-scheme: dark) {
+  .wb-modus { background: var(--flaeche-2); }
+  .wb-modus.wb-gewaehlt { background: color-mix(in srgb, var(--flaeche-2) 40%, var(--flaeche)); box-shadow: inset 0 0 0 .5px var(--text), inset 0 1px 0 rgb(255 255 255 / .04); }
+  .wb-schalter-spur { background: var(--flaeche-2); }
+}
+@media (forced-colors: active) {
+  .wb-punkt { border-color: CanvasText; }
+  .wb-zustand[data-zustand="laedt"] .wb-punkt { background: CanvasText; }
+  .wb-modus { border: 1px solid CanvasText; }
+  .wb-modus.wb-gewaehlt { outline: 2px solid Highlight; }
+  .wb-radio:checked { background: Highlight; border-color: Highlight; }
+  .wb-schalter-spur { border-color: CanvasText; }
+  .wb-schalter-spur::after { background: CanvasText; forced-color-adjust: none; }
+  .wb-schalter-knopf:checked + .wb-schalter-spur { background: Highlight; border-color: Highlight; forced-color-adjust: none; }
+  .wb-uebernehmen[aria-disabled="true"] { color: GrayText; border-color: GrayText; }
+}

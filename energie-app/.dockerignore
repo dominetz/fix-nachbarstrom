@@ -1,0 +1,10 @@
+# Nur das in den Build-Kontext, was das Image braucht (Whitelist).
+# So landen weder .env mit Zugangsdaten noch Tests oder .venv im Image.
+*
+!requirements.txt
+!energie/
+!static/
+
+# Python-Reste innerhalb der freigegebenen Ordner
+**/__pycache__
+**/*.py[cod]
