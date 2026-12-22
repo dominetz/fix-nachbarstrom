@@ -1011,6 +1011,49 @@ Reihenfolge: intro · gesamt · tag · monat · autarkie · vorteil · co2 · **
   `istIosSafari()` bleiben unverändert (`demo_seite.app_js`).
 - `sw.js`: `VERSION` auf `'fixpv-shell-v10'`, alle neuen js- und css-Dateien in `SHELL`.
 
+### 8.6 Ruhige Live-Ansicht (Rückmeldung 22.12.2026)
+
+Rückmeldung des Inhabers: Den SmartAssistant sah man nicht (er stand nach rund 4 000 px ganz unten), und die
+Live-Ansicht war zu voll (390 × 844: demo-1 4 843 px, demo-2 5 807 px, demo-3 5 517 px). Dieser Abschnitt ersetzt
+die Reihenfolge aus 8.3 und die Feed-Regeln für Stufen, Freunde, SmartAssistant und GEA aus 8.2 und 8.3. Texte (7.2
+bis 7.4), Merker (8.1), Detailblatt der Stufen und Einladungsweg bleiben. Kein neuer Tab.
+
+- **Reihenfolge:** Vorteil · Feier · **SmartAssistant** · Kacheln · **Stufen** (kurz) · **GEA** (kurz, nur mit
+  `gea`) · Speicher (unverändert) · Meilensteine. Freunde stehen nicht mehr im Feed, nur im Blatt „Freunde“.
+- **Kurze Karte:** Augenbraue, eine Aussage, höchstens zwei Knöpfe; bei 390 px höchstens etwa 200 px (GEA 220).
+  Weiter-Knopf `.eb-weiter`: Text 15/600 in `--text`, Winkel in `--text-2`, 44 px Fläche über negative Ränder,
+  Fokusring am Knopf. In Karten mit Auftakt (`.eb-auftakt`: SmartAssistant, GEA) steht er rechts neben der
+  Augenbraue (unter 22,5 em unter dem Inhalt), im DOM zuletzt, und seine Fläche deckt die ganze Karte.
+- **SmartAssistant ohne Gerät** (`heizstab`, `ohne_zahl`) als zweite Karte: Augenbraue „Huawei SmartAssistant“,
+  `titel`, bei `heizstab` die Spanne als Held (`--fs-28`/300) mit „im Jahr, geschätzt“ (nach der Antwort „Mit
+  Wärmepumpe“ stattdessen die erste Zeile), bei `ohne_zahl` die erste Zeile; Knopf „Mehr erfahren“ (nur hier ein
+  Winkel in `--gruen-text`). Das Blatt (Titel = `titel`) enthält alles aus 7.3: Spanne mit „geschätzt“ und „i“
+  (Annahmen), alle Zeilen, die Frage, Euro erst nach „Mit Strom“, Förderung, „Beratung anfragen“, „Nicht mehr
+  zeigen“ (schließt Blatt und Karte, Fokus zur nächsten Karte) und den Satz zu EMMA als Fußnote statt im „i“.
+  **Mit Gerät** (`vorhanden`): eine Zeile „Huawei SmartAssistant · Aktiv“ (Haken in `--gruen-text`, 56 px), das
+  Blatt mit den zwei Zeilen vom Server und „Beratung anfragen“ mit „Weitere Geräte einbinden“.
+- **Stufen kurz:** Augenbraue „Ihre Stufen · {zeitraum_text}“, darunter die stärkste Kategorie (höchste Stufe, bei
+  Gleichstand endgültig vor vorläufig, dann die Reihenfolge vom Server; ohne Stufe die höchste `skala_position`) als
+  Zeile mit Wort, Marke, Wert, `vergleich[0].text` und `fortschritt_text`, ohne Skala; Antippen öffnet das Detail.
+  Knöpfe „Alle Stufen“ (Blatt bis 90 dvh mit allen Zeilen aus 8.2; eine Zeile öffnet das Detail darüber, Escape
+  führt zur Zeile zurück) und „Freunde“ mit Anzahl bzw. „Freunde einladen“ ohne Freunde (Blatt mit Liste, Einladen,
+  offenen Einladungen und Einstellungen). Ist die Freunde-Funktion nicht verfügbar, fehlt der Knopf.
+- **GEA kurz:** Augenbraue „Gemeinsam im Haus“, Held „{im_haus} kWh“ mit „Im Haus genutzt {Jahr}“, `fusszeile`
+  („Werte des Netzbetreibers, Daten bis …“), Knopf „Details“. Das Blatt (Titel = `gea.name`) hat Held, Zeilen,
+  „{n} Wohnungen nehmen teil.“, „Gut zu wissen“ und die Fußzeile.
+- **Blätter:** `blatt()` aus `freunde.js` (`<dialog>` mit `showModal`, Fokus auf „Schließen“, Escape schließt, Fokus
+  zurück auf den Knopf im Feed, auch nach dem Neuzeichnen). Anlagenwechsel und Abmelden schließen alle Blätter
+  sofort; das Blatt „Einladung von …“ bleibt. Neu in `freunde.js`: `freundeBlattOeffnen(ausloeser, { api,
+  anlagen, beiEinstellungen })`, `freundeBeobachten(fn, { api })` (meldet `{ verfuegbar, anzahl }`, gibt
+  `abmelden()` zurück), `freundeBlaetterSchliessen()`; `zeichneFreunde` kennt `imBlatt`. `einladungOeffnen` und
+  `#einladung/<code>` bleiben, Einstellungen speichern weiter mit genau einem PUT.
+- **Neue Wörter:** „Mehr erfahren“, „Details“, „Alle Stufen“, „Freunde“, „Aktiv“, „im Jahr, geschätzt“, „Ihre Stufen“
+  („Freunde einladen“ aus 7.2).
+- **Gemessen** (390 × 844, dunkel, 22.12.2026 vormittags): demo-1 2 288 px, demo-2 2 988 px, demo-3 2 709 px.
+  `tests/test_einblicke_gemeinschaft_browser.py` prüft Reihenfolge, keine Freunde im Feed, den SmartAssistant als
+  zweite Karte bei demo-2, Blätter mit Fokus zurück und die Höhe je Anlage (dort 21.12., 14:30: mit Tipp über dem
+  Feed und bei demo-1 einer Kachel mehr).
+
 ## 9 Demo (deterministisch je Datum)
 
 ### 9.1 Anlagen (B1)

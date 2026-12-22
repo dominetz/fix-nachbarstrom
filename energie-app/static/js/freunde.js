@@ -1,26 +1,36 @@
-/* FIX PV Energie-App – Freunde (VERTRAG-GEMEINSCHAFT.md 7.2, 8.1, 8.3)
+/* FIX PV Energie-App – Freunde (VERTRAG-GEMEINSCHAFT.md 7.2, 8.1, 8.3, 8.6)
 
    Schnittstelle:
-     zeichneFreunde(container, { api, anlagen }) → Promise<void>
-       Karte „Freunde“ in `container` (ersetzt den Inhalt). `api` ist die Abruf-Funktion der App
+     zeichneFreunde(container, { api, anlagen, imBlatt }) → Promise<void>
+       Freunde in `container` (ersetzt den Inhalt). `api` ist die Abruf-Funktion der App
        (api(pfad, { methode, json }) → JSON | null, Fehler mit .status und deutschem Text), `anlagen` die
        Liste aus /api/anlagen. Optional `beiEinstellungen(neu, alt)`: wird nach dem Speichern der
-       Einstellungen gerufen (die Einblicke holen dann Vergleich und Hinweise neu).
+       Einstellungen gerufen (die Einblicke holen dann Vergleich und Hinweise neu). `imBlatt`: ohne
+       Kartenrahmen und Augenbraue (das Blatt „Freunde“ trägt den Titel).
+     freundeBlattOeffnen(ausloeser, { api, anlagen, beiEinstellungen }) → Blatt
+       Blatt „Freunde“ (Liste, Einladen, offene Einladungen, Einstellungen). Seit der ruhigen Live-Ansicht
+       (8.6) stehen die Freunde nicht mehr in den Einblicken; die Stufen-Karte öffnet dieses Blatt.
+     freundeBeobachten(fn, { api }) → abmelden()
+       fn({ verfuegbar, anzahl }) sofort und nach jeder Änderung (Knopf „Freunde 4“ der Stufen-Karte);
+       anzahl ist null, solange nichts geladen ist. Lädt /api/freunde, wenn der Stand älter als 5 Minuten ist.
      einladungOeffnen(code, { api }) → Promise<void>
        Dialog „Einladung von …“ (Annehmen · Ablehnen). Das Versprechen erfüllt sich, sobald der Dialog
        steht (oder der Fehlertext gezeigt wird).
      einstellungenOeffnen(ausloeser, { api, anlagen, beiEinstellungen }) → Promise<void>
      freundeZuruecksetzen()       vergisst den Zwischenstand (Abmelden, Anlagenwechsel)
+     freundeBlaetterSchliessen()  schließt das Blatt „Freunde“ und alle daraus geöffneten Blätter sofort
      blatt({ titel, augenbraue, klasse, schliessenKnopf })   Blatt von unten (auch für einblicke.js)
 
    Datenschutz und Sicherheit: Einladungscodes stehen nur im Anker und im POST-Körper, nie im Pfad, nie im
    Speicher des Geräts. Alle Texte als Textknoten, kein innerHTML. Freunde sehen nur Stufen (und Werte, wenn
    der Freund sie freigibt); die Karte zeigt keine Rangfolge (Sortierung nach Name), keine Bilder.
 
-   Gestaltung (8.3): .karte mit Augenbraue „Freunde“; je Freund Name 15/600 (eine Zeile, voller Name im
-   aria-label), „Befreundet seit …“ 13/500, je Anlage ein Raster aus Kategorie, Stufenwort und Marke (mit
-   Werten zusätzlich der Wert); höchstens 5 Freunde sichtbar. Knöpfe sekundär (.knopf-zweit); in den Dialogen
-   trägt genau eine Hauptaktion das Grün. Dialoge sind native <dialog> wie die Meilenstein-Blätter. */
+   Gestaltung (8.3, 8.6): im Blatt „Freunde“ ohne Kartenrahmen; je Freund Name 15/600 (eine Zeile, voller
+   Name im aria-label), „Befreundet seit …“ 13/500, je Anlage ein Raster aus Kategorie, Stufenwort und Marke
+   (mit Werten zusätzlich der Wert); höchstens 5 Freunde sichtbar. Knöpfe sekundär (.knopf-zweit); in den
+   Dialogen trägt genau eine Hauptaktion das Grün. Dialoge sind native <dialog> wie die Meilenstein-Blätter;
+   Einladen, Einstellungen und ein Freund öffnen sich über dem Blatt „Freunde“ und geben den Fokus dorthin
+   zurück. */
 
 import { TZ, h, s, monatName, uhrzeit, tippen, reduzierteBewegung } from './format.js';
 import { stufenMarke, stufenName, stufenPlatz } from './stufenmarke.js';
@@ -117,9 +127,11 @@ export function blatt({ titel = '', augenbraue = '', klasse = '', schliessenKnop
   let ausloeser = null;
   let timer = null;
   const beimZu = [];
-  function schliessen() {
-    if (!dlg.open || dlg.classList.contains('eb-schliesst')) return;
-    if (reduzierteBewegung()) { dlg.close(); return; }
+  /** sofort === true: ohne Ausblenden (Abmelden, Anlagenwechsel); als Klick-Handler kommt ein Ereignis an. */
+  function schliessen(sofort = false) {
+    if (!dlg.open) return;
+    if (sofort === true || reduzierteBewegung()) { dlg.close(); return; }
+    if (dlg.classList.contains('eb-schliesst')) return;
     dlg.classList.add('eb-schliesst');
     timer = setTimeout(() => dlg.close(), 200);
   }
@@ -136,8 +148,8 @@ export function blatt({ titel = '', augenbraue = '', klasse = '', schliessenKnop
     if (ersatz && ersatz.isConnected) ersatz.focus();
   });
   dlg.addEventListener('click', (ev) => { if (ev.target === dlg) schliessen(); });
-  zu.addEventListener('click', schliessen);
-  fertig.addEventListener('click', schliessen);
+  zu.addEventListener('click', () => schliessen());
+  fertig.addEventListener('click', () => schliessen());
   herunterziehen(griff, dlg, schliessen);
 
   return {
@@ -182,6 +194,22 @@ function herunterziehen(griff, dlg, schliessen) {
   griff.addEventListener('pointercancel', loslassen);
 }
 
+/* Blätter der Freunde-Oberfläche (Freunde, Einladen, Einstellungen, ein Freund, Rückfrage): Beim Abmelden
+   oder Anlagenwechsel schließen sie sofort (freundeBlaetterSchliessen, aus einblicke.js). Das Blatt
+   „Einladung von …“ gehört nicht dazu: Es öffnet sich nach der Anmeldung, unabhängig von den Einblicken. */
+const offeneBlaetter = new Set();
+function merkeBlatt(b) {
+  offeneBlaetter.add(b);
+  b.beimSchliessen(() => offeneBlaetter.delete(b));
+  return b;
+}
+export function freundeBlaetterSchliessen() {
+  for (const b of [...offeneBlaetter].reverse()) {
+    try { b.fokusNach?.(null); b.schliessen(true); } catch { /* weiter */ }
+  }
+  offeneBlaetter.clear();
+}
+
 /** Rückfrage als kleiner Dialog in der Mitte (z. B. „Freundschaft … beenden?“). Ergebnis true = Ja. */
 function rueckfrage({ titel, text, ja, nein }) {
   return new Promise((fertig) => {
@@ -195,7 +223,10 @@ function rueckfrage({ titel, text, ja, nein }) {
       h('div', { class: 'fr-frage-knoepfe' }, jaKnopf, neinKnopf));
     let ergebnis = false;
     const vorher = document.activeElement;
+    const eintrag = { schliessen: () => { if (dlg.open) dlg.close(); } };
+    offeneBlaetter.add(eintrag);
     dlg.addEventListener('close', () => {
+      offeneBlaetter.delete(eintrag);
       dlg.remove();
       if (vorher && vorher.isConnected && !ergebnis) vorher.focus();
       fertig(ergebnis);
@@ -212,7 +243,8 @@ function rueckfrage({ titel, text, ja, nein }) {
 // ======================================================================= Zwischenstand und Karten
 
 const stand = { daten: null, zeit: 0, verboten: false, fehler: null, laeuft: null, api: null, meldung: null };
-const karten = new Map();   // container → { api, anlagen, beiEinstellungen, offen }
+const karten = new Map();   // container → { api, anlagen, beiEinstellungen, offen, imBlatt }
+const beobachter = new Set();   // fn({ verfuegbar, anzahl }) – Knopf „Freunde“ der Stufen-Karte
 
 /** Vergisst Freunde und Einladungen (beim Abmelden, damit das nächste Konto nichts Fremdes sieht). */
 export function freundeZuruecksetzen() {
@@ -221,13 +253,13 @@ export function freundeZuruecksetzen() {
 }
 
 /**
- * Zeichnet die Karte „Freunde“ in `container`. Hat das Konto keine Freunde (403, Zugriff "*"), bleibt der
- * Container leer und `hidden`. Ruft /api/freunde höchstens alle 5 Minuten neu ab; dazwischen zeichnet sie
- * sofort aus dem Zwischenstand (kein Flackern beim Neuzeichnen der Einblicke).
+ * Zeichnet die Freunde in `container`. Hat das Konto keine Freunde (403, Zugriff "*"), bleibt der
+ * Container leer und `hidden` (im Blatt steht dann ein Satz). Ruft /api/freunde höchstens alle 5 Minuten
+ * neu ab; dazwischen zeichnet sie sofort aus dem Zwischenstand (kein Flackern beim Neuzeichnen).
  * @param {HTMLElement} container
- * @param {{api: Function, anlagen?: object[], beiEinstellungen?: Function}} optionen
+ * @param {{api: Function, anlagen?: object[], beiEinstellungen?: Function, imBlatt?: boolean}} optionen
  */
-export async function zeichneFreunde(container, { api = null, anlagen = [], beiEinstellungen = null } = {}) {
+export async function zeichneFreunde(container, { api = null, anlagen = [], beiEinstellungen = null, imBlatt = false } = {}) {
   if (!container) return;
   if (typeof api !== 'function') {
     karten.delete(container);
@@ -236,11 +268,50 @@ export async function zeichneFreunde(container, { api = null, anlagen = [], beiE
     return;
   }
   const alt = karten.get(container);
-  karten.set(container, { api, anlagen: Array.isArray(anlagen) ? anlagen : [], beiEinstellungen, offen: alt?.offen ?? false });
+  karten.set(container, {
+    api, anlagen: Array.isArray(anlagen) ? anlagen : [], beiEinstellungen, offen: alt?.offen ?? false, imBlatt: !!imBlatt,
+  });
   if (stand.api !== api) freundeZuruecksetzen();
   stand.api = api;
   zeichneKarte(container);
   if (!stand.verboten && Date.now() - stand.zeit >= FRISCH_MS) await laden(api);
+}
+
+/** Kurzstand für den Knopf „Freunde“: verfuegbar (kein 403, kein Fehler ohne Daten), anzahl (null: lädt). */
+function ueberblick() {
+  return {
+    verfuegbar: !stand.verboten && !(stand.fehler && !stand.daten),
+    anzahl: stand.daten ? stand.daten.freunde.length : null,
+  };
+}
+
+/**
+ * Meldet fn({ verfuegbar, anzahl }) sofort und nach jeder Änderung (Laden, Annehmen, Beenden). Lädt
+ * /api/freunde, wenn der Stand älter als 5 Minuten ist. Ergebnis: Funktion zum Abmelden.
+ */
+export function freundeBeobachten(fn, { api = null } = {}) {
+  if (typeof api !== 'function' || typeof fn !== 'function') return () => {};
+  if (stand.api !== api) freundeZuruecksetzen();
+  stand.api = api;
+  beobachter.add(fn);
+  try { fn(ueberblick()); } catch { /* weiter */ }
+  if (!stand.verboten && !stand.laeuft && Date.now() - stand.zeit >= FRISCH_MS) laden(api).catch(() => {});
+  return () => { beobachter.delete(fn); };
+}
+
+/**
+ * Blatt „Freunde“ (8.6): Liste, Freunde einladen, offene Einladungen, Einstellungen. Einladen, Einstellungen
+ * und ein Freund öffnen sich darüber; Schließen gibt den Fokus an `ausloeser` (Element oder Funktion).
+ */
+export function freundeBlattOeffnen(ausloeser, { api = null, anlagen = [], beiEinstellungen = null } = {}) {
+  if (typeof api !== 'function') return null;
+  const b = merkeBlatt(blatt({ titel: 'Freunde', augenbraue: 'Ihre Stufen', klasse: 'fr-blatt-freunde' }));
+  const platz = h('div', { class: 'fr-platz' });
+  b.inhalt.append(platz);
+  b.beimSchliessen(() => karten.delete(platz));
+  b.oeffne(ausloeser);
+  zeichneFreunde(platz, { api, anlagen, beiEinstellungen, imBlatt: true }).catch(() => {});
+  return b;
 }
 
 function laden(api) {
@@ -296,6 +367,8 @@ function alleNeu(fokus = null) {
     if (container.isConnected) zeichneKarte(container, fokus);
     else karten.delete(container);
   }
+  const kurz = ueberblick();
+  for (const f of [...beobachter]) { try { f(kurz); } catch { /* weiter */ } }
 }
 
 function meldung(text) {
@@ -315,6 +388,11 @@ function zeichneKarte(container, fokusSchluessel = null) {
   const ctx = karten.get(container);
   if (!ctx) return;
   if (stand.verboten || (!stand.daten && stand.fehler)) {
+    if (ctx.imBlatt) {                    // im Blatt nie leer: ein Satz statt der Liste
+      container.hidden = false;
+      container.replaceChildren(h('p', { class: 'fr-text', text: FEHLER_ALLGEMEIN }));
+      return;
+    }
     container.replaceChildren();
     container.hidden = true;
     return;
@@ -324,9 +402,12 @@ function zeichneKarte(container, fokusSchluessel = null) {
   const bisher = container.contains(aktiv) ? aktiv.closest('[data-fr-fokus]')?.dataset.frFokus : null;
 
   container.hidden = false;
+  // Im Blatt trägt das Blatt den Titel „Freunde“; die Liste steht ohne Kartenrahmen darin.
   const titelId = neueId('titel');
-  const karte = h('section', { class: 'eb-karte fr', 'aria-labelledby': titelId },
-    h('div', { class: 'eb-kopfzeile' }, h('h3', { id: titelId, class: 'eb-augenbraue', text: 'Freunde' })));
+  const karte = ctx.imBlatt
+    ? h('div', { class: 'fr fr-im-blatt' })
+    : h('section', { class: 'eb-karte fr', 'aria-labelledby': titelId },
+      h('div', { class: 'eb-kopfzeile' }, h('h3', { id: titelId, class: 'eb-augenbraue', text: 'Freunde' })));
   if (!stand.daten) {
     karte.setAttribute('aria-busy', 'true');
     karte.append(h('div', { class: 'fr-laedt', 'aria-hidden': 'true' },
@@ -444,7 +525,7 @@ function rasterZelle(st, werte) {
 /** Details eines Freundes als Blatt, mit „Freundschaft beenden“. */
 function freundOeffnen(f, container) {
   const seit = monatJahr(f.seit);
-  const b = blatt({ titel: f.anzeigename, augenbraue: 'Freunde', klasse: 'fr-blatt-freund' });
+  const b = merkeBlatt(blatt({ titel: f.anzeigename, augenbraue: 'Freunde', klasse: 'fr-blatt-freund' }));
   const beenden = h('button', { type: 'button', class: 'knopf knopf-zweit fr-beenden', text: 'Freundschaft beenden' });
   b.inhalt.append(
     h('p', { class: 'fr-blatt-unter' },
@@ -548,7 +629,7 @@ const einladungsLink = (code) => `${location.origin}${location.pathname}#einladu
 async function einladenOeffnen(container) {
   const ctx = karten.get(container);
   if (!ctx) return;
-  const b = blatt({ titel: 'Freunde einladen', augenbraue: 'Freunde', klasse: 'fr-blatt-einladen' });
+  const b = merkeBlatt(blatt({ titel: 'Freunde einladen', augenbraue: 'Freunde', klasse: 'fr-blatt-einladen' }));
   const kannTeilen = typeof navigator.share === 'function';
   const teilen = kannTeilen ? h('button', { type: 'button', class: 'knopf knopf-primaer fr-teilen', disabled: true },
     ikon('teilen'), 'Link teilen') : null;
@@ -694,7 +775,7 @@ export async function einladungOeffnen(code, { api = null } = {}) {
  */
 export async function einstellungenOeffnen(ausloeser, { api, anlagen = [], beiEinstellungen = null } = {}) {
   if (typeof api !== 'function') return;
-  const b = blatt({ titel: 'Einstellungen', augenbraue: 'Stufen und Freunde', klasse: 'fr-blatt-einstellungen', schliessenKnopf: false });
+  const b = merkeBlatt(blatt({ titel: 'Einstellungen', augenbraue: 'Stufen und Freunde', klasse: 'fr-blatt-einstellungen', schliessenKnopf: false }));
   const formular = h('form', { class: 'fr-formular', novalidate: true, 'aria-busy': 'true' });
   b.inhalt.append(formular);
   b.oeffne(ausloeser);

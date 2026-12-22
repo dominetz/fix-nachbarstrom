@@ -578,6 +578,104 @@ html:has(.eb-blatt[open]) { overflow: hidden; }
 }
 @media (hover: hover) { .eb-nicht-mehr:hover { color: var(--text); } }
 
+/* ------------------------------------------------------------ Ruhige Live-Ansicht (VERTRAG-GEMEINSCHAFT.md 8.6)
+   Kurze Karten öffnen Blätter. „Weiter“-Knopf: Text 15/600 in --text, Winkel in --text-2 (sekundär, kein
+   Grün außer dem Winkel von „Mehr erfahren“), 44 px Trefferfläche über negative Ränder, damit die Zeile
+   nicht höher wird. In Karten mit Auftakt (.eb-auftakt) steht er rechts neben der Augenbraue, im DOM
+   zuletzt, und seine Fläche deckt die ganze Karte (::after); der Fokusring bleibt am Knopf wie überall. */
+.eb-weiter {
+  display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 4px 0 8px;
+  margin: calc((1.35em - 44px) / 2) -8px;          /* 44 px Fläche, die Zeile bleibt so hoch wie der Text */
+  border: 0; border-radius: 10px; background: none; color: var(--text);
+  font: inherit; font-size: var(--fs-15); font-weight: var(--fw-halbfett); line-height: 1.35; white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.eb-weiter[hidden] { display: none; }
+.eb-weiter:focus-visible { outline-offset: -2px; }   /* Ring in der Trefferfläche, nicht am Kartenrand */
+.eb-weiter .eb-weiter-pfeil { width: 1.2em; height: 1.2em; color: var(--text-2); transition: transform var(--eb-d1) var(--eb-ease), color var(--eb-d1) var(--eb-ease); }
+.eb-weiter-zahl { margin-left: 6px; font-weight: var(--fw-mittel); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.eb-weiter-zahl:empty { display: none; }
+@media (hover: hover) {
+  .eb-weiter:hover .eb-weiter-pfeil { color: var(--text); transform: translateX(2px); }
+}
+.eb-weiter-zeile { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin: 14px 0 0; }
+
+/* Karte mit Auftakt: Augenbraue | Knopf, darunter alles über die volle Breite */
+.eb-auftakt {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: 12px;
+  transition: transform var(--eb-d1) var(--eb-ease), border-color var(--eb-d1) var(--eb-ease);
+}
+.eb-auftakt > * { grid-column: 1 / -1; min-width: 0; }
+.eb-auftakt > .eb-augenbraue { grid-column: 1; grid-row: 1; align-self: center; }
+.eb-auftakt > .eb-weiter { grid-column: 2; grid-row: 1; align-self: center; justify-self: end; }
+.eb-auftakt > .eb-weiter::after { content: ""; position: absolute; inset: 0; border-radius: var(--eb-radius); }
+@media (hover: hover) { .eb-auftakt:has(> .eb-weiter:hover) { border-color: color-mix(in srgb, var(--rand-stark) 45%, var(--rand)); } }
+.eb-auftakt:has(> .eb-weiter:active) { transform: scale(.99); }
+/* Schmal (unter 360 px) oder große Schrift: der Knopf rückt unter den Inhalt */
+@media (max-width: 22.49em) {
+  .eb-auftakt { grid-template-columns: minmax(0, 1fr); }
+  .eb-auftakt > .eb-weiter { grid-column: 1; grid-row: auto; justify-self: start; margin-top: 4px; }
+}
+
+/* SmartAssistant, kurz: Titel, Spanne mit Bedeutung oder die erste Zeile; „Mehr erfahren“ mit grünem Winkel */
+.eb-sa-teaser .eb-weiter .eb-weiter-pfeil { color: var(--gruen-text); }
+.eb-sa-kurz { margin: 8px 0 0; }
+.eb-sa-kurz:empty { display: none; }
+.eb-sa-kurz-held { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 2px; }
+.eb-sa-kurz .eb-sa-spanne { margin: 0; }
+.eb-sa-bedeutung { font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.45; color: var(--text-2); white-space: nowrap; }
+.eb-sa-satz { font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.45; color: var(--text-2); text-wrap: pretty; }
+
+/* SmartAssistant vorhanden: eine Zeile, die ganze Fläche ist der Knopf */
+.eb-sa-vorhanden { padding: 0; }
+.eb-sa-aktiv {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 14px 8px var(--eb-innen);
+  border: 0; border-radius: inherit; background: none; color: var(--text); font: inherit; font-size: var(--fs-15); text-align: left;
+  -webkit-tap-highlight-color: transparent; transition: background-color var(--eb-d1) var(--eb-ease);
+}
+@media (hover: hover) { .eb-sa-aktiv:hover { background: var(--flaeche-2); } }
+.eb-sa-aktiv:active { background: var(--flaeche-2); }
+.eb-sa-aktiv:focus-visible { border-radius: var(--eb-radius); }
+.eb-sa-aktiv-name { flex: 1 1 auto; min-width: 0; font-weight: var(--fw-mittel); line-height: 1.35; }
+.eb-sa-aktiv-status {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  font-size: var(--fs-13); font-weight: var(--fw-mittel); line-height: 1.35; color: var(--text-2);
+}
+.eb-sa-aktiv-status .eb-ikon { width: 1.2em; height: 1.2em; color: var(--gruen-text); }
+.eb-sa-aktiv .eb-weiter-pfeil { width: 1.2em; height: 1.2em; margin-left: -6px; color: var(--text-2); }
+@media (max-width: 19.99em) { .eb-sa-aktiv { flex-wrap: wrap; row-gap: 2px; } }
+
+/* Blatt „Huawei SmartAssistant“ */
+.eb-sa-blatt .eb-sa-held { margin: 18px 0 0; }
+.eb-sa-held-zeile { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.eb-sa-blatt .eb-sa-spanne { font-size: min(var(--fs-40), 12vw); line-height: 1.05; letter-spacing: -.02em; }
+.eb-sa-blatt .eb-sa-spanne .eb-einheit { font-size: var(--fs-17); }
+.eb-sa-held .eb-annahmen { margin-top: 12px; }
+.eb-sa-blatt .eb-sa-zeilen { margin-top: 18px; }
+.eb-sa-blatt .eb-sa-held[hidden] + .eb-sa-zeilen { margin-top: 12px; }
+.eb-sa-emma { margin-top: 18px; }
+
+/* Stufen, kurz: die stärkste Kategorie als Zeile ohne Skala, darunter „Alle Stufen“ und „Freunde“ */
+.eb-stufen-kurz .eb-stufe { margin: 0 -8px; padding: 8px 8px 4px; }
+.eb-stufen-kurz .eb-stufe-wert, .eb-stufen-kurz .eb-stufe-band { margin-top: 4px; }
+/* Band in zwei Zeilen: die letzte Zeile steht auf der Grundlinie des Werts, nicht darunter */
+.eb-stufen-kurz :is(.eb-stufe-wert, .eb-stufe-band) { align-self: last baseline; }
+.eb-stufen-kurz .eb-weiter-zeile { margin-top: 10px; }
+
+/* Blatt in voller Höhe (Alle Stufen): ruhig, gleich hoch, die Liste scrollt darin */
+.eb-blatt.eb-blatt-hoch { height: min(90dvh, 760px); }
+.eb-stufen-alle .eb-stufen { margin: 8px 0 0; }
+
+/* Blatt „Gemeinsam im Haus“ und die kurze Karte */
+.eb-gea-kopf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 8px 0 0; }
+.eb-gea-kopf .eb-gea-held, .eb-gea-kopf .eb-gea-held-unter { margin: 0; }
+.eb-gea-held-kurz .eb-gea-held { font-size: min(var(--fs-28), 10vw); line-height: 1.1; letter-spacing: -.015em; }
+.eb-gea-held-kurz .eb-gea-held .eb-einheit { font-size: var(--fs-15); }
+.eb-gea-held-gross { display: block; margin: 18px 0 0; }
+.eb-gea-held-gross .eb-gea-held-unter { margin-top: 6px; }
+.eb-gea-kurz .eb-gea-fuss { margin-top: 8px; }
+.eb-gea-blatt .eb-gea-zeilen { align-self: stretch; }
+
 /* ------------------------------------------------------------ Karten mit Titel unter der Augenbraue */
 .eb-karte-titel { margin: 8px 0 0; font-size: var(--fs-17); font-weight: var(--fw-halbfett); line-height: 1.35; letter-spacing: -.005em; text-wrap: balance; }
 .eb-geht { overflow: hidden; pointer-events: none; }
@@ -664,6 +762,7 @@ html:has(.eb-blatt[open]) { overflow: hidden; }
 /* ------------------------------------------------------------ Bewegung reduzieren, Kontrastmodus */
 @media (prefers-reduced-motion: reduce) {
   .eb *, .eb-tipps *, .eb-blatt, .eb-blatt * { animation: none !important; transition: none !important; }
+  .eb-auftakt:has(> .eb-weiter:active) { transform: none; }
 }
 /* Zwangsfarben (z. B. Windows-Kontrastdesigns): Systemfarben statt Marke */
 @media (forced-colors: active) {
@@ -678,4 +777,5 @@ html:has(.eb-blatt[open]) { overflow: hidden; }
   .eb-skala::before, .eb-skala-strich { background: GrayText; forced-color-adjust: none; }
   .eb-skala-punkt { background: CanvasText; box-shadow: none; forced-color-adjust: none; }
   .eb-umschalter-knopf[aria-pressed="true"], .eb-chip:has(.eb-chip-eingabe:checked) { outline: 2px solid Highlight; }
+  .eb-weiter .eb-weiter-pfeil, .eb-sa-aktiv-status .eb-ikon { color: CanvasText; }
 }

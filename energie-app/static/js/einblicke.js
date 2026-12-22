@@ -1,6 +1,6 @@
 /* FIX PV Energie-App – Einblicke (Modul „Einblicke-UI“)
-   Vorteil im Jahr, CO₂, Rekordtag, Serie, Stufen, Freunde, GEA, Speicher-Potenzial, SmartAssistant,
-   Meilensteine und Tipps.
+   Vorteil im Jahr, SmartAssistant, CO₂, Rekordtag, Serie, Stufen (mit Freunden im Blatt), GEA,
+   Speicher-Potenzial, Meilensteine und Tipps.
 
    Schnittstelle (VERTRAG-WOW.md, VERTRAG-DESIGN.md, VERTRAG-GEMEINSCHAFT.md 8.1):
      zeichneEinblicke(container, einblicke, { anlage, kontakt, api, anlagen })   ohne Tipps
@@ -8,11 +8,17 @@
        anlagen  /api/anlagen des Kunden (Einstellung „Anlagen für Freunde“)
      zeichneTipps(container, tipps, { anlage, kontakt })           Tipps (z. B. einblicke.tipps)
 
-   Reihenfolge (VERTRAG-GEMEINSCHAFT.md 8.3): Vorteil · Feier · Kacheln · Stufen · Freunde · GEA ·
-   Speicher (mit `stufen_zeile`) · SmartAssistant · Meilensteine. Der einzige gefüllte grüne Knopf bleibt
-   „Beratung anfragen“ auf der Speicher-Karte; Stufen-Hebel, SmartAssistant und Freunde nutzen .knopf-zweit.
-   Stufen: eine Zeile je Kategorie (Wort, Marke, Wert, Band, Skala mit sechs Abschnitten, Fortschritt),
-   Antippen öffnet das Detail als Blatt (Verlauf, Vergleich, Was Sie weiterbringt, So wird gerechnet).
+   Reihenfolge (VERTRAG-GEMEINSCHAFT.md 8.6, ruhige Live-Ansicht): Vorteil · Feier · SmartAssistant ·
+   Kacheln · Stufen · GEA · Speicher (mit `stufen_zeile`) · Meilensteine. Im Feed stehen nur kurze Karten;
+   alles Weitere öffnet ein Blatt (<dialog>, blatt() aus freunde.js):
+   - SmartAssistant ohne Gerät: Kurzkarte (Augenbraue, Titel, Spanne oder erste Zeile, „Mehr erfahren“),
+     das Blatt hat alle Zeilen, die Warmwasser-Frage, Euro erst nach der Antwort, „Beratung anfragen“.
+     Mit Gerät (`vorhanden`): eine schlanke Zeile „Huawei SmartAssistant · Aktiv“, das Blatt die zwei Zeilen.
+   - Stufen: Kurzkarte mit der stärksten Kategorie, Vergleichssatz, „Alle Stufen“ (Blatt mit allen Zeilen:
+     Wort, Marke, Wert, Band, Skala, Fortschritt; Antippen öffnet das Detail darüber) und „Freunde“
+     (Blatt mit Freunden, Einladen, offenen Einladungen und Einstellungen aus freunde.js).
+   - GEA: Kurzkarte mit der Heldenzahl und der Quelle, „Details“ öffnet das Blatt mit allen Zeilen.
+   Der einzige gefüllte grüne Knopf im Feed bleibt „Beratung anfragen“ auf der Speicher-Karte.
    Steigt eine Stufe gegenüber dem letzten Besuch, fährt einmal ein Lichtschweif über Wort und Marke.
 
    Gestaltung (VERTRAG-DESIGN.md, Abschnitt „Feinschliff“): ruhig, sachlich, präzise.
@@ -51,7 +57,9 @@ import {
   TZ, zahl, euro, kwh, datumLang, monatName, h, s, hochzaehlen, reduzierteBewegung, tippen,
 } from './format.js';
 import { stufenMarke, stufenName, stufenPlatz } from './stufenmarke.js';
-import { zeichneFreunde, freundeZuruecksetzen, blatt as neuesBlatt } from './freunde.js';
+import {
+  freundeZuruecksetzen, freundeBeobachten, freundeBlattOeffnen, freundeBlaetterSchliessen, blatt as neuesBlatt,
+} from './freunde.js';
 
 // ======================================================================= Grundlagen
 
@@ -299,6 +307,7 @@ const IKONEN = {
   info: [['circle', { cx: 12, cy: 12, r: 8.75 }], ['path', { d: 'M12 11v5.25' }], ['path', { d: 'M12 7.75h.01' }]],
   schliessen: [['path', { d: 'm6.75 6.75 10.5 10.5M17.25 6.75l-10.5 10.5' }]],
   pfeil: [['path', { d: 'M4.75 12h14.5M13.75 6.5 19.25 12l-5.5 5.5' }]],
+  rechts: [['path', { d: 'm9.75 6 6 6-6 6' }]],
   runter: [['path', { d: 'm6.75 9.5 5.25 5.25 5.25-5.25' }]],
   haken: [['path', { d: 'm5.25 12.5 4.25 4.25 9.25-9.5' }]],
   mail: [['rect', { x: 3.25, y: 5.75, width: 17.5, height: 12.5, rx: 2 }], ['path', { d: 'm3.75 7.25 8.25 6.25 8.25-6.25' }]],
@@ -419,14 +428,44 @@ function erklaerung(name, { titel = 'So rechnen wir', text = '', zeilen = [], fu
     den Tipp „speicher_nachruesten“ weg (das Angebot erscheint einmal, VERTRAG-DESIGN.md Feinschliff 7). */
 const speicherKarte = new Map();
 
-/** Je Einblicke-Container ein bleibender Platz für die Karte „Freunde“ (lädt selbst nach, darf beim
-    Neuzeichnen der Einblicke nicht flackern; „Alle anzeigen“ bleibt offen). */
-const freundePlatz = new WeakMap();
 /** Zuletzt gezeichnete Einblicke je Container (Neuladen nach dem Speichern der Einstellungen). */
 const gezeichnet = new WeakMap();
+/** Anlage des letzten Zeichnens je Container: wechselt sie, schließen offene Blätter. */
+const zuletztAnlage = new WeakMap();
+
+/* Blätter der Einblicke (Alle Stufen, Stufen-Detail, SmartAssistant, GEA) je Container. Sie bleiben beim
+   Neuzeichnen derselben Anlage offen (alle 10 Minuten) und schließen sofort, ohne Fokus in die neue
+   Ansicht zu setzen, beim Abmelden und beim Anlagenwechsel – samt dem Blatt „Freunde“ (freunde.js). */
+const offeneBlaetter = new WeakMap();   // container → Set<Blatt>
+function blattMerken(kx, b) {
+  let menge = offeneBlaetter.get(kx.container);
+  if (!menge) {
+    menge = new Set();
+    offeneBlaetter.set(kx.container, menge);
+  }
+  menge.add(b);
+  b.beimSchliessen(() => menge.delete(b));
+  return b;
+}
+function blaetterSchliessen(container) {
+  for (const b of [...(offeneBlaetter.get(container) || [])].reverse()) {
+    try { b.fokusNach(null); b.schliessen(true); } catch { /* weiter */ }
+  }
+  freundeBlaetterSchliessen();
+}
+
+/** Knopf im aktuellen Feed, der ein Blatt öffnet (Fokus nach dem Schließen, auch nach dem Neuzeichnen). */
+function knopfImFeed(kx, art, bisher = null) {
+  if (bisher && bisher.isConnected && bisher.getClientRects().length) return bisher;
+  const el = kx.container.querySelector(`[data-eb-blatt="${CSS.escape(art)}"]`);
+  if (el && el.getClientRects().length) return el;
+  return art === 'freunde' ? kx.container.querySelector('[data-eb-blatt="stufen"]') : null;
+}
 
 /**
  * Zeichnet die Einblicke-Karten in `container` (ersetzt dessen Inhalt). Tipps zeichnet zeichneTipps().
+ * Reihenfolge (VERTRAG-GEMEINSCHAFT.md 8.6): Vorteil · Feier · SmartAssistant · Kacheln · Stufen · GEA ·
+ * Speicher · Meilensteine. Freunde stehen im Blatt „Freunde“ (Knopf auf der Stufen-Karte).
  * @param {HTMLElement} container
  * @param {object} einblicke  Einblicke laut VERTRAG-WOW.md und VERTRAG-GEMEINSCHAFT.md
  * @param {{anlage?: object, kontakt?: object, api?: Function, anlagen?: object[]}} optionen
@@ -437,12 +476,16 @@ export function zeichneEinblicke(container, einblicke, { anlage = null, kontakt 
   const anlageId = String(anlage?.id ?? 'anlage');
   const e = einblicke;
   if (!e || typeof e !== 'object') {
+    blaetterSchliessen(container);     // Abmelden oder Anlagenwechsel: kein Blatt der vorigen Anlage
+    zuletztAnlage.delete(container);
     speicherKarte.delete(anlageId);
     gezeichnet.delete(container);
-    freundeZuruecksetzen();            // Abmelden oder Anlagenwechsel: nichts Fremdes stehen lassen
+    freundeZuruecksetzen();            // nichts Fremdes stehen lassen
     container.replaceChildren();
     return;
   }
+  if (zuletztAnlage.has(container) && zuletztAnlage.get(container) !== anlageId) blaetterSchliessen(container);
+  zuletztAnlage.set(container, anlageId);
 
   const kx = { anlage, kontakt, aufraeumen, anlageId, api, anlagen, container, e };
   gezeichnet.set(container, e);
@@ -456,6 +499,8 @@ export function zeichneEinblicke(container, einblicke, { anlage = null, kontakt 
 
   wurzel.append(karteVorteil(e, kx));
   if (feier) wurzel.append(feier);
+  const smart = karteSmartAssistant(e, kx);
+  if (smart) wurzel.append(smart);
   if (kacheln.length) {
     // ungerade Anzahl: die erste Kachel (CO₂ mit zwei Werten) geht über die ganze Breite
     const ungerade = kacheln.length % 2 === 1;
@@ -463,36 +508,19 @@ export function zeichneEinblicke(container, einblicke, { anlage = null, kontakt 
   }
   const stufen = karteStufen(e, kx);
   if (stufen) wurzel.append(stufen);
-  const freunde = platzFreunde(container, kx);
-  if (freunde) wurzel.append(freunde);
   const gea = karteGea(e, kx);
   if (gea) wurzel.append(gea);
   const sp = e.speicher_potenzial && typeof e.speicher_potenzial === 'object' ? e.speicher_potenzial : null;
   if (sp) wurzel.append(karteSpeicher(sp, e, kx));
   speicherKarte.set(anlageId, !!sp);
-  const smart = karteSmartAssistant(e, kx);
-  if (smart) wurzel.append(smart);
   const meilensteine = bereichMeilensteine(e, kx);
   if (meilensteine) wurzel.append(meilensteine);
 
+  // Fokus auf einem Knopf, der ein Blatt öffnet, übersteht das Neuzeichnen (alle 10 Minuten)
+  const aktiv = document.activeElement;
+  const fokusArt = container.contains(aktiv) ? aktiv.closest('[data-eb-blatt]')?.dataset.ebBlatt : null;
   container.replaceChildren(wurzel);
-  if (freunde) {
-    zeichneFreunde(freunde, {
-      api, anlagen: Array.isArray(anlagen) ? anlagen : [],
-      beiEinstellungen: (neu, alt) => nachEinstellungen(container, neu, alt, { anlage, kontakt, api, anlagen }),
-    }).catch(() => { /* die Karte zeigt sich dann nicht */ });
-  }
-}
-
-/** Platz der Karte „Freunde“: nur mit der Abruf-Funktion der App (ohne sie gibt es keine Freunde). */
-function platzFreunde(container, kx) {
-  if (typeof kx.api !== 'function') return null;
-  let platz = freundePlatz.get(container);
-  if (!platz) {
-    platz = h('div', { class: 'eb-freunde-platz', hidden: true });
-    freundePlatz.set(container, platz);
-  }
-  return platz;
+  if (fokusArt) knopfImFeed(kx, fokusArt)?.focus({ preventScroll: true });
 }
 
 /** Nach dem Speichern der Einstellungen: Vergleich oder Angebote geändert → Einblicke frisch holen, damit
@@ -897,27 +925,88 @@ function stufenSkala(position, { schwellen = null } = {}) {
   return h('span', { class: 'eb-skala-mit-zahlen', 'aria-hidden': 'true' }, skala, h('span', { class: 'eb-skala-zahlen' }, marken));
 }
 
+/** Stärkste Kategorie (Höhepunkt der Stufen-Karte): höchste Stufe, bestätigt vor vorläufig, bei Gleichstand
+    die Reihenfolge des Servers (wie das Teilbild der Story); ganz ohne Stufe die, die Bronze am nächsten ist. */
+function staerksteKategorie(kategorien) {
+  const gewicht = (k) => {
+    const platz = stufenPlatz(k.stufe);
+    if (platz) return 100 + platz * 2 + (k.vorlaeufig ? 0 : 1);
+    return istZahl(k.skala_position) ? klemme(k.skala_position, 0, 6) : -1;
+  };
+  return kategorien.reduce((beste, k) => (gewicht(k) > gewicht(beste) ? k : beste));
+}
+
+/** Stufen-Karte (8.6): Augenbraue mit Zeitraum, die stärkste Kategorie als Höhepunkt (Antippen öffnet ihr
+    Detail), darunter „Alle Stufen“ (Blatt mit allen Kategorien) und „Freunde“ (Blatt mit den Freunden). */
 function karteStufen(e, kx) {
   const kategorien = (Array.isArray(e.stufen?.kategorien) ? e.stufen.kategorien : [])
     .filter((k) => k && typeof k.schluessel === 'string' && k.name);
   if (!kategorien.length) return null;
+  const k = staerksteKategorie(kategorien);
   const titelId = neueId('stufen');
+  const zeile = stufenZeile(k, kx, { kurz: true });
+  stufeMerken(k, kx, zeile);
+
+  const alle = h('button', { type: 'button', class: 'eb-weiter', 'aria-haspopup': 'dialog', 'data-eb-blatt': 'stufen' },
+    h('span', { class: 'eb-weiter-text', text: 'Alle Stufen' }), ikon('rechts', 'eb-weiter-pfeil'));
+  alle.addEventListener('click', () => { tippen(); alleStufenBlatt(kategorien, kx, alle); });
+
+  return h('section', { class: 'eb-karte eb-stufen-karte eb-stufen-kurz', 'aria-labelledby': titelId },
+    h('h3', { id: titelId, class: 'eb-augenbraue' }, 'Ihre Stufen',
+      k.zeitraum_text ? h('span', { class: 'eb-zusatz' },
+        h('span', { class: 'eb-zusatz-punkt', 'aria-hidden': 'true', text: `${NBSP}· ` }),
+        h('span', { class: 'eb-sr', text: ', ' }),
+        String(k.zeitraum_text)) : null),
+    zeile,
+    h('div', { class: 'eb-weiter-zeile' }, alle, freundeKnopf(kx)));
+}
+
+/** Knopf „Freunde 4“ bzw. „Freunde einladen“: erscheint, sobald /api/freunde geantwortet hat (nicht bei 403
+    oder Fehler); öffnet das Blatt „Freunde“ aus freunde.js. */
+function freundeKnopf(kx) {
+  if (typeof kx.api !== 'function') return null;
+  const text = h('span', { class: 'eb-weiter-text', text: 'Freunde' });
+  const anzahl = h('span', { class: 'eb-weiter-zahl' });
+  const knopf = h('button', {
+    type: 'button', class: 'eb-weiter', 'aria-haspopup': 'dialog', 'data-eb-blatt': 'freunde', hidden: true,
+  }, text, h('span', { class: 'eb-sr', text: ', ' }), anzahl, ikon('rechts', 'eb-weiter-pfeil'));
+  kx.aufraeumen(freundeBeobachten((stand) => {
+    knopf.hidden = !stand.verfuegbar || stand.anzahl === null;
+    if (stand.anzahl === null) return;
+    text.textContent = stand.anzahl > 0 ? 'Freunde' : 'Freunde einladen';
+    anzahl.textContent = stand.anzahl > 0 ? zahl(stand.anzahl) : '';
+  }, { api: kx.api }));
+  knopf.addEventListener('click', () => {
+    tippen();
+    const { anlage, kontakt, api, anlagen } = kx;
+    freundeBlattOeffnen(() => knopfImFeed(kx, 'freunde', knopf), {
+      api, anlagen: Array.isArray(anlagen) ? anlagen : [],
+      beiEinstellungen: (neu, alt) => nachEinstellungen(kx.container, neu, alt, { anlage, kontakt, api, anlagen }),
+    });
+  });
+  return knopf;
+}
+
+/** Blatt „Alle Stufen“: eine Zeile je Kategorie wie bisher (Wort, Marke, Wert, Band, Skala, Fortschritt);
+    jede Zeile öffnet das Detail darüber, Schließen kehrt zur Zeile zurück. */
+function alleStufenBlatt(kategorien, kx, ausloeser) {
+  const b = blattMerken(kx, neuesBlatt({ titel: 'Alle Stufen', augenbraue: 'Ihre Stufen', klasse: 'eb-stufen-alle eb-blatt-hoch' }));
   const liste = h('ul', { class: 'eb-stufen', role: 'list' });
+  b.inhalt.append(liste);
   for (const k of kategorien) {
     const zeile = stufenZeile(k, kx);
     liste.append(h('li', { class: 'eb-stufen-eintrag' }, zeile));
     stufeMerken(k, kx, zeile);
   }
-  return h('section', { class: 'eb-karte eb-stufen-karte', 'aria-labelledby': titelId },
-    h('h3', { id: titelId, class: 'eb-augenbraue', text: 'Stufen' }),
-    liste);
+  b.oeffne(() => knopfImFeed(kx, 'stufen', ausloeser));
 }
 
 /** Zeile [K 5.4]: Kategorie mit Stufenwort und Marke; Wert mit Band; Skala; Fortschritt und Zustand.
     Der Name des Knopfs entsteht aus dem Inhalt (sichtbarer Text plus versteckte Satzzeichen), in der
     Reihenfolge von [K 5.7]: „Unabhängigkeit: Gold, Stufe 3 von 5, 62,6 %. Noch 7,4 Prozentpunkte bis
-    Platin. Top 20 % aller Anlagen.“ Das Band steht dafür im DOM zuletzt und per Raster neben dem Wert. */
-function stufenZeile(k, kx) {
+    Platin. Top 20 % aller Anlagen.“ Das Band steht dafür im DOM zuletzt und per Raster neben dem Wert.
+    `kurz` (Höhepunkt der Stufen-Karte): ohne Skala und Zustand, der Zeitraum steht in der Augenbraue. */
+function stufenZeile(k, kx, { kurz = false } = {}) {
   const platz = stufenPlatz(k.stufe);
   const vorl = !!k.vorlaeufig && platz > 0;
   const band = Array.isArray(k.vergleich) && k.vergleich[0]?.text ? String(k.vergleich[0].text) : '';
@@ -926,9 +1015,10 @@ function stufenZeile(k, kx) {
   const ende = (text) => (/[.?]$/.test(text) ? '' : '.');
   const marke = stufenMarke(platz ? k.stufe : null, k.stufe_nummer, { vorlaeufig: vorl });
   marke.setAttribute('aria-hidden', 'true');          // vorgelesen wird „Gold, Stufe 3 von 5“
-  const texte = [k.fortschritt_text, k.zustand_text].filter(Boolean).map((x) => satz(x));
+  const texte = (kurz ? [k.fortschritt_text] : [k.fortschritt_text, k.zustand_text]).filter(Boolean).map((x) => satz(x));
+  const zeitraum = !kurz && k.zeitraum_text;
   const knopf = h('button', {
-    type: 'button', class: `eb-stufe ${stufenKlasse(k.stufe, k.vorlaeufig)}`, 'aria-haspopup': 'dialog',
+    type: 'button', class: `eb-stufe ${stufenKlasse(k.stufe, k.vorlaeufig)}${kurz ? ' eb-stufe-kurz' : ''}`, 'aria-haspopup': 'dialog',
     'data-kategorie': k.schluessel,
   },
   h('span', { class: 'eb-stufe-kopf' },
@@ -942,9 +1032,9 @@ function stufenZeile(k, kx) {
       marke)),
   // Zeitraum direkt am Wert („Letzte 12 Monate“, „Winter 2025/26“): die Story rechnet im Kalenderjahr
   zahlText ? h('span', { class: 'eb-stufe-wert' }, sr(', '), messwert(zahlText, einheit),
-    k.zeitraum_text ? [sr(', '), h('span', { class: 'eb-stufe-zeitraum', text: String(k.zeitraum_text) })] : null,
+    zeitraum ? [sr(', '), h('span', { class: 'eb-stufe-zeitraum', text: String(k.zeitraum_text) })] : null,
     sr('. ')) : sr('. '),
-  istZahl(k.skala_position) ? stufenSkala(k.skala_position) : null,
+  !kurz && istZahl(k.skala_position) ? stufenSkala(k.skala_position) : null,
   texte.length ? h('span', { class: 'eb-stufe-texte' },
     texte.map((x) => h('span', { class: 'eb-stufe-text' }, x, sr(`${ende(x)} `)))) : null,
   band ? h('span', { class: 'eb-stufe-band' }, fest(band), sr('.')) : null);
@@ -975,7 +1065,7 @@ const HEBEL_THEMEN = { speicher: 'Speicher-Beratung', smartassistant: 'SmartAssi
 /** Detail einer Kategorie als Blatt von unten: Wert und Stufe groß, Verlauf, Vergleich, Was Sie
     weiterbringt (höchstens zwei Hebel), So wird gerechnet. Fokus und Tastatur wie bei den Meilensteinen. */
 function stufenDetail(k, kx, ausloeser) {
-  const b = neuesBlatt({ titel: k.name, augenbraue: 'Stufen', klasse: `eb-stufen-blatt ${stufenKlasse(k.stufe, k.vorlaeufig)}` });
+  const b = blattMerken(kx, neuesBlatt({ titel: k.name, augenbraue: 'Stufen', klasse: `eb-stufen-blatt ${stufenKlasse(k.stufe, k.vorlaeufig)}` }));
   const abschnitt = (titel, ...inhalt) => {
     const id = neueId('abschnitt');
     return h('section', { class: 'eb-sd-abschnitt', 'aria-labelledby': id }, h('h3', { id, class: 'eb-sd-titel', text: titel }), ...inhalt);
@@ -1056,9 +1146,14 @@ function stufenDetail(k, kx, ausloeser) {
   if (k.erklaerung) teile.push(abschnitt('So wird gerechnet', h('p', { class: 'eb-sd-satz', text: satz(k.erklaerung) })));
 
   b.inhalt.append(...teile);
-  // Fokus nach dem Schließen zurück auf die Zeile (auch wenn die Einblicke inzwischen neu gezeichnet wurden)
-  b.oeffne(() => (ausloeser.isConnected ? ausloeser
-    : kx.container.querySelector(`.eb-stufe[data-kategorie="${CSS.escape(k.schluessel)}"]`)));
+  // Fokus nach dem Schließen zurück auf die Zeile (im Blatt „Alle Stufen“ oder auf der Karte, auch wenn die
+  // Einblicke inzwischen neu gezeichnet wurden), sonst auf „Alle Stufen“
+  b.oeffne(() => {
+    if (ausloeser.isConnected) return ausloeser;
+    const auswahl = `.eb-stufe[data-kategorie="${CSS.escape(k.schluessel)}"]`;
+    return document.querySelector(`dialog.eb-stufen-alle[open] ${auswahl}`) || kx.container.querySelector(auswahl)
+      || knopfImFeed(kx, 'stufen');
+  });
 }
 
 /** Ein Hebel: Satz, „i“ mit den Annahmen, Aktion (sekundär) und bei Produkten „Nicht mehr zeigen“. */
@@ -1101,13 +1196,43 @@ function hebelBlock(x, kx, b) {
 /** kWh ohne Nachkommastellen ab 100, darunter mit einer. */
 const kwhZahl = (w) => zahl(w, Math.abs(w) < 100 ? 1 : 0);
 
+/** Kurze GEA-Karte (8.6): Heldenzahl mit der Zeile „Im Haus genutzt 2026“ daneben und die Quelle;
+    „Details“ (die ganze Karte) öffnet das Blatt mit Hausname, allen Zeilen, Wohnungen und „Gut zu wissen“. */
 function karteGea(e, kx) {
   const g = e.gea;
   const s0 = g?.summe;
   if (!g || typeof g !== 'object' || !g.gea || !s0 || !istZahl(s0.im_haus_genutzt_kwh)) return null;
   const titelId = neueId('gea');
-  const n = Math.max(0, Math.round(Number(g.gea.wohnungen) || 0));
+  const details = h('button', { type: 'button', class: 'eb-weiter', 'aria-haspopup': 'dialog', 'data-eb-blatt': 'gea' },
+    h('span', { class: 'eb-weiter-text', text: 'Details' }), ikon('rechts', 'eb-weiter-pfeil'));
+  details.addEventListener('click', () => { tippen(); geaBlatt(g, kx, details); });
+  // Der Knopf steht im DOM zuletzt (Lesereihenfolge), sichtbar rechts neben der Augenbraue (CSS)
+  return h('section', { class: 'eb-karte eb-gea eb-gea-kurz eb-auftakt', 'aria-labelledby': titelId },
+    h('h3', { id: titelId, class: 'eb-augenbraue', text: 'Gemeinsam im Haus' }),
+    geaHeld(g, s0, 'eb-gea-held-kurz'),
+    g.fusszeile ? h('p', { class: 'eb-fussnote eb-gea-fuss', text: satz(g.fusszeile) }) : null,
+    details);
+}
+
+const wohnungenText = (n) => (n === 1 ? '1 Wohnung nimmt teil.' : `${zahl(n)} Wohnungen nehmen teil.`);
+
+/** „5 706 kWh“ mit „Im Haus genutzt 2026“ (in der Karte daneben, im Blatt darunter). */
+function geaHeld(g, s0, klasse) {
   const jahr = Number.isInteger(g.jahr) ? g.jahr : Number(String(s0.von || '').slice(0, 4)) || '';
+  return h('div', { class: `eb-gea-kopf ${klasse}` },
+    h('p', { class: 'eb-gea-held' },
+      h('span', { 'aria-hidden': 'true' }, messwert(kwhZahl(s0.im_haus_genutzt_kwh), 'kWh')),
+      h('span', { class: 'eb-sr', text: `${kwhZahl(s0.im_haus_genutzt_kwh)} kWh` })),
+    h('p', { class: 'eb-gea-held-unter', text: jahr ? `Im Haus genutzt ${jahr}` : 'Im Haus genutzt' }));
+}
+
+/** Blatt „Gemeinsam im Haus“: alles der bisherigen Karte (Zeilen, Wohnungen, Gut zu wissen, Quelle). */
+function geaBlatt(g, kx, ausloeser) {
+  const s0 = g.summe;
+  const n = Math.max(0, Math.round(Number(g.gea.wohnungen) || 0));
+  const b = blattMerken(kx, neuesBlatt({
+    titel: String(g.gea.name || '').trim() || 'Gemeinsam im Haus', augenbraue: 'Gemeinsam im Haus', klasse: 'eb-gea-blatt eb-gea',
+  }));
 
   const zeilen = [];
   const zeile = (label, wert, geschaetzt = false) => zeilen.push(h('div', { class: 'eb-gea-zeile' },
@@ -1137,59 +1262,126 @@ function karteGea(e, kx) {
     details.addEventListener('toggle', () => tippen());
   }
 
-  return h('section', { class: 'eb-karte eb-gea', 'aria-labelledby': titelId },
-    h('h3', { id: titelId, class: 'eb-augenbraue', text: 'Gemeinsam im Haus' }),
-    h('p', { class: 'eb-karte-titel', text: String(g.gea.name || '') }),
-    h('p', { class: 'eb-gea-held' },
-      h('span', { 'aria-hidden': 'true' }, messwert(kwhZahl(s0.im_haus_genutzt_kwh), 'kWh')),
-      h('span', { class: 'eb-sr', text: `${kwhZahl(s0.im_haus_genutzt_kwh)} kWh` })),
-    h('p', { class: 'eb-gea-held-unter', text: jahr ? `Im Haus genutzt ${jahr}` : 'Im Haus genutzt' }),
+  b.inhalt.append(...[
+    geaHeld(g, s0, 'eb-gea-held-gross'),
     zeilen.length ? h('dl', { class: 'eb-gea-zeilen' }, zeilen) : null,
-    n >= 1 ? h('p', { class: 'eb-gea-wohnungen', text: n === 1 ? '1 Wohnung nimmt teil.' : `${zahl(n)} Wohnungen nehmen teil.` }) : null,
+    n >= 1 ? h('p', { class: 'eb-gea-wohnungen', text: wohnungenText(n) }) : null,
     details,
-    g.fusszeile ? h('p', { class: 'eb-fussnote eb-gea-fuss', text: satz(g.fusszeile) }) : null);
+    g.fusszeile ? h('p', { class: 'eb-fussnote eb-gea-fuss', text: satz(g.fusszeile) }) : null,
+  ].filter(Boolean));
+  b.oeffne(() => knopfImFeed(kx, 'gea', ausloeser));
 }
 
-// ----------------------------------------------------------------------- Huawei SmartAssistant (7.3)
+// ----------------------------------------------------------------------- Huawei SmartAssistant (7.3, 8.6)
 
 const WARMWASSER = [['strom', 'Mit Strom'], ['waermepumpe', 'Mit Wärmepumpe'], ['anders', 'Anders']];
 const EMMA_SATZ = 'Der Huawei SmartAssistant (ehemals EMMA) ist der Energiemanager von Huawei.';
 
-/** Karte zum Huawei SmartAssistant: ohne Gerät mit ehrlicher Spanne aus den eigenen Daten (Euro erst nach
-    der Antwort „Mit Strom“, die nur auf diesem Gerät bleibt), ohne Zahl oder kurz bei vorhandenem Gerät. */
+/** Gespeicherte Antwort auf die Warmwasser-Frage (nur bei „heizstab“), sonst null. */
+function warmwasserAntwort(sa, kx) {
+  if (sa.art !== 'heizstab') return null;
+  const w = merkerLesen(`fixpv.warmwasser.${kx.anlageId}`);
+  return WARMWASSER.some(([x]) => x === w) ? w : null;
+}
+/** Zeilen je nach Antwort: „Mit Wärmepumpe“ die Zeilen dafür (ohne Zahl), sonst die allgemeinen. */
+function saZeilen(sa, antwort) {
+  const wp = antwort === 'waermepumpe' && Array.isArray(sa.zeilen_waermepumpe) && sa.zeilen_waermepumpe.length;
+  return (wp ? sa.zeilen_waermepumpe : Array.isArray(sa.zeilen) ? sa.zeilen : []).filter(Boolean);
+}
+/** Spanne „710–1 060“ (sichtbar) und „710 bis 1 060 kWh“ (vorgelesen), ohne Zahlen null. */
+function saSpanne(sa) {
+  if (!istZahl(sa.von_kwh) || !istZahl(sa.bis_kwh)) return null;
+  const von = zahl(sa.von_kwh, 0);
+  const bis = zahl(sa.bis_kwh, 0);
+  return von === bis ? { sicht: von, sr: `${von} kWh` } : { sicht: `${von}–${bis}`, sr: `${von} bis ${bis} kWh` };
+}
+
+/** SmartAssistant im Feed (8.6). Ohne Gerät („heizstab“, „ohne_zahl“): kurze Karte gleich nach dem Vorteil
+    mit dem Titel vom Server, bei „heizstab“ der Spanne als Heldenzahl, sonst der ersten Zeile; „Mehr
+    erfahren“ (die ganze Karte) öffnet das Blatt mit allem Weiteren. Mit Gerät („vorhanden“): eine schlanke
+    Zeile „Huawei SmartAssistant · Aktiv“, die das Blatt mit den zwei Sätzen vom Server öffnet. */
 function karteSmartAssistant(e, kx) {
   const sa = e.smartassistant;
   if (!sa || typeof sa !== 'object' || !sa.titel) return null;
   const merker = `fixpv.angebot.smartassistant.${kx.anlageId}`;
   if (ausgeblendet(merker)) return null;
+  const art = sa.art === 'heizstab' ? 'heizstab' : sa.art === 'vorhanden' ? 'vorhanden' : 'ohne-zahl';
+  const ctx = { sa, art, merker, karte: null, kurz: null };
+
+  if (art === 'vorhanden') {
+    const knopf = h('button', { type: 'button', class: 'eb-sa-aktiv', 'aria-haspopup': 'dialog', 'data-eb-blatt': 'smartassistant' },
+      h('span', { class: 'eb-sa-aktiv-name', text: 'Huawei SmartAssistant' }),
+      h('span', { class: 'eb-sr', text: ', ' }),
+      h('span', { class: 'eb-sa-aktiv-status' }, ikon('haken'), 'Aktiv'),
+      ikon('rechts', 'eb-weiter-pfeil'));
+    knopf.addEventListener('click', () => { tippen(); smartAssistantBlatt(ctx, kx, knopf); });
+    ctx.karte = h('div', { class: 'eb-karte eb-sa eb-sa-vorhanden' }, knopf);
+    return ctx.karte;
+  }
+
   const titelId = neueId('sa');
-  const heizstab = sa.art === 'heizstab';
-  const vorhanden = sa.art === 'vorhanden';
-  const wwSchluessel = `fixpv.warmwasser.${kx.anlageId}`;
-  let antwort = heizstab ? merkerLesen(wwSchluessel) : null;
-  if (!WARMWASSER.some(([w]) => w === antwort)) antwort = null;
+  const satzId = neueId('sa-titel');
+  ctx.kurz = h('div', { class: 'eb-sa-kurz' });
+  const mehr = h('button', {
+    type: 'button', class: 'eb-weiter', 'aria-haspopup': 'dialog', 'data-eb-blatt': 'smartassistant', 'aria-describedby': satzId,
+  }, h('span', { class: 'eb-weiter-text', text: 'Mehr erfahren' }), ikon('rechts', 'eb-weiter-pfeil'));
+  mehr.addEventListener('click', () => { tippen(); smartAssistantBlatt(ctx, kx, mehr); });
+  // Der Knopf steht im DOM zuletzt (Lesereihenfolge), sichtbar rechts neben der Augenbraue (CSS)
+  ctx.karte = h('section', { class: `eb-karte eb-sa eb-sa-teaser eb-sa-${art} eb-auftakt`, 'aria-labelledby': titelId },
+    augenbraue(titelId, 'Huawei SmartAssistant'),
+    h('p', { id: satzId, class: 'eb-karte-titel', text: sa.titel }),
+    ctx.kurz,
+    mehr);
+  saKurzZeichnen(ctx.kurz, sa, art, kx);
+  return ctx.karte;
+}
 
-  const { knopf: iKnopf, panel } = erklaerung('Huawei SmartAssistant', sa.annahmen
-    ? { text: satz(sa.annahmen), fuss: EMMA_SATZ }
-    : { titel: 'Gut zu wissen', text: EMMA_SATZ });
-
-  // Spanne als Held mit dem Label „geschätzt“ (nicht bei „Mit Wärmepumpe“: dafür gibt es keine Zahl)
-  let held = null;
-  if (heizstab && istZahl(sa.von_kwh) && istZahl(sa.bis_kwh)) {
-    const von = zahl(sa.von_kwh, 0);
-    const bis = zahl(sa.bis_kwh, 0);
-    held = h('div', { class: 'eb-sa-held' },
+/** Inhalt der kurzen Karte: die Spanne mit einer Zeile, was sie bedeutet (bei „Mit Wärmepumpe“ ohne Zahl),
+    sonst die erste Zeile vom Server. */
+function saKurzZeichnen(kurz, sa, art, kx) {
+  const antwort = warmwasserAntwort(sa, kx);
+  const spanne = art === 'heizstab' && antwort !== 'waermepumpe' ? saSpanne(sa) : null;
+  if (spanne) {
+    // Was die Zahl bedeutet, sagt der Titel darüber („Überschuss für Warmwasser nutzen“)
+    kurz.replaceChildren(h('div', { class: 'eb-sa-kurz-held' },
       h('p', { class: 'eb-sa-spanne' },
-        h('span', { 'aria-hidden': 'true' }, messwert(von === bis ? von : `${von}–${bis}`, 'kWh')),
-        h('span', { class: 'eb-sr', text: von === bis ? `${von} kWh, geschätzt` : `${von} bis ${bis} kWh, geschätzt` })),
-      h('p', { class: 'eb-sa-label', 'aria-hidden': 'true', text: 'geschätzt' }));
+        h('span', { 'aria-hidden': 'true' }, messwert(spanne.sicht, 'kWh')),
+        h('span', { class: 'eb-sr', text: spanne.sr })),
+      h('p', { class: 'eb-sa-bedeutung', text: 'im Jahr, geschätzt' })));
+    return;
+  }
+  const erste = saZeilen(sa, antwort)[0];
+  kurz.replaceChildren(...(erste ? [h('p', { class: 'eb-sa-satz', text: satz(erste) })] : []));
+}
+
+/** Blatt „Huawei SmartAssistant“ mit allem der bisherigen Karte: Spanne mit „geschätzt“ und „i“ (Annahmen),
+    alle Zeilen, Warmwasser-Frage (die Antwort bleibt auf diesem Gerät), Euro erst nach „Mit Strom“,
+    Förderung, „Beratung anfragen“, „Nicht mehr zeigen“ und der Satz zu EMMA. */
+function smartAssistantBlatt(ctx, kx, ausloeser) {
+  const { sa, art, merker } = ctx;
+  const heizstab = art === 'heizstab';
+  const b = blattMerken(kx, neuesBlatt({ titel: sa.titel, augenbraue: 'Huawei SmartAssistant', klasse: `eb-sa-blatt eb-sa-${art}` }));
+  const wwSchluessel = `fixpv.warmwasser.${kx.anlageId}`;
+  let antwort = warmwasserAntwort(sa, kx);
+
+  // Spanne als Held mit „geschätzt“ und „i“ (nicht bei „Mit Wärmepumpe“: dafür gibt es keine Zahl)
+  let held = null;
+  const spanne = heizstab ? saSpanne(sa) : null;
+  if (spanne) {
+    const erk = sa.annahmen ? erklaerung('Huawei SmartAssistant', { text: satz(sa.annahmen) }) : null;
+    held = h('div', { class: 'eb-sa-held' },
+      h('div', { class: 'eb-sa-held-zeile' },
+        h('p', { class: 'eb-sa-spanne' },
+          h('span', { 'aria-hidden': 'true' }, messwert(spanne.sicht, 'kWh')),
+          h('span', { class: 'eb-sr', text: `${spanne.sr}, geschätzt` })),
+        erk ? erk.knopf : null),
+      h('p', { class: 'eb-sa-label', 'aria-hidden': 'true', text: 'geschätzt' }),
+      erk ? erk.panel : null);
   }
   const zeilenEl = h('div', { class: 'eb-sa-zeilen' });
   const euroEl = h('p', { class: 'eb-sa-euro', 'aria-live': 'polite' });
   const aktualisieren = () => {
-    const wp = antwort === 'waermepumpe' && Array.isArray(sa.zeilen_waermepumpe) && sa.zeilen_waermepumpe.length;
-    const liste = (wp ? sa.zeilen_waermepumpe : Array.isArray(sa.zeilen) ? sa.zeilen : []).filter(Boolean);
-    zeilenEl.replaceChildren(...liste.map((z) => h('p', { class: 'eb-sa-zeile', text: satz(z) })));
+    zeilenEl.replaceChildren(...saZeilen(sa, antwort).map((z) => h('p', { class: 'eb-sa-zeile', text: satz(z) })));
     if (held) held.hidden = antwort === 'waermepumpe';
     const euro = !heizstab ? '' : antwort === 'strom' ? sa.eur_zeile : antwort === null ? sa.eur_hinweis : '';
     euroEl.textContent = euro ? satz(euro) : '';
@@ -1209,31 +1401,41 @@ function karteSmartAssistant(e, kx) {
           merkerSchreiben(wwSchluessel, wert);
           tippen();
           aktualisieren();
+          // Die kurze Karte zeigt bei „Mit Wärmepumpe“ statt der Zahl die erste Zeile
+          const kurz = ctx.kurz?.isConnected ? ctx.kurz : kx.container.querySelector('.eb-sa-kurz');
+          if (kurz) saKurzZeichnen(kurz, sa, art, kx);
         });
         return h('label', { class: 'eb-chip' }, eingabe, h('span', { class: 'eb-chip-text', text }));
       })),
       h('p', { class: 'eb-frage-hinweis', text: 'Ihre Antwort bleibt auf diesem Gerät.' }));
   }
 
-  const beratung = beratungKnopf(kx, 'SmartAssistant-Beratung', sa.beratung_text, vorhanden ? 'Weitere Geräte einbinden' : '');
+  const beratung = beratungKnopf(kx, 'SmartAssistant-Beratung', sa.beratung_text, art === 'vorhanden' ? 'Weitere Geräte einbinden' : '');
   const nichtMehr = h('button', { type: 'button', class: 'eb-nicht-mehr', text: 'Nicht mehr zeigen' });
-  const karte = h('section', { class: `eb-karte eb-sa eb-sa-${heizstab ? 'heizstab' : vorhanden ? 'vorhanden' : 'ohne-zahl'}`, 'aria-labelledby': titelId },
-    h('div', { class: 'eb-kopfzeile' }, augenbraue(titelId, 'Huawei SmartAssistant'), iKnopf),
-    h('p', { class: 'eb-karte-titel', text: sa.titel }),
+  nichtMehr.addEventListener('click', () => {
+    merkerSchreiben(merker, inZwoelfMonaten());
+    tippen();
+    // Blatt zu, Fokus zur nächsten Karte, Karte ruhig ausblenden
+    const karte = ctx.karte?.isConnected ? ctx.karte : kx.container.querySelector('.eb-sa');
+    const ziel = karte ? (naechstesBedienelement(karte.nextElementSibling, true)
+      || naechstesBedienelement(karte.previousElementSibling, false)) : null;
+    b.fokusNach(ziel);
+    b.schliessen();
+    if (karte) karteEntfernen(karte, 'Für 12 Monate ausgeblendet.');
+    else ansagen('Für 12 Monate ausgeblendet.');
+  });
+
+  b.inhalt.append(...[
     held,
     zeilenEl,
     frage,
     euroEl,
     sa.foerderung ? h('p', { class: 'eb-sa-foerderung', text: satz(sa.foerderung) }) : null,
     h('div', { class: 'eb-aktionen eb-sa-aktionen' }, beratung, nichtMehr),
-    panel);
-  nichtMehr.addEventListener('click', () => {
-    merkerSchreiben(merker, inZwoelfMonaten());
-    tippen();
-    karteEntfernen(karte, 'Für 12 Monate ausgeblendet.');
-  });
+    h('p', { class: 'eb-fussnote eb-sa-emma', text: EMMA_SATZ }),
+  ].filter(Boolean));
   aktualisieren();
-  return karte;
+  b.oeffne(() => knopfImFeed(kx, 'smartassistant', ausloeser));
 }
 
 // ----------------------------------------------------------------------- Meilensteine (API: abzeichen)

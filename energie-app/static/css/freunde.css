@@ -1,5 +1,6 @@
-/* FIX PV Energie-App – Freunde (VERTRAG-GEMEINSCHAFT.md 7.2, 8.3)
-   Karte „Freunde“ in den Einblicken und die Blätter Einladen, Annehmen, Einstellungen und Freund.
+/* FIX PV Energie-App – Freunde (VERTRAG-GEMEINSCHAFT.md 7.2, 8.3, 8.6)
+   Blatt „Freunde“ (seit 8.6 nicht mehr im Feed, die Stufen-Karte öffnet es) und die Blätter Einladen,
+   Annehmen, Einstellungen und Freund.
    Gleiche Sprache wie einblicke.css: Haarlinien statt Schmuck, Zahlen leicht, Beschriftungen 13/500,
    keine Bilder, keine Avatare, keine Rangfolge. Gefüllt grün ist in den Blättern genau eine Hauptaktion
    (Link teilen, Annehmen, Speichern), auf der Karte keine. Klassen fr-, Variablen aus app.css und --eb-*. */
@@ -12,8 +13,12 @@
 .fr-ikon * { vector-effect: non-scaling-stroke; }
 :where(.fr, .fr-blatt, .fr-frage) :where(h2, h3, h4, p, dl, dd, ul, fieldset) { margin: 0; }
 
-/* ------------------------------------------------------------ Karte */
-.eb-freunde-platz { min-width: 0; }
+/* ------------------------------------------------------------ Freunde (im Blatt ohne Kartenrahmen) */
+.fr-platz { min-width: 0; }
+.fr-im-blatt { margin: 4px 0 0; }
+.fr-im-blatt .fr-leer { margin-top: 12px; }
+.fr-im-blatt .fr-liste { margin-top: 8px; }
+.fr-im-blatt .fr-knoepfe { margin-top: 16px; }
 .fr-laedt { display: grid; gap: 4px; margin: 14px 0 4px; }
 .fr-leer { margin: 10px 0 0; max-width: 42ch; font-size: var(--fs-15); line-height: 1.5; color: var(--text-2); text-wrap: pretty; }
 

@@ -92,6 +92,14 @@ Silbentrennung in Beschriftungen; sie brechen höchstens an Wortgrenzen um.
 - **Symbole**: `PFADE` in `app.js`, 24er Raster, Strich 1,5 px, runde Enden, `currentColor`.
 - **Skelette**: Form des späteren Inhalts, leiser Schimmer (1,8 s).
 
+## Ruhige Live-Ansicht
+
+Der Feed „Ihre Einblicke“ zeigt je Thema eine kurze Karte (bei 390 px höchstens etwa 200 px): Augenbraue, eine
+Aussage oder Heldenzahl, höchstens zwei Weiter-Knöpfe (`.eb-weiter`, 15/600 in `--text`, Winkel in `--text-2`).
+Alles Weitere öffnet ein Blatt (`<dialog>`, Fokus hinein und zurück, Escape schließt). Reihenfolge: Vorteil · Feier ·
+SmartAssistant · Kacheln · Stufen · GEA · Speicher · Meilensteine; Freunde nur im Blatt. Wer eine Karte ergänzt,
+kürzt eine andere oder legt die Details ins Blatt (VERTRAG-GEMEINSCHAFT.md 8.6).
+
 ## Bewegung
 
 Ansichtswechsel per View Transitions (Kopf und Tabs stehen still), sonst Einblenden in `--dauer-2`.
